@@ -21,6 +21,10 @@ class PuzzleSession extends ChangeNotifier {
   List<LevelSpec> _bundledLevels = const [];
   String? previousGuestToken;
   final Map<String, dynamic> _cache = {};
+  // Cached server data is display-only. It must never authorize an offline claim.
+  final Set<String> _staleResponses = {};
+  bool isStale(String key) => _staleResponses.contains(key);
+
 
   int get coins => number(obj(player['wallet'])['coins']);
   int get hints => number(obj(player['wallet'])['hints']);
@@ -202,7 +206,7 @@ class PuzzleSession extends ChangeNotifier {
     try { await api.post('auth/logout',{}); } catch (_) {}
     try {await _pushService?.disable();}catch(_){}
     api.token = null;player={};offlineGuest=false;offline=false;
-    levels=await LocalCatalog.load();worlds=[];_cache.clear();
+    levels=await LocalCatalog.load();worlds=[];_cache.clear();_staleResponses.clear();
     final prefs=await SharedPreferences.getInstance();
     await _secure.delete(key:'puzzlequest.confirmed_player');
     await prefs.remove('puzzlequest.offline_guest');
@@ -219,7 +223,7 @@ class PuzzleSession extends ChangeNotifier {
     // The deletion endpoint revoked the server session. Never call auth/logout
     // or refreshPlayer with a token which has just been invalidated.
     api.token=null;player={};offlineGuest=false;offline=false;
-    levels=await LocalCatalog.load();worlds=[];_cache.clear();
+    levels=await LocalCatalog.load();worlds=[];_cache.clear();_staleResponses.clear();
     final prefs=await SharedPreferences.getInstance();
     await _secure.delete(key:'puzzlequest.confirmed_player');
     await prefs.remove('puzzlequest.offline_guest');
@@ -268,17 +272,33 @@ class PuzzleSession extends ChangeNotifier {
   }
   Future<Map<String,dynamic>> fetch(String key,String endpoint) async {
     const safeCache={'missions','collections','village','shop','rewards/daily','leaderboard/weekly'};
-    if(offline && safeCache.contains(key))return cached(key);
+    // A previous network outage must not prevent the next real GET.
+    // In particular, missions and daily rewards need to recover after reconnect.
     try {
       final data=await api.get(endpoint);
       if(safeCache.contains(key)){
         _cache[key]=data;
         await _secure.write(key:'puzzlequest.cache.$key',value:jsonEncode(data));
       }
-      offline=false;notifyListeners();return data;
+      _staleResponses.remove(key);
+      offline=false;
+      notifyListeners();
+      return data;
     }on ApiException catch(e){
-      if(e.status==0){offline=true;_useBundledLevels();}
-      if(safeCache.contains(key) && _cache.containsKey(key))return cached(key);
+      if(e.status==0){
+        offline=true;
+        _useBundledLevels();
+      }
+      // Never reuse private cached data after authentication or authorization
+      // failures. Restrict stale fallback to transport / temporary server faults.
+      final temporarilyUnavailable = e.status==0 ||
+          const {500,502,503,504}.contains(e.status);
+      if(safeCache.contains(key) && temporarilyUnavailable &&
+          _cache.containsKey(key)){
+        _staleResponses.add(key);
+        notifyListeners();
+        return cached(key);
+      }
       rethrow;
     }
   }
