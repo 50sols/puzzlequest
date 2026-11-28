@@ -1,0 +1,176 @@
+<?php
+namespace Tests\Feature;
+
+use App\Support\Json;
+use Database\Seeders\DatabaseSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\{DB,Hash};
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+final class VisualStudioTest extends TestCase {
+    use RefreshDatabase;
+
+    protected function setUp(): void {
+        parent::setUp();
+        $this->seed(DatabaseSeeder::class);
+    }
+
+    private function signIn(string $role='owner',bool $fresh=true): self {
+        $admin=DB::table('admins')->insertGetId([
+            'name'=>'Visual QA','email'=>(string)Str::uuid().'@example.test',
+            'password'=>Hash::make('Test-Only-Password-12345'),'role'=>$role,
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        return $this->withSession([
+            'admin_id'=>$admin,'admin_reauth_at'=>time()-($fresh?0:1800),
+        ]);
+    }
+    private function village(string $slug,string $media,?string $world='green_valley'): array {
+        return [
+            'action'=>'document_save','kind'=>'village_scene','slug'=>$slug,
+            'world_id'=>$world,'title_ar'=>'قرية جديدة','title_en'=>'New Village',
+            'position'=>1,'background_asset_id'=>$media,
+            'objects_json'=>Json::encode([[
+                'id'=>'building_1','asset_id'=>$media,
+                'building_id'=>'cottage','x'=>0.32,'y'=>0.67,
+                'scale'=>1.2,'z'=>5,'stage'=>1,
+            ]]),
+        ];
+    }
+    private function mediaId(): string {
+        $id=(string)Str::uuid();
+        DB::table('studio_media')->insert([
+            'id'=>$id,'relative_path'=>'studio-media/'.$id.'.png',
+            'mime'=>'image/png','width'=>100,'height'=>100,
+            'bytes'=>100,'sha256'=>str_repeat('a',64),
+            'created_by'=>1,'created_at'=>now(),
+        ]);
+        return $id;
+    }
+
+    public function test_visual_studio_is_session_only_and_role_restricted(): void {
+        $this->get('/admin/visual-studio')->assertRedirect('/admin/login');
+        $this->signIn('support');
+        $this->get('/admin/visual-studio')->assertForbidden();
+        $this->post('/admin/visual-studio',['action'=>'world_save'])
+            ->assertForbidden();
+        $this->signIn('content');
+        $this->get('/admin/visual-studio')->assertOk()
+            ->assertSee('إدارة اللعبة المرئية')
+            ->assertSee('village-canvas')
+            ->assertSee('compare-draft');
+    }
+
+    public function test_world_and_level_editor_create_drafts_without_publishing(): void {
+        $this->signIn();
+        $this->post('/admin/visual-studio',[
+            'action'=>'world_save','id'=>'magic_forest',
+            'title_ar'=>'الغابة السحرية','title_en'=>'Magic Forest','position'=>8,
+        ])->assertRedirect('/admin/visual-studio');
+        $this->assertDatabaseHas('worlds',['id'=>'magic_forest','published'=>0]);
+        $this->post('/admin/visual-studio',[
+            'action'=>'level_save','id'=>'magic_level_001',
+            'world_id'=>'magic_forest','display_code'=>'8-1',
+            'title_ar'=>'البداية','title_en'=>'Welcome',
+            'position'=>1,
+        ])->assertRedirect('/admin/visual-studio');
+        $this->assertDatabaseHas('levels',[
+            'id'=>'magic_level_001','world_id'=>'magic_forest','published'=>0,
+        ]);
+        $this->post('/admin/visual-studio',[
+            'action'=>'level_save','id'=>'magic_level_001',
+            'world_id'=>'green_valley','display_code'=>'8-1',
+            'title_ar'=>'عنوان','title_en'=>'Title','position'=>1,
+        ])->assertSessionHasErrors('id');
+        $this->assertSame('magic_forest',DB::table('levels')
+            ->where('id','magic_level_001')->value('world_id'));
+    }
+
+    public function test_multiple_villages_keep_separate_coordinates_and_draft_publish_revisions(): void {
+        $this->signIn();
+        $image=$this->mediaId();
+        $this->post('/admin/visual-studio',$this->village('forest_camp',$image))
+            ->assertRedirect('/admin/visual-studio');
+        $this->post('/admin/visual-studio',$this->village('forest_square',$image))
+            ->assertRedirect('/admin/visual-studio');
+        $first=DB::table('studio_documents')->where('slug','forest_camp')->first();
+        $second=DB::table('studio_documents')->where('slug','forest_square')->first();
+        $this->assertNotEquals($first->id,$second->id);
+        $this->assertSame(0,(int)$first->live_revision);
+        $this->assertSame('draft',$first->state);
+        $this->assertEquals(0.32,Json::read($first->draft_payload)['objects'][0]['x']);
+        // Publishing requires reauthentication and independent QA approval.
+        $this->post('/admin/visual-studio',[
+            'action'=>'document_publish','id'=>$first->id,
+            'draft_revision'=>1,
+        ])->assertSessionHasErrors('content_qa_approved');
+        // The service checks the DB-pinned asset reference, keeping the same
+        // publish behavior as the existing Remote Studio contract.
+        $this->post('/admin/visual-studio',[
+            'action'=>'document_publish','id'=>$first->id,
+            'draft_revision'=>1,'content_qa_approved'=>1,
+        ])->assertRedirect('/admin/visual-studio');
+        $published=DB::table('studio_documents')->find($first->id);
+        $this->assertSame(1,(int)$published->live_revision);
+        $changed=$this->village('forest_camp',$image);
+        $changed['id']=$first->id;
+        $changed['draft_revision']=1;
+        $changed['objects_json']=Json::encode([[
+            'id'=>'building_1','asset_id'=>$image,'building_id'=>'windmill',
+            'x'=>0.85,'y'=>0.1,'scale'=>0.8,'z'=>4,'stage'=>2,
+        ]]);
+        $this->post('/admin/visual-studio',$changed)
+            ->assertRedirect('/admin/visual-studio');
+        $edited=DB::table('studio_documents')->find($first->id);
+        $this->assertSame(2,(int)$edited->draft_revision);
+        $this->assertEquals(0.85,Json::read($edited->draft_payload)['objects'][0]['x']);
+        $this->assertEquals(0.32,Json::read($edited->published_payload)['payload']['objects'][0]['x']);
+        $this->assertSame(1,(int)DB::table('studio_documents')
+            ->where('id',$second->id)->value('draft_revision'));
+        $this->post('/admin/visual-studio',$changed)->assertStatus(409);
+    }
+
+    public function test_unknown_images_and_unsafe_layout_are_rejected(): void {
+        $this->signIn();
+        $this->post('/admin/visual-studio',$this->village('unknown_asset',(string)Str::uuid()))
+            ->assertSessionHasErrors();
+        $image=$this->mediaId();
+        $input=$this->village('invalid_scene',$image);
+        $input['objects_json']=Json::encode([[
+            'id'=>'building_1','asset_id'=>$image,'x'=>1.5,
+            'y'=>0.5,'scale'=>1,'z'=>0,
+        ]]);
+        $this->post('/admin/visual-studio',$input)->assertSessionHasErrors();
+        $this->assertDatabaseMissing('studio_documents',['slug'=>'invalid_scene']);
+    }
+
+    public function test_media_requires_real_image_and_private_preview_auth(): void {
+        $this->signIn();
+        $id=(string)Str::uuid();
+        $this->post('/admin/visual-studio',[
+            'action'=>'media_label','id'=>$id,
+            'label_ar'=>'شجرة','label_en'=>'Tree',
+        ])->assertSessionHasErrors();
+        $this->get('/admin/visual-studio/media/'.$id)->assertNotFound();
+        $this->post('/admin/visual-studio',[
+            'action'=>'media_upload',
+            'image'=>UploadedFile::fake()->createWithContent('danger.svg','<svg><script>alert(1)</script></svg>'),
+        ])->assertSessionHasErrors('image');
+    }
+
+    public function test_publish_requires_recent_reauth(): void {
+        $this->signIn('owner',false);
+        $image=$this->mediaId();
+        $this->post('/admin/visual-studio',$this->village('reauth_village',$image))
+            ->assertRedirect('/admin/visual-studio');
+        $id=DB::table('studio_documents')->where('slug','reauth_village')->value('id');
+        $this->post('/admin/visual-studio',[
+            'action'=>'document_publish','id'=>$id,
+            'draft_revision'=>1,'content_qa_approved'=>1,
+        ])->assertSessionHasErrors('reauth');
+        $this->assertSame(0,(int)DB::table('studio_documents')
+            ->where('id',$id)->value('live_revision'));
+    }
+}
