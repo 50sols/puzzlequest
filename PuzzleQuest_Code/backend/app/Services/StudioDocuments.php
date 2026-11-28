@@ -10,7 +10,16 @@ use Illuminate\Validation\ValidationException;
 final class StudioDocuments {
     public const KINDS = ['collection','level_group','world_art','village_scene','village_item','event','mission','achievement','banner','story'];
     public function validateKind(string $kind): void {abort_unless(in_array($kind,self::KINDS,true),404);}
-    private function existsAsset(?string $id): void {if($id!==null && !DB::table('studio_media')->where('id',$id)->exists())throw ValidationException::withMessages(['payload'=>'Unknown image asset ID: '.$id]);}
+    private function existsAsset(?string $id): void {
+        if($id===null)return;
+        if(str_starts_with($id,'bundled/')){
+            if(!app(BundledArt::class)->verifiedPath($id))
+                throw ValidationException::withMessages(['payload'=>'Bundled image not installed or hash invalid: '.$id]);
+            return;
+        }
+        if(!DB::table('studio_media')->where('id',$id)->exists())
+            throw ValidationException::withMessages(['payload'=>'Unknown image asset ID: '.$id]);
+    }
     private function existsLevels(array $ids): void {foreach($ids as $id)if(!DB::table('levels')->where('id',$id)->exists())throw ValidationException::withMessages(['payload'=>'Unknown level ID: '.$id]);}
     public function validateData(string $kind,array $payload): array {
         $this->validateKind($kind);
@@ -18,14 +27,14 @@ final class StudioDocuments {
         // Strictly validate the keys that affect placement, asset selection or schedule.
         Validator::make(['payload'=>$payload],[
             'payload'=>'present|array',
-            'payload.background_asset_id'=>'nullable|uuid',
-            'payload.cover_asset_id'=>'nullable|uuid',
-            'payload.image_asset_id'=>'nullable|uuid',
-            'payload.banner_asset_id'=>'nullable|uuid',
+            'payload.background_asset_id'=>'nullable|string|max:180',
+            'payload.cover_asset_id'=>'nullable|string|max:180',
+            'payload.image_asset_id'=>'nullable|string|max:180',
+            'payload.banner_asset_id'=>'nullable|string|max:180',
             'payload.level_ids'=>'sometimes|array|max:200',
             'payload.level_ids.*'=>'string|max:100',
             'payload.objects'=>'sometimes|array|max:150',
-            'payload.objects.*.asset_id'=>'required_with:payload.objects|uuid',
+            'payload.objects.*.asset_id'=>'required_with:payload.objects|string|max:180',
             'payload.objects.*.x'=>'required_with:payload.objects|numeric|between:0,1',
             'payload.objects.*.y'=>'required_with:payload.objects|numeric|between:0,1',
             'payload.objects.*.scale'=>'required_with:payload.objects|numeric|between:0.1,4',
@@ -121,7 +130,12 @@ final class StudioDocuments {
         }
         $assets=[];
         if($assetIds)foreach(DB::table('studio_media')->whereIn('id',array_keys($assetIds))->get()as $asset)
-            $assets[$asset->id]=['url'=>url('studio-media/'.basename($asset->relative_path)),'sha256'=>$asset->sha256,'width'=>(int)$asset->width,'height'=>(int)$asset->height,'mime'=>$asset->mime];
+            $assets[$asset->id]=['url'=>secure_url('studio-media/'.basename($asset->relative_path)),
+                'sha256'=>$asset->sha256,'width'=>(int)$asset->width,'height'=>(int)$asset->height,'mime'=>$asset->mime];
+        foreach(array_keys($assetIds)as $id){
+            if(str_starts_with($id,'bundled/') && ($record=app(BundledArt::class)->asset($id)))
+                $assets[$id]=$record;
+        }
         return ['schema_version'=>1,'generated_at'=>now()->toIso8601String(),'items'=>$items,'assets'=>$assets];
     }
 }
