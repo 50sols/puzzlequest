@@ -31,3 +31,5 @@ and their checksums match; launch puzzle 1-1 on a device. Packaging alone does n
 
 ## Release candidate packaging boundary
 This release candidate includes the original bundled Flutter artwork inventory and the visual multi-village catalog extension. The separately built QA APK is test-signed, with an isolated `.qa` package identity; it is **not** a Google Play upload. The Admin update ZIP requires an Ed25519 signature from the established, trusted release-signing environment and must be verified by the Admin updater before installation. A passing CI build is not evidence of a successful staging upgrade or production deployment.
+
+- The signed update also includes `resources/product/bundled_art_index.json` required by the Admin asset library to enumerate all original Flutter images after upgrading an existing v1.0.0 site.
