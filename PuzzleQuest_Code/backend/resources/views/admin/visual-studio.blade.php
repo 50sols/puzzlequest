@@ -118,6 +118,11 @@
       </div>
     </div>
   </section>
+  <section><h2>صور القطع وتوزيع البازل</h2>
+    <p>معاينة صور القطع الأصلية لكل إصدار 16 / 36 / 64 / 100 قطعة. الملفات مصرح بعرضها للإدارة فقط، ومطابقة لبصمات SHA-256 المحفوظة.</p>
+    <p id="level-piece-summary">اختر الإصدار من قائمة المراحل لعرض صور القطع.</p>
+    <div id="level-pieces" class="vs-pieces"></div>
+  </section>
 </div>
 
 <div class="vs-pane" id="pane-assets">
