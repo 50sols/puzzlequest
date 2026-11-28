@@ -1119,7 +1119,6 @@ class _ScreenPageState extends State<ScreenPage> {
             state:PQInlineState.loading,message:s.tr('جاري التحميل','Loading')));
         }
         if(snapshot.hasError){
-          if(hasStored && s.offline)return _cachedRewardView(path,builder(stored));
           if(snapshot.error is ApiException &&
               (snapshot.error as ApiException).status==0){
             return _unavailableRewardData(path);
