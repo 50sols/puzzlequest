@@ -28,3 +28,6 @@ Never extract the update ZIP in cPanel, never run Setup ZIP over the live site.
 Run PHP / Flutter tests, verify the v1.0.0 fresh-install and v1.0.1 upgrade on staging,
 confirm real published 1-1 `master.png`, `manifest.json` and 16 piece PNG URLs return 200
 and their checksums match; launch puzzle 1-1 on a device. Packaging alone does not certify production.
+
+## Release candidate packaging boundary
+This release candidate includes the original bundled Flutter artwork inventory and the visual multi-village catalog extension. The separately built QA APK is test-signed, with an isolated `.qa` package identity; it is **not** a Google Play upload. The Admin update ZIP requires an Ed25519 signature from the established, trusted release-signing environment and must be verified by the Admin updater before installation. A passing CI build is not evidence of a successful staging upgrade or production deployment.
