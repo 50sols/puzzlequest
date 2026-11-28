@@ -173,4 +173,72 @@ final class VisualStudioTest extends TestCase {
         $this->assertSame(0,(int)DB::table('studio_documents')
             ->where('id',$id)->value('live_revision'));
     }
+    public function test_image_upload_and_asset_names_use_existing_safe_media_catalog(): void {
+        $this->signIn();
+        $before=DB::table('studio_media')->count();
+        $result=$this->post('/admin/visual-studio',[
+            'action'=>'media_upload',
+            'image'=>UploadedFile::fake()->image('castle.png',128,128),
+        ]);
+        $result->assertRedirect('/admin/visual-studio');
+        $this->assertSame($before+1,DB::table('studio_media')->count());
+        $media=DB::table('studio_media')->orderByDesc('created_at')->first();
+        $this->assertSame('image/png',$media->mime);
+        $this->assertTrue(is_file(public_path($media->relative_path)));
+        $this->get('/admin/visual-studio/media/'.$media->id)
+            ->assertOk()->assertHeader('Content-Type','image/png');
+        $this->post('/admin/visual-studio',[
+            'action'=>'media_label','id'=>$media->id,
+            'label_ar'=>'قلعة قديمة','label_en'=>'Old Castle',
+        ])->assertRedirect('/admin/visual-studio');
+        $this->assertSame('Old Castle',
+            app(\App\Services\Settings::class)->get('visual_media_labels')[$media->id]['en']);
+        // Uploaded assets must not outlive isolated tests.
+        @unlink(public_path($media->relative_path));
+    }
+
+    public function test_authenticated_level_piece_gallery_rejects_tampering_and_unknown_paths(): void {
+        $this->signIn();
+        $level='green_valley_house_001';
+        $rev='abcdef123456abcdef123456';
+        $prefix='content/'.$level.'/'.$rev;
+        $directory=public_path($prefix);
+        if(!is_dir($directory.'/16_pieces'))mkdir($directory.'/16_pieces',0755,true);
+        $png=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==');
+        file_put_contents($directory.'/master.png',$png);
+        file_put_contents($directory.'/16_pieces/piece_000.png',$png);
+        $id=(string)Str::uuid();
+        DB::table('content_revisions')->insert([
+            'id'=>$id,'level_id'=>$level,'revision'=>$rev,'state'=>'ready',
+            'payload'=>Json::encode([
+                'asset_prefix'=>$prefix,'piece_count'=>16,
+                'hashes'=>[
+                    'master.png'=>hash('sha256',$png),
+                    '16_pieces/piece_000.png'=>hash('sha256',$png),
+                ],
+                'manifest'=>[
+                    'master_image_path'=>'master.png',
+                    'pieces'=>[['id'=>'piece_000','image_path'=>'16_pieces/piece_000.png']],
+                ],
+            ]),'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        try {
+            $this->get('/admin/visual-studio/master/'.$id)->assertOk();
+            $this->get('/admin/visual-studio/revision-assets/'.$id)
+                ->assertOk()->assertJsonPath('pieces.0.id','piece_000');
+            $this->get('/admin/visual-studio/piece/'.$id.'/16_pieces/piece_000.png')
+                ->assertOk()->assertHeader('Content-Type','image/png');
+            $this->get('/admin/visual-studio/piece/'.$id.'/16_pieces/../master.png')
+                ->assertStatus(404);
+            file_put_contents($directory.'/16_pieces/piece_000.png','tampered');
+            $this->get('/admin/visual-studio/piece/'.$id.'/16_pieces/piece_000.png')
+                ->assertStatus(404);
+        } finally {
+            @unlink($directory.'/16_pieces/piece_000.png');
+            @unlink($directory.'/master.png');
+            @rmdir($directory.'/16_pieces');
+            @rmdir($directory);
+        }
+    }
+
 }
