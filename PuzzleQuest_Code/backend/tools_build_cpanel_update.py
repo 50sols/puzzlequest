@@ -107,7 +107,7 @@ def build(output: Path) -> Path:
         "min_supported_version": old,
         "php_min": spec["php_min"],
         "git_sha": git_sha,
-        "dependencies": {"composer": "unchanged", "frontend_assets": "unchanged"},
+        "dependencies": {"composer": "unchanged", "frontend_assets": "updated"},
         "migrations": [],
         "release_notes": notes,
         "files": checksums,
