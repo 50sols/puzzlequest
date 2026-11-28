@@ -224,9 +224,9 @@ final class VisualStudioController extends Controller {
                         'world_id'=>'nullable|exists:worlds,id',
                         'position'=>'required|integer|between:1,100000',
                         'draft_revision'=>'nullable|integer|min:1',
-                        'background_asset_id'=>'nullable|uuid',
-                        'cover_asset_id'=>'nullable|uuid',
-                        'image_asset_id'=>'nullable|uuid',
+                        'background_asset_id'=>'nullable|string|max:180',
+                        'cover_asset_id'=>'nullable|string|max:180',
+                        'image_asset_id'=>'nullable|string|max:180',
                         'objects_json'=>'nullable|string|max:100000',
                     ]);
                     $objects=[];
