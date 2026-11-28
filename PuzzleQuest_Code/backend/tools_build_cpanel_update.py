@@ -18,6 +18,7 @@ import stat
 import zipfile
 
 from nacl.signing import SigningKey, VerifyKey
+from tools_bundle_game_art import collect_bundled_art, MANIFEST
 
 ROOT = Path(__file__).resolve().parent
 SPEC = ROOT / "release" / "update-files.json"
@@ -96,6 +97,23 @@ def build(output: Path) -> Path:
         names["payload/" + name] = content
         checksums[name] = hashlib.sha256(content).hexdigest()
 
+    # Source images are tracked via Git LFS only under Game/assets. Build
+    # signed public payloads from the same checked-out commit, without copying
+    # 349 binary duplicates into the repository.
+    art_files, art_manifest = collect_bundled_art()
+    art_files["payload/" + MANIFEST] = art_manifest
+    for destination, content in sorted(art_files.items()):
+        if destination.startswith("payload/"):
+            bundle_name = destination
+            logical_name = destination[len("payload/"):]
+        else:
+            bundle_name = "payload/" + destination
+            logical_name = destination
+        if logical_name in checksums:
+            raise ValueError(f"Conflicting release payload: {logical_name}")
+        names[bundle_name] = content
+        checksums[logical_name] = hashlib.sha256(content).hexdigest()
+
     notes_path = ROOT / "release" / ("RELEASE_NOTES_" + new + ".md")
     notes = notes_path.read_text(encoding="utf-8")
     manifest = {
@@ -107,7 +125,8 @@ def build(output: Path) -> Path:
         "min_supported_version": old,
         "php_min": spec["php_min"],
         "git_sha": git_sha,
-        "dependencies": {"composer": "unchanged", "frontend_assets": "updated"},
+        "dependencies": {"composer": "unchanged", "frontend_assets": "updated",
+                         "flutter_bundled_art": len(art_files)-1},
         "migrations": [],
         "release_notes": notes,
         "files": checksums,
