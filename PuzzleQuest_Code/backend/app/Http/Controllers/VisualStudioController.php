@@ -39,8 +39,14 @@ final class VisualStudioController extends Controller {
             ])->all();
         $revisions=DB::table('content_revisions')->orderByDesc('created_at')->limit(150)
             ->get(['id','level_id','revision','state','published_at'])->all();
+        $labels=$this->settings->get('visual_media_labels',[]);
         $media=DB::table('studio_media')->orderByDesc('created_at')->limit(500)
-            ->get(['id','mime','width','height','sha256','bytes','created_at'])->all();
+            ->get(['id','mime','width','height','sha256','bytes','created_at'])
+            ->map(function($m)use($labels){
+                $m->label_ar=$labels[$m->id]['ar']??'';
+                $m->label_en=$labels[$m->id]['en']??'';
+                return $m;
+            })->all();
         $documents=DB::table('studio_documents')->whereIn('kind',['world_art','village_scene','village_item'])
             ->orderBy('kind')->orderBy('position')->limit(500)->get()
             ->map(fn($d)=>$this->documents->serialize($d))->all();
@@ -150,6 +156,17 @@ final class VisualStudioController extends Controller {
                         ]);
                     }catch(\Throwable $e){@unlink($folder.'/'.$filename);throw $e;}
                     $subject=$id;
+                    break;
+                case 'media_label':
+                    $d=$r->validate([
+                        'id'=>'required|uuid|exists:studio_media,id',
+                        'label_ar'=>'required|string|min:2|max:120',
+                        'label_en'=>'required|string|min:2|max:120',
+                    ]);
+                    $labels=$this->settings->get('visual_media_labels',[]);
+                    $labels[$d['id']]=['ar'=>$d['label_ar'],'en'=>$d['label_en']];
+                    $this->settings->set('visual_media_labels',$labels);
+                    $subject=$d['id'];
                     break;
                 case 'document_save':
                     $title=$this->validTitle($r);
