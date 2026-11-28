@@ -89,7 +89,8 @@ void main() {
       )),
     )));
     await tester.pump();
-    expect(find.text('قرية الغرب'),findsOneWidget);
+    expect(tester.widget<DropdownButton<String>>(
+      find.byType(DropdownButton<String>)).value,'village-west');
     // Economy upgrades remain controlled by the original building ID.
     final taps=find.byType(InkWell);
     expect(taps,findsWidgets);
