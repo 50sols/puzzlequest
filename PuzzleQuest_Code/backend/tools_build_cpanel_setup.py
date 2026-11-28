@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import zipfile
+from tools_bundle_game_art import collect_bundled_art, MANIFEST
 
 ROOT = Path(__file__).resolve().parent
 PUBLIC = 'public_html/puzzlequest.50sols.com/'
@@ -61,6 +62,12 @@ def pack(output: Path) -> None:
             payload[PUBLIC + Path(*rel.parts[1:]).as_posix()] = path.read_bytes()
         elif accepted(rel):
             payload[PRIVATE + rel.as_posix()] = path.read_bytes()
+    # Include the same original image inventory in clean installs and updates.
+    # Never package Git LFS pointer files or re-encode originals.
+    bundled, bundled_manifest = collect_bundled_art()
+    for relative, blob in bundled.items():
+        payload[PUBLIC + relative.removeprefix('public/')] = blob
+    payload[PRIVATE + MANIFEST] = bundled_manifest
     # Use fixed-subdomain entrypoints (source-mode public/index.php is deliberately different).
     payload[PUBLIC+'index.php'] = (ROOT/'packaging/cpanel_templates/index.php').read_bytes()
     payload[PUBLIC+'install/index.php'] = (ROOT/'packaging/cpanel_templates/install/index.php').read_bytes()
