@@ -1,7 +1,7 @@
 <?php
 namespace App\Http\Controllers;
 
-use App\Services\{Content,Settings,StudioDocuments};
+use App\Services\{Content,Settings,StudioDocuments,BundledArt};
 use App\Support\Json;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -47,6 +47,15 @@ final class VisualStudioController extends Controller {
                 $m->label_en=$labels[$m->id]['en']??'';
                 return $m;
             })->all();
+        foreach(app(BundledArt::class)->catalog() as $asset){
+            $media[]=(object)[
+                'id'=>$asset['id'],'mime'=>$asset['mime'],'width'=>0,'height'=>0,
+                'bytes'=>$asset['bytes'],'sha256'=>$asset['sha256'],'available'=>$asset['available'],
+                'source'=>'flutter_bundle','group'=>$asset['group'],
+                'label_ar'=>$labels[$asset['id']]['ar']??basename($asset['path']),
+                'label_en'=>$labels[$asset['id']]['en']??basename($asset['path']),
+            ];
+        }
         $documents=DB::table('studio_documents')->whereIn('kind',['world_art','village_scene','village_item'])
             ->orderBy('kind')->orderBy('position')->limit(500)->get()
             ->map(fn($d)=>$this->documents->serialize($d))->all();
@@ -192,10 +201,16 @@ final class VisualStudioController extends Controller {
                     break;
                 case 'media_label':
                     $d=$r->validate([
-                        'id'=>'required|uuid|exists:studio_media,id',
+                        'id'=>'required|string|max:180',
                         'label_ar'=>'required|string|min:2|max:120',
                         'label_en'=>'required|string|min:2|max:120',
                     ]);
+                    if(str_starts_with($d['id'],'bundled/')){
+                        $known=collect(app(BundledArt::class)->catalog())->contains(fn($a)=>$a['id']===$d['id']);
+                        abort_unless($known,404);
+                    }else{
+                        abort_unless(Str::isUuid($d['id'])&&DB::table('studio_media')->where('id',$d['id'])->exists(),404);
+                    }
                     $labels=$this->settings->get('visual_media_labels',[]);
                     $labels[$d['id']]=['ar'=>$d['label_ar'],'en'=>$d['label_en']];
                     $this->settings->set('visual_media_labels',$labels);
@@ -296,6 +311,17 @@ final class VisualStudioController extends Controller {
             && is_file($path) && !is_link($path) && hash_equals($media->sha256,hash_file('sha256',$path)),404);
         return response()->file($path,['Content-Type'=>$media->mime,'Cache-Control'=>'private, no-store',
             'X-Content-Type-Options'=>'nosniff','Content-Security-Policy'=>"default-src 'none'; sandbox"]);
+    }
+
+    public function bundledPreview(Request $r) {
+        $this->actor($r);
+        $asset=$r->query('asset');
+        abort_unless(is_string($asset)&&strlen($asset)<=180,404);
+        $path=app(BundledArt::class)->verifiedPath($asset);
+        $row=app(BundledArt::class)->record($asset);
+        abort_unless($path&&$row,404);
+        return response()->file($path,['Content-Type'=>$row['mime'],
+            'Cache-Control'=>'private, max-age=3600','X-Content-Type-Options'=>'nosniff']);
     }
 
     /** Lists only PNG puzzle piece files pinned in the revision's hash manifest. */
