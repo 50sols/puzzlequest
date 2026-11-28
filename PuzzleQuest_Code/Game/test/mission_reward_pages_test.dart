@@ -57,9 +57,15 @@ void main() {
       ..player={'name':'Reviewer','wallet':{'coins':0,'hints':0}};
     try{
       await tester.pumpWidget(page(session,8));
-      await tester.pump(const Duration(milliseconds:500));
+      // Mock HTTP completes asynchronously; wait for the *actual* data
+      // before asserting rendered text, not an arbitrary single frame.
+      for(var frame=0; frame<12 &&
+          (session.cached('missions')['missions'] is! List);frame++){
+        await tester.pump(const Duration(milliseconds:100));
+      }
       await tester.pump();
       expect(requested,true);
+      expect((session.cached('missions')['missions'] as List).length,1);
       expect(find.text('Puzzle Builder'),findsOneWidget);
       expect(session.offline,false);
       await tester.pumpWidget(const SizedBox());
