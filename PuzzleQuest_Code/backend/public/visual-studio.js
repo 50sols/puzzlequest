@@ -89,9 +89,35 @@
       .map(l=>({value:l.id,label:l.display_code+' · '+name(l)})),'بدون / المرحلة الأولى');
     E('level-previous').value=old;
   };
-  const showRevision=revision=>{
+  let pieceRequest=0;
+  const showRevision=async revision=>{
+    const serial=++pieceRequest;
     E('level-master').src='/admin/visual-studio/master/'+encodeURIComponent(revision.id);
     E('level-image-caption').textContent=(revision.state==='published'?'منشور':'مسودة')+' · '+revision.level_id;
+    clear(E('level-pieces'),'جاري جلب توزيع صور القطع...');
+    E('level-piece-summary').textContent='معاينة الإصدار '+revision.revision;
+    try{
+      const response=await fetch('/admin/visual-studio/revision-assets/'+encodeURIComponent(revision.id),
+        {credentials:'same-origin',headers:{'Accept':'application/json'}});
+      if(!response.ok)throw new Error('HTTP '+response.status);
+      const data=await response.json();
+      if(serial!==pieceRequest)return;
+      clear(E('level-pieces'),data.pieces.length?'':'لا توجد صور قطع متاحة لهذا الإصدار.');
+      E('level-piece-summary').textContent='المرحلة '+data.level_id+' · '+data.piece_count+
+        ' قطعة · '+data.state+' (المعاينة للإدارة فقط)';
+      for(const piece of data.pieces){
+        const card=document.createElement('figure');
+        const image=document.createElement('img');
+        image.loading='lazy';image.alt='قطعة '+piece.id;
+        image.src='/admin/visual-studio/piece/'+encodeURIComponent(revision.id)+'/'+piece.path;
+        const label=document.createElement('figcaption');label.textContent=piece.id;
+        card.append(image,label);E('level-pieces').append(card);
+      }
+    }catch(error){
+      if(serial===pieceRequest){
+        clear(E('level-pieces'),'تعذر تحميل صور قطع الإصدار: '+error.message);
+      }
+    }
   };
   const openLevel=l=>{
     chosenLevel=l;E('level-id').value=l.id;E('level-id').readOnly=true;
