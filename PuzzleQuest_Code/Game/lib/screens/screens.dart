@@ -22,6 +22,7 @@ import '../widgets/level_tile_lighting.dart';
 import '../widgets/mission_claim_button.dart';
 import '../widgets/world_card_lighting.dart';
 import '../widgets/avatar_picker.dart';
+import '../widgets/published_village_scene.dart';
 import '../game/gameplay.dart';
 
 const _screenTitles=<int, List<String>>{
@@ -404,7 +405,20 @@ class _ScreenPageState extends State<ScreenPage> {
   Widget _villageScene(double height)=>FutureBuilder<Map<String,dynamic>>(
     future:s.authenticated&&!s.offline?_queries.putIfAbsent('village',()=>s.fetch('village','village')):null,
     builder:(context,snapshot){
-      final buildings=arr(obj(snapshot.data)['buildings']);
+      final live=obj(snapshot.data).isNotEmpty?obj(snapshot.data):s.cached('village');
+      final buildings=arr(live['buildings']);
+      final scenes=s.publishedVillages;
+      if(scenes.isNotEmpty){
+        final selected=scenes.where((e)=>e['id']==s.selectedVillageId).toList();
+        final scene=selected.isNotEmpty?selected.first:scenes.first;
+        return SizedBox(height:height,width:double.infinity,
+          child:PublishedVillageScene(
+            scene:scene,scenes:scenes,assets:s.publishedStudioAssets,
+            buildings:buildings,
+            onSelect:(id){unawaited(s.chooseVillage(id));setState((){});},
+            onBuildingTap:(buildingId)=>_navigate(32,{'building':buildingId}),
+          ));
+      }
       final cottage=_buildingStage(buildings,'cottage'),windmill=_buildingStage(buildings,'windmill');
       return LayoutBuilder(builder:(context,c)=>Container(height:height,width:double.infinity,
         clipBehavior:Clip.antiAlias,
