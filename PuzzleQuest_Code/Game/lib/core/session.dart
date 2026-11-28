@@ -20,6 +20,22 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   bool reduceMotion = false, soundEnabled = true, hapticsEnabled = true;
   String? status;
   Map<String,dynamic> player = {}, daily = {}, catalogData = {};
+  String? selectedVillageId;
+  List<Map<String,dynamic>> get publishedVillages {
+    final docs=arr(catalogData['studio_content']).map(obj)
+      .where((d)=>d['kind']=='village_scene' && d['id'] is String).toList();
+    docs.sort((a,b)=>number(a['position']).compareTo(number(b['position'])));
+    return docs;
+  }
+  Map<String,dynamic> get publishedStudioAssets => obj(catalogData['studio_assets']);
+  Future<void> chooseVillage(String id) async {
+    if(!publishedVillages.any((v)=>v['id']==id))return;
+    selectedVillageId=id;
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setString('puzzlequest.selected_village',id);
+    notifyListeners();
+  }
+
   List<LevelSpec> levels = const [];
   List<dynamic> worlds = const [];
   List<LevelSpec> _bundledLevels = const [];
@@ -196,6 +212,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       soundEnabled=prefs.getBool('puzzlequest.sound_enabled')??true;
       hapticsEnabled=prefs.getBool('puzzlequest.haptics_enabled')??true;
       offlineGuest=prefs.getBool('puzzlequest.offline_guest')??false;
+      selectedVillageId=prefs.getString('puzzlequest.selected_village');
       _bundledLevels=await LocalCatalog.load();
       for(final key in const ['missions','collections','village','shop','rewards/daily','leaderboard/weekly']){
         final raw=await _secure.read(key:'puzzlequest.cache.$key');
