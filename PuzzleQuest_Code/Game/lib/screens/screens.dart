@@ -62,11 +62,6 @@ class _ScreenPageState extends State<ScreenPage> {
   PuzzleSession get s=>widget.session;
   int get id=>widget.id;
   int _seenRecoveryEpoch=0;
-  @override void initState(){
-    super.initState();
-    _seenRecoveryEpoch=widget.session.recoveryEpoch;
-    widget.session.addListener(_onRecoveredSession);
-  }
   @override void didUpdateWidget(covariant ScreenPage oldWidget){
     super.didUpdateWidget(oldWidget);
     if(!identical(oldWidget.session,widget.session)){
@@ -83,11 +78,6 @@ class _ScreenPageState extends State<ScreenPage> {
     // re-read authoritative data without navigating or restarting the app.
     setState(()=>_queries.clear());
   }
-  @override void dispose(){
-    widget.session.removeListener(_onRecoveredSession);
-    super.dispose();
-  }
-
   Future<void> _navigate(int target,[Map<String,dynamic> extra=const {}]) async {
     if (target == 5 && s.authenticated && !s.offline) {
       try { await s.refreshCatalog(); } catch (_) {}
@@ -1533,13 +1523,19 @@ class _ScreenPageState extends State<ScreenPage> {
   String? _otpChallengeId;
   DateTime? _resendAvailableAt;
   Timer? _otpTicker;
-  @override void initState(){super.initState();_showEvents = widget.extra['events'] == true;if(widget.id==21){
+  @override void initState(){
+    super.initState();
+    _seenRecoveryEpoch=widget.session.recoveryEpoch;
+    widget.session.addListener(_onRecoveredSession);
+    _showEvents = widget.extra['events'] == true;
+    if(widget.id==21){
     _otpChallengeId=obj(widget.extra['challenge'])['challenge_id'] as String?;
     if(_otpChallengeId!=null)_resendAvailableAt=DateTime.now().add(const Duration(seconds:60));
     _otpTicker=Timer.periodic(const Duration(seconds:1),(_){if(mounted)setState((){});});
   }}
   int get _otpWait => _resendAvailableAt==null?0:math.max(0,_resendAvailableAt!.difference(DateTime.now()).inSeconds+1);
   @override void dispose(){
+    widget.session.removeListener(_onRecoveredSession);
     _nameField.dispose();_emailField.dispose();_passwordField.dispose();_confirmPasswordField.dispose();
     _otpTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();super.dispose();
   }
