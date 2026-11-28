@@ -9,7 +9,13 @@
       if(!window.confirm(form.dataset.confirm))event.preventDefault();
     });
   });
-  const image=id=>media.some(a=>a.id===id)?'/admin/visual-studio/media/'+encodeURIComponent(id):'';
+  const image=id=>{
+    const asset=media.find(a=>a.id===id);
+    if(!asset || asset.available===false)return '';
+    return id.startsWith('bundled/')
+      ?'/admin/visual-studio/bundled?asset='+encodeURIComponent(id)
+      :'/admin/visual-studio/media/'+encodeURIComponent(id);
+  };
   const name=item=>(item?.title?.ar||item?.title?.en||item?.id||item?.slug||'بدون اسم');
   const option=(id,title)=>{const e=document.createElement('option');e.value=id;e.textContent=title;return e;};
   const clear=(node,label)=>{
@@ -23,7 +29,8 @@
     if(Array.from(e.options).some(x=>x.value===selected))e.value=selected;
   };
   const worldOptions=worlds.map(w=>({value:w.id,label:name(w)+' ('+w.id+')'}));
-  const imageOptions=media.map(a=>({value:a.id,label:a.id.slice(0,8)+' · '+a.width+'×'+a.height}));
+  const imageOptions=media.filter(a=>a.available!==false)
+    .map(a=>({value:a.id,label:(a.label_ar||a.label_en||a.id.slice(0,25))+' · '+a.mime.replace('image/','')}));
   for(const id of ['scene-world','level-world','level-world-filter'])
     selectOptions(id,worldOptions,id==='level-world-filter'?'كل العوالم':null);
   for(const id of ['scene-bg','art-cover','art-background'])
@@ -169,16 +176,27 @@
   if(levels.length)openLevel(levels[0]);else levelsList();
   const mediaCard=(a,click)=>{
     const b=document.createElement('button');b.type='button';b.className='vs-media-card';
-    const img=document.createElement('img');img.src=image(a.id);img.loading='lazy';img.alt='صورة '+a.id;
+    const img=document.createElement('img');
+    const source=image(a.id);
+    if(source)img.src=source;
+    img.loading='lazy';img.alt='صورة '+(a.label_ar||a.id);
     const caption=document.createElement('small');caption.textContent=a.label_ar||a.label_en||a.id.slice(0,12);
     const size=document.createElement('span');size.className='vs-size';
-    size.textContent=a.width+'×'+a.height+' '+a.mime.replace('image/','');
+    size.textContent=a.source==='flutter_bundle'
+      ?'Flutter · '+(a.available?'جاهزة':'غير موجودة في إصدار الاستضافة')
+      :a.width+'×'+a.height+' '+a.mime.replace('image/','');
     b.append(img,caption,size);b.addEventListener('click',click);return b;
   };
+  const groupSelect=E('asset-group');
+  const groups=[...new Set(media.map(a=>a.group||'uploaded'))].sort();
+  groupSelect.replaceChildren(option('','كل المجموعات'));
+  for(const g of groups)groupSelect.append(option(g,g==='uploaded'?'الصور المرفوعة':g));
   const assetGrid=()=>{
     const q=E('asset-search').value.trim().toLowerCase();
-    const assets=media.filter(a=>!q||a.id.includes(q)||a.mime.includes(q)||
-      (a.label_ar||'').toLowerCase().includes(q)||(a.label_en||'').toLowerCase().includes(q));
+    const group=groupSelect.value;
+    const assets=media.filter(a=>(!group||(a.group||'uploaded')===group)&&
+      (!q||a.id.includes(q)||a.mime.includes(q)||
+      (a.label_ar||'').toLowerCase().includes(q)||(a.label_en||'').toLowerCase().includes(q)));
     clear(E('asset-grid'),assets.length?'':'ارفع أول صورة لإظهارها هنا');
     for(const a of assets)E('asset-grid').append(mediaCard(a,()=>{
       E('asset-label-id').value=a.id;
@@ -190,13 +208,20 @@
     clear(E('building-gallery'),media.length?'':'اختر صور مبانٍ من مكتبة الصور');
     const buildingNames=new Map(docs.filter(d=>d.kind==='village_item')
       .map(d=>[d.draft_payload?.image_asset_id,name(d)]));
-    for(const a of media){
+    const palette=media.filter(a=>a.available!==false &&
+      (a.source!=='flutter_bundle'||a.id.includes('/buildings/')||
+       a.id.includes('/backgrounds/')||
+       a.id==='bundled/images/cottage.png'||
+       a.id==='bundled/images/windmill.png'));
+    for(const a of palette){
       const card=mediaCard(a,()=>addObject(a.id));
       if(buildingNames.has(a.id))card.title=buildingNames.get(a.id);
       E('building-gallery').append(card);
     }
   };
-  E('asset-search').addEventListener('input',assetGrid);assetGrid();
+  E('asset-search').addEventListener('input',assetGrid);
+  groupSelect.addEventListener('change',assetGrid);
+  assetGrid();
 
   // Named building templates are saved through the same draft-first
   // StudioDocuments service as scenes, never to a player wallet table.
