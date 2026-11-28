@@ -94,6 +94,32 @@ final class VisualStudioController extends Controller {
                         'created_at'=>now()]+$values);
                     $subject=$d['id'];
                     break;
+                case 'world_visibility':
+                    $d=$r->validate(['id'=>'required|exists:worlds,id',
+                        'published'=>'required|boolean','content_qa_approved'=>'required|accepted']);
+                    $this->requireReauth($r);
+                    if($d['published']&&!DB::table('levels')->where('world_id',$d['id'])
+                        ->where('published',true)->exists()){
+                        throw ValidationException::withMessages(['published'=>'لا تنشر عالمًا بدون مرحلة منشورة وصالحة.']);
+                    }
+                    DB::table('worlds')->where('id',$d['id'])
+                        ->update(['published'=>(bool)$d['published'],'updated_at'=>now()]);
+                    $subject=$d['id'];
+                    break;
+                case 'level_unpublish':
+                    $d=$r->validate(['id'=>'required|exists:levels,id',
+                        'content_qa_approved'=>'required|accepted']);
+                    $this->requireReauth($r);
+                    $level=DB::table('levels')->where('id',$d['id'])->first();
+                    if(DB::table('worlds')->where('id',$level->world_id)->where('published',true)->exists()
+                       && !DB::table('levels')->where('world_id',$level->world_id)
+                         ->where('published',true)->where('id','!=',$level->id)->exists()){
+                        throw ValidationException::withMessages(['id'=>'أخفِ العالم أولًا أو انشر مرحلة أخرى قبل إخفاء آخر مرحلة.']);
+                    }
+                    DB::table('levels')->where('id',$d['id'])->update([
+                        'published'=>false,'updated_at'=>now()]);
+                    $subject=$d['id'];
+                    break;
                 case 'level_save':
                     $title=$this->validTitle($r);
                     $d=$r->validate([
