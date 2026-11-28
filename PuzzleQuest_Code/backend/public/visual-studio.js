@@ -2,8 +2,13 @@
 (() => {
   'use strict';
   const E=id=>document.getElementById(id);
-  const data=JSON.parse(E('vs-data').textContent);
+  const data=JSON.parse(E('vs-data').content.textContent);
   const worlds=data.worlds,levels=data.levels,docs=data.documents,media=data.media,revisions=data.revisions;
+  document.querySelectorAll('form[data-confirm]').forEach(form=>{
+    form.addEventListener('submit',event=>{
+      if(!window.confirm(form.dataset.confirm))event.preventDefault();
+    });
+  });
   const image=id=>media.some(a=>a.id===id)?'/admin/visual-studio/media/'+encodeURIComponent(id):'';
   const name=item=>(item?.title?.ar||item?.title?.en||item?.id||item?.slug||'بدون اسم');
   const option=(id,title)=>{const e=document.createElement('option');e.value=id;e.textContent=title;return e;};
