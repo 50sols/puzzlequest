@@ -147,6 +147,13 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     finally{_recovering=false;}
   }
   bool isStale(String key) => _staleResponses.contains(key);
+  void reportTransportError(Object error){
+    if(error is ApiException && error.status==0){
+      offline=true;
+      _useBundledLevels();
+      notifyListeners();
+    }
+  }
 
 
   int get coins => number(obj(player['wallet'])['coins']);
