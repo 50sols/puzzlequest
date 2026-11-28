@@ -152,7 +152,7 @@ final class VisualStudioTest extends TestCase {
         $this->post('/admin/visual-studio',[
             'action'=>'media_label','id'=>$id,
             'label_ar'=>'شجرة','label_en'=>'Tree',
-        ])->assertSessionHasErrors();
+        ])->assertNotFound();
         $this->get('/admin/visual-studio/media/'.$id)->assertNotFound();
         $this->post('/admin/visual-studio',[
             'action'=>'media_upload',
