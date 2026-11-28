@@ -32,6 +32,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   bool reauthenticationRequired=false;
   int recoveryEpoch=0;
   final Set<String> _activeGameplayAttempts={};
+  int _mountedGameplayScreens=0;
+  void enterGameplay()=>_mountedGameplayScreens++;
+  void leaveGameplay(){if(_mountedGameplayScreens>0)_mountedGameplayScreens--;}
+
   void registerGameplayAttempt(String id)=>_activeGameplayAttempts.add(id);
   void unregisterGameplayAttempt(String id)=>_activeGameplayAttempts.remove(id);
 
@@ -60,6 +64,8 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   /// Only the server can validate attempts, balances and claimed rewards.
   /// Never sync local practice journals, nor race the mounted gameplay widget.
   Future<bool> _reconcileStoredAttempts(String bearer) async {
+    // The mounted level owns its journal, including while art is loading.
+    if(_mountedGameplayScreens>0)return false;
     var changed=false;
     final prefs=await SharedPreferences.getInstance();
     for(final key in prefs.getKeys().where((k)=>k.startsWith('pq.active_attempt.'))){
