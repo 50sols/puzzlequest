@@ -93,6 +93,7 @@ class _PublishedVillageSceneState extends State<PublishedVillageScene> {
         label:canUpgrade?'$buildingId stage $stage':'Village decoration',
         button:canUpgrade,
         child:Material(type:MaterialType.transparency,child:InkWell(
+          key:ValueKey('village-building-'+placement['id'].toString()),
           onTap:canUpgrade?()=>widget.onBuildingTap(buildingId):null,
           child:_art(assetId,fit:BoxFit.contain,
             fallback:upgradeable
