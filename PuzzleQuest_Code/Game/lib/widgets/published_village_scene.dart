@@ -100,12 +100,12 @@ class _PublishedVillageSceneState extends State<PublishedVillageScene> {
               Builder(builder:(context) {
                 final key='${placement['asset_id']}';
                 final x=(placement['x'] is num?(placement['x'] as num).toDouble():.5)
-                    .clamp(0.0,1.0);
+                    .clamp(0.0,1.0).toDouble();
                 final y=(placement['y'] is num?(placement['y'] as num).toDouble():.5)
-                    .clamp(0.0,1.0);
+                    .clamp(0.0,1.0).toDouble();
                 final scale=(placement['scale'] is num?(placement['scale'] as num).toDouble():1.0)
-                    .clamp(.1,4.0);
-                final size=(width*.14*scale).clamp(20.0,width*.45);
+                    .clamp(.1,4.0).toDouble();
+                final size=(width*.14*scale).clamp(20.0,width*.45).toDouble();
                 final buildingId='${placement['building_id']??''}';
                 final upgradeable=buildingId=='cottage'||buildingId=='windmill';
                 final known=levels.any((b)=>b['id']==buildingId);
