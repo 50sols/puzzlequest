@@ -25,6 +25,19 @@ jobs:
       - name: Checkout exact Git commit
         uses: actions/checkout@v4
 
+      - name: Materialize original bundled Flutter image assets
+        working-directory: .
+        run: |
+          git lfs install --local
+          git lfs pull --include="PuzzleQuest_Code/Game/assets/**" --exclude=""
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path('PuzzleQuest_Code/Game/assets')
+          images=list(root.rglob('*.png'))
+          assert images and all(p.open('rb').read(8)==b'\x89PNG\r\n\x1a\n' for p in images), "Git LFS pointer found instead of PNG"
+          print('Verified original Flutter PNG assets:', len(images))
+          PY
+
       - name: Setup PHP 8.3 for testing
         uses: shivammathur/setup-php@v2
         with:
@@ -121,6 +134,12 @@ jobs:
     steps:
       - name: Checkout exact validated source
         uses: actions/checkout@v4
+
+      - name: Materialize original Flutter artwork for signed release
+        working-directory: .
+        run: |
+          git lfs install --local
+          git lfs pull --include="PuzzleQuest_Code/Game/assets/**" --exclude=""
 
       - name: Verify trusted release signing configuration
         run: |
