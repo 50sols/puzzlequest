@@ -241,4 +241,24 @@ final class VisualStudioTest extends TestCase {
         }
     }
 
+    public function test_world_visibility_cannot_publish_empty_world_or_hide_last_level(): void {
+        $this->signIn();
+        $this->post('/admin/visual-studio',[
+            'action'=>'world_save','id'=>'hidden_world',
+            'title_ar'=>'عالم خفي','title_en'=>'Hidden World','position'=>19,
+        ])->assertRedirect('/admin/visual-studio');
+        $this->post('/admin/visual-studio',[
+            'action'=>'world_visibility','id'=>'hidden_world',
+            'published'=>1,'content_qa_approved'=>1,
+        ])->assertSessionHasErrors('published');
+        $this->assertDatabaseHas('worlds',['id'=>'hidden_world','published'=>0]);
+        $this->post('/admin/visual-studio',[
+            'action'=>'level_unpublish','id'=>'green_valley_house_001',
+            'content_qa_approved'=>1,
+        ])->assertRedirect('/admin/visual-studio');
+        $this->assertDatabaseHas('levels',['id'=>'green_valley_house_001','published'=>0]);
+        $this->assertSame(1,DB::table('worlds')
+            ->where('id','green_valley')->value('published'));
+    }
+
 }
