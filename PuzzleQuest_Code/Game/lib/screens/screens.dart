@@ -1169,13 +1169,15 @@ class _ScreenPageState extends State<ScreenPage> {
         child: _designTabs(s.tr('المهام', 'Missions'), s.tr('الأحداث', 'Events'),
           _showEvents, (value) => setState(() => _showEvents = value)),
       ),
+      // Daily rewards belong inside the same scrollable list; otherwise on
+      // shorter devices the fixed bottom panel can squeeze mission rows away.
       Expanded(child: ListView(
         key: PageStorageKey(_showEvents ? 'events-list' : 'missions-list'),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         children: [
           if (_showEvents)
-            _previewPanel(minHeight: 96, child: Text(s.tr('لا توجد فعاليات متاحة حاليًا',
-              'No events are available right now.')))
+            _previewPanel(minHeight:96,child:Text(s.tr(
+              'لا توجد فعاليات متاحة حاليًا','No events are available right now.')))
           else if(arr(data['missions']).isEmpty)
             _previewPanel(minHeight:96,child:Text(
               s.tr('لا توجد مهام منشورة حاليًا. يمكنك التحديث عند توفر مهام جديدة.',
@@ -1183,22 +1185,22 @@ class _ScreenPageState extends State<ScreenPage> {
               textAlign:TextAlign.center))
           else
             for (final raw in arr(data['missions'])) _missionCard(obj(raw)),
+          const SizedBox(height:12),
+          Material(color:Colors.transparent,borderRadius:BorderRadius.circular(16),
+            clipBehavior:Clip.antiAlias,
+            child:InkWell(onTap:()=>_navigate(33),
+              child:_previewPanel(minHeight:96,child:Row(children:[
+                _previewArt('treasure_chest',64),
+                const SizedBox(width:14),
+                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                  Text(s.tr('المكافأة اليومية','Daily Reward'),
+                    style:Theme.of(context).textTheme.titleLarge),
+                  Text(s.tr('اعرض تقويم المكافآت','View the reward calendar')),
+                ])),
+              ]))),
+          ),
         ],
       )),
-      Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-        child: Material(color: Colors.transparent, borderRadius: BorderRadius.circular(16),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(onTap: () => _navigate(33),
-            child: _previewPanel(minHeight: 96, child: Row(children: [
-              _previewArt('treasure_chest', 64),
-              const SizedBox(width: 14),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(s.tr('المكافأة اليومية', 'Daily Reward'), style: Theme.of(context).textTheme.titleLarge),
-                Text(s.tr('اعرض تقويم المكافآت', 'View the reward calendar')),
-              ])),
-            ]))),
-        ),
-      ),
     ],
   ));
 
