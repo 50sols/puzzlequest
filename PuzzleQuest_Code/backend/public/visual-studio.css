@@ -67,3 +67,8 @@
 .vs-mini-scene img{pointer-events:none;max-height:100%}
 #asset-label-form{margin-top:20px;padding:16px;border:1px solid #544474;border-radius:14px;background:#1b1638}
 @media(max-width:760px){.vs-compare{grid-template-columns:1fr}}
+
+.vs-pieces{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:12px}
+.vs-pieces figure{margin:0;padding:8px;border-radius:12px;background:#1a1537;border:1px solid #55437a;text-align:center}
+.vs-pieces img{width:100%;aspect-ratio:1;object-fit:contain}
+.vs-pieces figcaption{font-size:11px;color:#c8b8de;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
