@@ -7,8 +7,10 @@
     "app/Http/Controllers/AuthController.php",
     "app/Http/Controllers/ContentAssetController.php",
     "app/Http/Controllers/VisualStudioController.php",
+    "app/Services/BundledArt.php",
     "app/Services/Game.php",
     "app/Services/Identity.php",
+    "app/Services/StudioDocuments.php",
     "config/puzzlequest.php",
     "public/visual-studio.css",
     "public/visual-studio.js",
@@ -17,5 +19,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "v1.0.1 compatibility update: checksum-pinned published puzzle gateway, secure guest email registration, plus browser Visual Content Studio (world/level metadata, media names, multiple village draft scenes, drag/drop preview) with no schema changes. Includes new public JS/CSS assets. Staging and real-device QA mandatory."
+  "notes": "v1.0.1 full visual studio: 349 original Flutter LFS images delivered as SHA-pinned bundled-art with signed inventory, uploaded + bundled media editor, multi-village published snapshots in game catalog, backward-compatible AR/EN dashboard and immutable level gateway; backend and browser assets updated without schema migration. Must stage-upgrade and on-device QA before release."
 }
