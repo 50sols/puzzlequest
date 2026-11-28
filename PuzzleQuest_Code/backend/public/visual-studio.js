@@ -121,21 +121,89 @@
   const mediaCard=(a,click)=>{
     const b=document.createElement('button');b.type='button';b.className='vs-media-card';
     const img=document.createElement('img');img.src=image(a.id);img.loading='lazy';img.alt='صورة '+a.id;
-    const caption=document.createElement('small');caption.textContent=a.id.slice(0,12);
+    const caption=document.createElement('small');caption.textContent=a.label_ar||a.label_en||a.id.slice(0,12);
     const size=document.createElement('span');size.className='vs-size';
     size.textContent=a.width+'×'+a.height+' '+a.mime.replace('image/','');
     b.append(img,caption,size);b.addEventListener('click',click);return b;
   };
   const assetGrid=()=>{
     const q=E('asset-search').value.trim().toLowerCase();
-    const assets=media.filter(a=>!q||a.id.includes(q)||a.mime.includes(q));
+    const assets=media.filter(a=>!q||a.id.includes(q)||a.mime.includes(q)||
+      (a.label_ar||'').toLowerCase().includes(q)||(a.label_en||'').toLowerCase().includes(q));
     clear(E('asset-grid'),assets.length?'':'ارفع أول صورة لإظهارها هنا');
-    for(const a of assets)E('asset-grid').append(mediaCard(a,()=>{tab('villages');addObject(a.id);}));
+    for(const a of assets)E('asset-grid').append(mediaCard(a,()=>{
+      E('asset-label-id').value=a.id;
+      E('asset-label-ar').value=a.label_ar||'';
+      E('asset-label-en').value=a.label_en||'';
+      E('asset-label-status').textContent='الصورة المختارة: '+a.id;
+      E('asset-label-ar').focus();
+    }));
     clear(E('building-gallery'),media.length?'':'اختر صور مبانٍ من مكتبة الصور');
-    for(const a of media)E('building-gallery').append(mediaCard(a,()=>addObject(a.id)));
+    const buildingNames=new Map(docs.filter(d=>d.kind==='village_item')
+      .map(d=>[d.draft_payload?.image_asset_id,name(d)]));
+    for(const a of media){
+      const card=mediaCard(a,()=>addObject(a.id));
+      if(buildingNames.has(a.id))card.title=buildingNames.get(a.id);
+      E('building-gallery').append(card);
+    }
   };
   E('asset-search').addEventListener('input',assetGrid);assetGrid();
 
+  // Named building templates are saved through the same draft-first
+  // StudioDocuments service as scenes, never to a player wallet table.
+  const items=docs.filter(d=>d.kind==='village_item');
+  selectOptions('item-world',worldOptions,'كل العوالم');
+  selectOptions('item-image',imageOptions,'اختر صورة المبنى');
+  const itemPicker=E('item-picker');
+  for(const d of items)itemPicker.append(option(d.id,name(d)+' · '+d.slug));
+  const itemPreview=()=>{
+    const src=image(E('item-image').value);
+    if(src)E('item-image-preview').src=src;
+    else E('item-image-preview').removeAttribute('src');
+  };
+  const openItem=d=>{
+    E('item-id').value=d?.id||'';E('item-revision').value=d?.draft_revision||1;
+    E('item-slug').value=d?.slug||'';E('item-slug').readOnly=!!d;
+    E('item-world').value=d?.world_id||'';
+    E('item-ar').value=d?.title?.ar||'';E('item-en').value=d?.title?.en||'';
+    E('item-position').value=d?.position||items.length+1;
+    E('item-image').value=d?.draft_payload?.image_asset_id||'';
+    itemPreview();
+  };
+  itemPicker.addEventListener('change',()=>openItem(items.find(d=>d.id===itemPicker.value)||null));
+  E('item-image').addEventListener('change',itemPreview);
+  openItem(null);
+
+  // WYSIWYG comparison uses the same immutable published snapshot returned
+  // by StudioDocuments::serialize. No POST is performed by the preview.
+  const comparable=docs.filter(d=>d.kind==='village_scene'||d.kind==='world_art');
+  const compare=E('compare-picker');
+  for(const d of comparable)compare.append(option(d.id,name(d)+' · '+d.kind));
+  const mini=(target,payload)=>{
+    const host=E(target);host.replaceChildren();
+    if(!payload){host.textContent='لم يُنشر هذا المحتوى بعد';return;}
+    const scene=payload.payload||payload;
+    const source=image(scene.background_asset_id||scene.cover_asset_id);
+    host.style.backgroundImage=source?'url("'+source+'")':'none';
+    if(!source)host.textContent='لا توجد خلفية محددة';
+    for(const o of Array.isArray(scene.objects)?scene.objects:[]){
+      const src=image(o.asset_id);if(!src)continue;
+      const icon=document.createElement('img');icon.src=src;icon.alt='مبنى';
+      icon.style.position='absolute';icon.style.width='14%';
+      icon.style.left=(Math.min(1,Math.max(0,Number(o.x||0)))*100)+'%';
+      icon.style.top=(Math.min(1,Math.max(0,Number(o.y||0)))*100)+'%';
+      icon.style.transform='translate(-50%,-50%) scale('+Math.min(4,Math.max(.1,Number(o.scale||1)))+')';
+      icon.style.zIndex=String((Number(o.z)||0)+101);
+      host.append(icon);
+    }
+  };
+  const showCompare=()=>{
+    const d=comparable.find(d=>d.id===compare.value);
+    mini('compare-draft',d?.draft_payload||null);
+    mini('compare-live',d?.published_payload?.payload||null);
+  };
+  compare.addEventListener('change',showCompare);
+  if(comparable.length){compare.value=comparable[0].id;showCompare();}
   let activeScene=null,placed=[],selection=null;
   const limit=(x,min,max)=>Math.min(max,Math.max(min,Number.isFinite(x)?x:min));
   const selected=()=>placed.find(o=>o.id===selection);
