@@ -61,6 +61,33 @@ class _ScreenPageState extends State<ScreenPage> {
   final _gameplayKey = GlobalKey<PuzzleGameplayState>();
   PuzzleSession get s=>widget.session;
   int get id=>widget.id;
+  int _seenRecoveryEpoch=0;
+  @override void initState(){
+    super.initState();
+    _seenRecoveryEpoch=widget.session.recoveryEpoch;
+    widget.session.addListener(_onRecoveredSession);
+  }
+  @override void didUpdateWidget(covariant ScreenPage oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(!identical(oldWidget.session,widget.session)){
+      oldWidget.session.removeListener(_onRecoveredSession);
+      _seenRecoveryEpoch=widget.session.recoveryEpoch;
+      widget.session.addListener(_onRecoveredSession);
+      _queries.clear();
+    }
+  }
+  void _onRecoveredSession(){
+    if(!mounted || widget.session.recoveryEpoch==_seenRecoveryEpoch)return;
+    _seenRecoveryEpoch=widget.session.recoveryEpoch;
+    // Clear completed FutureBuilders so already-open mission and reward routes
+    // re-read authoritative data without navigating or restarting the app.
+    setState(()=>_queries.clear());
+  }
+  @override void dispose(){
+    widget.session.removeListener(_onRecoveredSession);
+    super.dispose();
+  }
+
   Future<void> _navigate(int target,[Map<String,dynamic> extra=const {}]) async {
     if (target == 5 && s.authenticated && !s.offline) {
       try { await s.refreshCatalog(); } catch (_) {}
