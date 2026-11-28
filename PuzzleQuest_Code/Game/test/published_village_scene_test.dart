@@ -31,7 +31,7 @@ void main() {
     expect(cached,isNotNull);
     expect(requests,1);
     expect(await cached!.readAsBytes(),image);
-    final bad=await store.fileFor({...entry,'sha256':'0'*64});
+    final bad=await store.fileFor({...entry,'sha256':List.filled(64,'0').join()});
     expect(bad,isNull);
     expect(requests,2);
     expect(await store.fileFor({...entry,'url':'https://evil.invalid/photo.png'}),isNull);
