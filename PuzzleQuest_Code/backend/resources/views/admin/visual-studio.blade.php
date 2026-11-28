@@ -273,6 +273,6 @@
 </div>
 <footer>Draft-first · Assets are referenced by immutable identifiers · No changes to player balances or progress · {{ now()->utc()->format('Y-m-d H:i') }} UTC</footer>
 </main>
-<script id="vs-data" type="application/json">@json(['worlds'=>$worlds,'levels'=>$levels,'media'=>$media,'documents'=>$documents,'revisions'=>$revisions], JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)</script>
+<script id="vs-data" type="application/json">{!! $studioDataJson !!}</script>
 <script src="{{ asset('visual-studio.js') }}" defer></script>
 </body></html>
