@@ -14,6 +14,7 @@
     "config/puzzlequest.php",
     "public/visual-studio.css",
     "public/visual-studio.js",
+    "resources/product/bundled_art_index.json",
     "resources/views/admin/module.blade.php",
     "resources/views/admin/visual-studio.blade.php",
     "routes/api.php",
