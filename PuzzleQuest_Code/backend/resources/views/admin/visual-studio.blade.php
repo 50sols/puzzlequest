@@ -58,7 +58,7 @@
         <button>حفظ اسم العالم</button>
       </form>
       <form method="post" action="/admin/visual-studio" id="world-visibility-form"
-        onsubmit="return confirm('تغيير حالة العالم سيؤثر على ظهور مراحله للاعبين. هل تمت مراجعة المحتوى؟')">
+        data-confirm="تغيير حالة العالم سيؤثر على ظهور مراحله للاعبين. هل تمت مراجعة المحتوى؟">
         @csrf<input type="hidden" name="action" value="world_visibility">
         <input type="hidden" name="id" id="visibility-world-id">
         <label>حالة العالم<select name="published" id="visibility-world-status">
@@ -114,7 +114,7 @@
         <button>حفظ بيانات المرحلة</button>
       </form>
       <form method="post" action="/admin/visual-studio" id="level-hide-form"
-        onsubmit="return confirm('إخفاء المرحلة عن البدايات الجديدة؟ لن تتغير المحاولات القديمة.')">
+        data-confirm="إخفاء المرحلة عن البدايات الجديدة؟ لن تتغير المحاولات القديمة.">
         @csrf<input type="hidden" name="action" value="level_unpublish">
         <input type="hidden" name="id" id="unpublish-level-id">
         <label class="check"><input type="checkbox" name="content_qa_approved" value="1" required> أوافق على إخفاء المرحلة للمستخدمين الجدد</label>
@@ -259,7 +259,7 @@
         <h3>{{ $doc['title']['ar'] ?? $doc['slug'] }}</h3>
         <p>{{ $doc['slug'] }} · مسودة {{ $doc['draft_revision'] }} / منشور {{ $doc['live_revision'] }}</p>
         <span class="vs-state">{{ $doc['state']==='published'?'منشور':'مسودة' }}</span>
-        <form method="post" action="/admin/visual-studio" onsubmit="return confirm('هل تم اختبار المحتوى وتريد نشر هذه المسودة؟')">
+        <form method="post" action="/admin/visual-studio" data-confirm="هل تم اختبار المحتوى وتريد نشر هذه المسودة؟">
           @csrf<input type="hidden" name="action" value="document_publish">
           <input type="hidden" name="id" value="{{ $doc['id'] }}">
           <input type="hidden" name="draft_revision" value="{{ $doc['draft_revision'] }}">
@@ -277,7 +277,7 @@
       @if($rev->state==='ready')
       <article><h3>{{ $rev->level_id }}</h3><p>Revision {{ substr($rev->revision,0,16) }}</p>
         <img class="vs-revision-thumb" src="/admin/visual-studio/master/{{ $rev->id }}" alt="معاينة الصورة الأصلية">
-        <form method="post" action="/admin/visual-studio" onsubmit="return confirm('تأكيد النشر بعد QA الفعلي؟')">
+        <form method="post" action="/admin/visual-studio" data-confirm="تأكيد النشر بعد QA الفعلي؟">
         @csrf<input type="hidden" name="action" value="content_publish">
         <input type="hidden" name="id" value="{{ $rev->id }}">
         <label class="check"><input type="checkbox" name="device_qa" value="1" required> تم الاختبار على الجهاز</label>
@@ -295,6 +295,6 @@
 </div>
 <footer>Draft-first · Assets are referenced by immutable identifiers · No changes to player balances or progress · {{ now()->utc()->format('Y-m-d H:i') }} UTC</footer>
 </main>
-<script id="vs-data" type="application/json">{!! $studioDataJson !!}</script>
+<template id="vs-data">{!! $studioDataJson !!}</template>
 <script src="{{ asset('visual-studio.js') }}" defer></script>
 </body></html>
