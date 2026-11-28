@@ -59,3 +59,11 @@
 @media(max-width:1200px){.vs-split,.vs-editor{grid-template-columns:1fr}.vs-canvas{max-width:900px}}
 @media(max-width:800px){.vs-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.vs-level-preview{grid-template-columns:1fr}.vs-tabs{position:static}.vs-tab{font-size:13px}.visual-studio .workspace{padding:14px}.vs-pane section{padding:14px}.vs-inspector .form-grid{grid-template-columns:1fr 1fr}}
 @media(prefers-reduced-motion:reduce){.visual-studio *{scroll-behavior:auto!important;transition:none!important}}
+
+.vs-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0 24px}
+.vs-compare figure{margin:0;border:1px solid #564377;background:#1b1538;border-radius:15px;overflow:hidden;padding:12px}
+.vs-compare figcaption{font-size:13px;font-weight:700;color:#fff;margin-bottom:8px}
+.vs-mini-scene{position:relative;aspect-ratio:4/3;background:#211a43 center/cover no-repeat;border:1px solid #7c6292;border-radius:12px;display:grid;place-items:center;text-align:center;font-size:13px;color:#d3cae4;overflow:hidden}
+.vs-mini-scene img{pointer-events:none;max-height:100%}
+#asset-label-form{margin-top:20px;padding:16px;border:1px solid #544474;border-radius:14px;background:#1b1638}
+@media(max-width:760px){.vs-compare{grid-template-columns:1fr}}
