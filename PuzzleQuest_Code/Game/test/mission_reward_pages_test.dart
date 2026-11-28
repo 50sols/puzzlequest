@@ -47,7 +47,8 @@ void main() {
           'id':'puzzle_builder','name':{'en':'Puzzle Builder','ar':'مركب البازل'},
           'progress':1,'target':3,'eligible':false,
           'claimed':false,'reward_coins':50,
-        }],'events':[]}),200);
+        }],'events':[]}),200,
+          headers:const {'content-type':'application/json; charset=utf-8'});
       }
       return http.Response('{}',200);
     }))..token='qa';
