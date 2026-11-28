@@ -80,6 +80,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('قرية الغرب').last);
     expect(selection,'village-west');
+    // Unmount the previous Navigator/Dropdown overlay completely before
+    // testing a tap on the new scene's building (not on an old route barrier).
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
     await tester.pumpWidget(MaterialApp(home:Scaffold(
       body:SizedBox(height:500,width:420,child:PublishedVillageScene(
         scene:second,scenes:[first,second],assets:const {},buildings:const [
@@ -88,7 +92,7 @@ void main() {
         onSelect:(id)=>selection=id,onBuildingTap:(id)=>building=id,
       )),
     )));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(tester.widget<DropdownButton<String>>(
       find.byType(DropdownButton<String>)).value,'village-west');
     // Economy upgrades remain controlled by the original building ID.
