@@ -13,6 +13,11 @@ Supported upgrade: **v1.0.0 → v1.0.1**, fixed cPanel subdomain layout only.
 - Protects immutable content: only files in the published revision's SHA-256 allowlist can be downloaded.
 - Keeps all existing puzzle revisions, player progress, wallets, content uploads, and private .env unchanged.
 - No schema migrations or Composer dependency updates; the Admin frontend JS/CSS is updated.
+- Registers **all 349 original Flutter image paths** in the browser Studio catalog and embeds their real Git LFS image bytes in both Setup and Update ZIP packages; hashes and image file signatures are checked during CI packaging. Bundled images are managed as stable `bundled/...` asset references without duplicating binary files in Git.
+- Serves original art through checksum-verified and admin-authenticated previews, and includes only published scene references + trusted SHA-256/HTTPS asset URLs in the player's game catalog.
+- The updated Flutter client uses those published village scenes and background/building coordinates, offers a village selector, caches remote images by SHA-256, falls back to bundled images offline, and leaves the existing building wallet/upgrade endpoints unchanged.
+- Old clients remain compatible with their existing cottage/windmill village until the new QA APK is installed; publishing a scene does not update previously installed client binaries.
+
 
 ## Install via Admin → Settings → System Updates
 Upload the signed `PuzzleQuest-Update-v1.0.1.zip`; Verify → Backup → Install → Health check.
