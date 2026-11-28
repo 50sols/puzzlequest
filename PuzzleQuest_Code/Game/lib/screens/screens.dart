@@ -313,10 +313,10 @@ class _ScreenPageState extends State<ScreenPage> {
           const SizedBox(width: 3),
           Expanded(child: FutureBuilder<Map<String, dynamic>>(
             future: s.authenticated && !s.offline
-                ? _queries.putIfAbsent('missions', () => s.api.get('missions'))
+                ? _queries.putIfAbsent('missions', () => s.fetch('missions','missions'))
                 : null,
             builder: (context, snapshot) {
-              final pending = arr(snapshot.data?['missions']).map(obj)
+              final pending = arr((snapshot.data ?? s.cached('missions'))['missions']).map(obj)
                   .where((mission) => mission['eligible'] == true && mission['claimed'] != true).length;
               return _homeShortcut('assets/design/art/rewards/puzzle_piece.png', s.tr('المهام', 'Missions'), pending,
                 () => _navigate(8));
@@ -1064,25 +1064,73 @@ class _ScreenPageState extends State<ScreenPage> {
   ));
 
   final Map<String,Future<Map<String,dynamic>>> _queries={};
+  // Never present missing server-owned reward data as an empty success.
+  Widget _unavailableRewardData(String path,{bool needsAccount=false}) =>
+    Center(child:Padding(padding:const EdgeInsets.all(24),child:Column(
+      mainAxisSize:MainAxisSize.min,children:[
+      Icon(needsAccount?Icons.account_circle_outlined:Icons.wifi_off_rounded,
+        color:PQColors.gold,size:48),
+      const SizedBox(height:14),
+      Text(needsAccount
+        ? s.tr('المهام والمكافآت الرسمية تحتاج حساب ضيف متصل أو حسابًا مسجلًا.',
+          'Official missions and rewards need an online guest or registered account.')
+        : s.tr('تعذر تحميل بيانات المهام والمكافآت. يمكنك مواصلة لعب البازل دون اتصال.',
+          'Missions and rewards are unavailable. You can still play puzzles offline.'),
+        textAlign:TextAlign.center),
+      const SizedBox(height:16),
+      PQAction(label:needsAccount
+          ? s.tr('تسجيل الدخول أو اللعب كضيف','Sign in or continue as guest')
+          : s.tr('إعادة تحميل البيانات','Retry loading'),
+        onPressed:needsAccount?()=>_navigate(18):()=>_reload(path)),
+    ])));
+
+  Widget _cachedRewardView(String path,Widget content)=>Column(children:[
+    Padding(padding:const EdgeInsets.fromLTRB(16,8,16,4),
+      child:Row(children:[
+        const Icon(Icons.cloud_off_rounded,color:PQColors.gold,size:19),
+        const SizedBox(width:8),
+        Expanded(child:Text(
+          s.tr('آخر بيانات محفوظة. تحصيل المكافآت يتطلب اتصالًا بالخادم.',
+            'Showing saved data. Claims require a server connection.'),
+          style:const TextStyle(fontSize:12,color:PQColors.muted))),
+        TextButton(onPressed:()=>_reload(path),
+          child:Text(s.tr('تحديث','Refresh'))),
+      ])),
+    Expanded(child:content),
+  ]);
+
   Widget _data(String path,Widget Function(Map<String,dynamic>) builder){
-    const offlineAllowed={'missions','collections','village','shop','rewards/daily','leaderboard/weekly'};
-    if(!s.authenticated&&!(s.practiceMode&&offlineAllowed.contains(path))){
-      return PQEmpty(text:s.tr('سجّل الدخول أو تابع كضيف لعرض بياناتك','Sign in or play as guest to view your data'));
-    }
-    if(s.practiceMode){
-      if(!offlineAllowed.contains(path))return PQEmpty(text:s.tr('هذه الخدمة تتطلب اتصالًا','This feature requires internet'));
-      return builder(s.cached(path));
+    const safeOffline={'missions','collections','village','shop','rewards/daily','leaderboard/weekly'};
+    if(!s.authenticated){
+      if(s.offlineGuest && safeOffline.contains(path)){
+        return _unavailableRewardData(path,needsAccount:true);
+      }
+      return PQEmpty(text:s.tr('سجّل الدخول أو تابع كضيف لعرض بياناتك',
+        'Sign in or play as guest to view your data'));
     }
     return FutureBuilder<Map<String,dynamic>>(
       future:_queries.putIfAbsent(path,()=>s.fetch(path,path)),
       builder:(ctx,snapshot){
-        if(snapshot.connectionState!=ConnectionState.done)return Center(child:PQInlineStatus(
-          state:PQInlineState.loading,message:s.tr('جاري التحميل','Loading')));
-        if(snapshot.hasError&&s.cached(path).isNotEmpty)return builder(s.cached(path));
-        if(snapshot.hasError)return Center(child:PQInlineStatus(
-          state:s.offline?PQInlineState.offline:PQInlineState.error,
-          message:_errorText(snapshot.error!),onRetry:()=>_reload(path)));
-        return builder(snapshot.data??{});
+        final stored=s.cached(path);
+        final hasStored=stored.isNotEmpty;
+        if(snapshot.connectionState!=ConnectionState.done){
+          if(hasStored)return _cachedRewardView(path,builder(stored));
+          return Center(child:PQInlineStatus(
+            state:PQInlineState.loading,message:s.tr('جاري التحميل','Loading')));
+        }
+        if(snapshot.hasError){
+          if(hasStored && s.offline)return _cachedRewardView(path,builder(stored));
+          if(snapshot.error is ApiException &&
+              (snapshot.error as ApiException).status==0){
+            return _unavailableRewardData(path);
+          }
+          return Center(child:PQInlineStatus(
+            state:s.offline?PQInlineState.offline:PQInlineState.error,
+            message:_errorText(snapshot.error!),onRetry:()=>_reload(path)));
+        }
+        final data=snapshot.data??{};
+        if(s.isStale(path))return _cachedRewardView(path,builder(data));
+        return builder(data);
       },
     );
   }
@@ -1107,6 +1155,11 @@ class _ScreenPageState extends State<ScreenPage> {
           if (_showEvents)
             _previewPanel(minHeight: 96, child: Text(s.tr('لا توجد فعاليات متاحة حاليًا',
               'No events are available right now.')))
+          else if(arr(data['missions']).isEmpty)
+            _previewPanel(minHeight:96,child:Text(
+              s.tr('لا توجد مهام منشورة حاليًا. يمكنك التحديث عند توفر مهام جديدة.',
+                'No missions are published right now. Refresh to check again.'),
+              textAlign:TextAlign.center))
           else
             for (final raw in arr(data['missions'])) _missionCard(obj(raw)),
         ],
@@ -1155,7 +1208,7 @@ class _ScreenPageState extends State<ScreenPage> {
         ]),
         const SizedBox(height: 12),
         PQMissionClaimButton(
-          eligible: mission['eligible'] == true,
+          eligible: mission['eligible'] == true && !s.offline && !s.isStale('missions'),
           claimed: mission['claimed'] == true,
           arabic: s.arabic,
           onClaim: () => _perform(() async {
@@ -1345,6 +1398,7 @@ class _ScreenPageState extends State<ScreenPage> {
 
   Widget _daily() => _data('rewards/daily', (data) {
     final calendar = arr(data['calendar']);
+    if(calendar.isEmpty)return _unavailableRewardData('rewards/daily');
     final day = number(data['next_day']);
     final claimed = data['claimed_today'] == true;
     // The calendar GET reports the next day, including after today's claim.
@@ -1406,7 +1460,8 @@ class _ScreenPageState extends State<ScreenPage> {
               label: claimed ? s.tr('تم الاستلام اليوم', 'Claimed today')
                 : reward == null ? s.tr('استلم مكافأة اليوم', 'Claim today')
                 : s.tr('استلم $coins عملة', 'Claim $coins Coins'),
-              onPressed: claimed || reward == null ? null : () => _perform(() async {
+              onPressed: claimed || reward == null || s.offline || s.isStale('rewards/daily')
+                ? null : () => _perform(() async {
                 await s.mutate('rewards/daily/claim');
                 _reload('rewards/daily');
               })),
