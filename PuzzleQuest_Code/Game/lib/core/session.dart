@@ -1,4 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/widgets.dart';
+import 'offline_journal.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -6,7 +10,7 @@ import 'api.dart';
 import 'models.dart';
 import 'push_service.dart';
 
-class PuzzleSession extends ChangeNotifier {
+class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   PuzzleSession({ApiClient? client}) : api = client ?? ApiClient();
   final ApiClient api;
   PushService? _pushService;
@@ -23,6 +27,125 @@ class PuzzleSession extends ChangeNotifier {
   final Map<String, dynamic> _cache = {};
   // Cached server data is display-only. It must never authorize an offline claim.
   final Set<String> _staleResponses = {};
+  Timer? _recoveryTimer;
+  bool _watchingRecovery=false, _foreground=true, _recovering=false;
+  int recoveryEpoch=0;
+  final Set<String> _activeGameplayAttempts={};
+  void registerGameplayAttempt(String id)=>_activeGameplayAttempts.add(id);
+  void unregisterGameplayAttempt(String id)=>_activeGameplayAttempts.remove(id);
+
+  /// Retry real API health, not just Wi-Fi availability. No new native plugin.
+  /// Only authenticated, foreground sessions are polled.
+  void startRecoveryMonitor() {
+    if(_watchingRecovery)return;
+    _watchingRecovery=true;
+    WidgetsBinding.instance.addObserver(this);
+    _recoveryTimer=Timer.periodic(const Duration(seconds:10),(_){
+      if(_foreground && authenticated && (offline || _staleResponses.isNotEmpty)){
+        unawaited(recoverOnline());
+      }
+    });
+    if(authenticated && offline)unawaited(recoverOnline());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    _foreground=state==AppLifecycleState.resumed;
+    if(_foreground && authenticated)unawaited(recoverOnline());
+  }
+
+  /// Only the server can validate attempts, balances and claimed rewards.
+  /// Never sync local practice journals, nor race the mounted gameplay widget.
+  Future<bool> _reconcileStoredAttempts(String bearer) async {
+    var changed=false;
+    final prefs=await SharedPreferences.getInstance();
+    for(final key in prefs.getKeys().where((k)=>k.startsWith('pq.active_attempt.'))){
+      if(api.token!=bearer)return changed;
+      final attemptId=prefs.getString(key);
+      if(attemptId==null || attemptId.isEmpty ||
+          _activeGameplayAttempts.contains(attemptId))continue;
+      final journal=await PlacementJournal.restore(attemptId);
+      if(journal.offlineTicket || prefs.containsKey('pq.attempt_snapshot.$attemptId')){
+        // Ticket replay requires active level geometry and ticket expiration
+        // checks; the game will retry it when the level screen is mounted.
+        continue;
+      }
+      try {
+        final live=await api.get('attempts/$attemptId');
+        if(api.token!=bearer)return changed;
+        if(live['state']=='completed'){
+          await journal.discardAfterServerConfirmation();
+          await prefs.remove(key);
+          changed=true;
+          continue;
+        }
+        if(live['state']!='playing' && live['state']!='paused')continue;
+        if(journal.events.isEmpty)continue;
+        // Match the gameplay writer's idempotency hash and exact event IDs.
+        final events=List<Map<String,dynamic>>.from(journal.events);
+        final operation=sha256.convert(utf8.encode(jsonEncode(events))).toString();
+        final result=await api.postWithKey('attempts/$attemptId/events',
+          {'events':events},operation);
+        if(api.token!=bearer)return changed;
+        final ack=arr(result['placed_piece_ids']).map((value)=>'$value').toSet();
+        if(ack.containsAll(events.map((event)=>'${event['piece_id']}'))){
+          await journal.markAcknowledged();
+          changed=true;
+        }
+        if(result['state']=='completed'){
+          await journal.discardAfterServerConfirmation();
+          await prefs.remove(key);
+          changed=true;
+        }
+      }on ApiException catch(error){
+        if(error.status==0)rethrow;
+        // Do not discard unconfirmed events, expired tickets or wrong-owner
+        // attempts; they remain available for review / later retry.
+      }catch(_){ /* Keep the pending journal untouched on unexpected failures. */ }
+    }
+    return changed;
+  }
+
+  /// Single-flight reconnect. Re-reads all server-owned mission/reward data,
+  /// then notifies existing routes to replace old FutureBuilder snapshots.
+  Future<bool> recoverOnline() async {
+    if(_recovering || !authenticated || !_foreground)return false;
+    final bearer=api.token!;
+    _recovering=true;
+    try{
+      var current=await api.get('me');
+      if(api.token!=bearer)return false;
+      final applied=await _reconcileStoredAttempts(bearer);
+      if(api.token!=bearer)return false;
+      if(applied)current=await api.get('me');
+      if(api.token!=bearer)return false;
+      player=current;
+      await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+      offline=false;
+      status=null;
+      try{await refreshCatalog();}
+      on ApiException catch(error){
+        if(error.status==0)offline=true;
+      }catch(_){ /* Other pages may remain usable even if the catalog fails. */ }
+      for(final path in const ['missions','rewards/daily','collections','village']){
+        if(api.token!=bearer)return false;
+        try{await fetch(path,path);}on ApiException catch(_){
+          // The specific screen reports a server error; other screens can recover.
+        }catch(_){}
+      }
+      if(api.token!=bearer)return false;
+      if(!offline)await _flushPendingAvatar();
+      recoveryEpoch++;
+      notifyListeners();
+      return !offline;
+    }on ApiException catch(error){
+      if(error.status==0)offline=true;
+      status=error.message;
+      notifyListeners();
+      return false;
+    }catch(_){return false;}
+    finally{_recovering=false;}
+  }
   bool isStale(String key) => _staleResponses.contains(key);
 
 
@@ -350,5 +473,7 @@ class PuzzleSession extends ChangeNotifier {
     else{await _pushService!.disable();}
   }
   @override
-  void dispose() {_pushService?.dispose();api.dispose();super.dispose();}
+  void dispose() { _recoveryTimer?.cancel();
+    if(_watchingRecovery)WidgetsBinding.instance.removeObserver(this);
+    _pushService?.dispose();api.dispose();super.dispose();}
 }
