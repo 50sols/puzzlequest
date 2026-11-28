@@ -50,8 +50,15 @@ final class VisualStudioController extends Controller {
         $documents=DB::table('studio_documents')->whereIn('kind',['world_art','village_scene','village_item'])
             ->orderBy('kind')->orderBy('position')->limit(500)->get()
             ->map(fn($d)=>$this->documents->serialize($d))->all();
+        // Escape HTML-significant characters before embedding JSON in a
+        // non-executable application/json script node (safe against </script>).
+        $studioDataJson=json_encode([
+            'worlds'=>$worlds,'levels'=>$levels,'revisions'=>$revisions,
+            'media'=>$media,'documents'=>$documents,
+        ],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|
+          JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
         return response()->view('admin.visual-studio',compact(
-            'worlds','levels','revisions','media','documents',
+            'worlds','levels','revisions','media','documents','studioDataJson',
         ))->header('Cache-Control','no-store');
     }
 
