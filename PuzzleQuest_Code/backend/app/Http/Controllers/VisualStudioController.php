@@ -1,0 +1,269 @@
+<?php
+namespace App\Http\Controllers;
+
+use App\Services\{Content,Settings,StudioDocuments};
+use App\Support\Json;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Session-authenticated, browser-first editor. The pre-existing StudioDocuments
+ * service owns draft/publish semantics; this layer never rewrites a live snapshot.
+ */
+final class VisualStudioController extends Controller {
+    public function __construct(
+        private StudioDocuments $documents,
+        private Settings $settings,
+    ) {}
+
+    private function actor(Request $request): object {
+        $admin=$request->attributes->get('admin');
+        abort_unless($admin && in_array($admin->role,['owner','content'],true),403);
+        return $admin;
+    }
+
+    public function index(Request $request) {
+        $this->actor($request);
+        $worlds=DB::table('worlds')->orderBy('position')->get()->map(fn($w)=>[
+            'id'=>$w->id,'title'=>Json::read($w->title),'position'=>(int)$w->position,
+            'published'=>(bool)$w->published,
+        ])->all();
+        $levels=DB::table('levels')->orderBy('world_id')->orderBy('position')->limit(500)->get()
+            ->map(fn($l)=>[
+                'id'=>$l->id,'world_id'=>$l->world_id,'display_code'=>$l->display_code,
+                'title'=>Json::read($l->title),'position'=>(int)$l->position,
+                'previous_level_id'=>$l->previous_level_id,'published'=>(bool)$l->published,
+                'active_revision_id'=>$l->active_revision_id,
+            ])->all();
+        $revisions=DB::table('content_revisions')->orderByDesc('created_at')->limit(150)
+            ->get(['id','level_id','revision','state','published_at'])->all();
+        $media=DB::table('studio_media')->orderByDesc('created_at')->limit(500)
+            ->get(['id','mime','width','height','sha256','bytes','created_at'])->all();
+        $documents=DB::table('studio_documents')->whereIn('kind',['world_art','village_scene','village_item'])
+            ->orderBy('kind')->orderBy('position')->limit(500)->get()
+            ->map(fn($d)=>$this->documents->serialize($d))->all();
+        return response()->view('admin.visual-studio',compact(
+            'worlds','levels','revisions','media','documents',
+        ))->header('Cache-Control','no-store');
+    }
+
+    private function validTitle(Request $r): array {
+        return $r->validate([
+            'title_ar'=>'required|string|min:2|max:120',
+            'title_en'=>'required|string|min:2|max:120',
+        ]);
+    }
+
+    public function action(Request $r) {
+        $actor=$this->actor($r);
+        $action=$r->input('action');
+        $subject=null;
+        try {
+            switch($action) {
+                case 'world_save':
+                    $title=$this->validTitle($r);
+                    $d=$r->validate([
+                        'id'=>'required|regex:/^[a-z0-9_]{3,80}$/D',
+                        'position'=>'required|integer|between:1,100000',
+                    ]);
+                    $current=DB::table('worlds')->where('id',$d['id'])->first();
+                    if($current && $current->published && (int)$current->position!==(int)$d['position']){
+                        throw ValidationException::withMessages(['position'=>'لا يمكن إعادة ترتيب عالم منشور دون خطة ترحيل.']);
+                    }
+                    $values=[
+                        'title'=>Json::encode(['ar'=>$title['title_ar'],'en'=>$title['title_en']]),
+                        'position'=>(int)$d['position'],'updated_at'=>now(),
+                    ];
+                    if($current)DB::table('worlds')->where('id',$d['id'])->update($values);
+                    else DB::table('worlds')->insert(['id'=>$d['id'],'published'=>false,
+                        'created_at'=>now()]+$values);
+                    $subject=$d['id'];
+                    break;
+                case 'level_save':
+                    $title=$this->validTitle($r);
+                    $d=$r->validate([
+                        'id'=>'required|regex:/^[a-z0-9_]{3,100}$/D',
+                        'world_id'=>'required|exists:worlds,id',
+                        'display_code'=>'required|regex:/^[0-9]+-[0-9]+$/D',
+                        'position'=>'required|integer|between:1,100000',
+                        'previous_level_id'=>'nullable|exists:levels,id',
+                    ]);
+                    $previous=$d['previous_level_id']??null;
+                    if($previous && ($previous===$d['id'] ||
+                        DB::table('levels')->where('id',$previous)->value('world_id')!==$d['world_id'])){
+                        throw ValidationException::withMessages(['previous_level_id'=>'يجب اختيار مرحلة سابقة من نفس العالم.']);
+                    }
+                    $existing=DB::table('levels')->where('id',$d['id'])->first();
+                    if($existing && ($existing->world_id!==$d['world_id'] ||
+                        $existing->display_code!==$d['display_code'])){
+                        throw ValidationException::withMessages(['id'=>'هوية المرحلة وكودها ثابتان بعد الإنشاء.']);
+                    }
+                    if($existing && $existing->published &&
+                        ((int)$existing->position!==(int)$d['position'] ||
+                         $existing->previous_level_id!==$previous)){
+                        throw ValidationException::withMessages(['position'=>'تغيير مسار مرحلة منشورة يتطلب خطة ترحيل.']);
+                    }
+                    if(DB::table('levels')->where('world_id',$d['world_id'])
+                        ->where('position',$d['position'])->where('id','!=',$d['id'])->exists()){
+                        throw ValidationException::withMessages(['position'=>'هذا الترتيب مستخدم في العالم.']);
+                    }
+                    if(DB::table('levels')->where('display_code',$d['display_code'])
+                        ->where('id','!=',$d['id'])->exists()){
+                        throw ValidationException::withMessages(['display_code'=>'الكود مستخدم لمرحلة أخرى.']);
+                    }
+                    $values=['title'=>Json::encode(['ar'=>$title['title_ar'],'en'=>$title['title_en']]),
+                        'position'=>(int)$d['position'],'previous_level_id'=>$previous,'updated_at'=>now()];
+                    if($existing)DB::table('levels')->where('id',$d['id'])->update($values);
+                    else DB::table('levels')->insert($values+[
+                        'id'=>$d['id'],'world_id'=>$d['world_id'],
+                        'display_code'=>$d['display_code'],'published'=>false,
+                        'created_at'=>now(),
+                    ]);
+                    $subject=$d['id'];
+                    break;
+                case 'media_upload':
+                    $r->validate(['image'=>'required|file|max:8192']);
+                    $file=$r->file('image');$path=$file->getRealPath();
+                    $info=@getimagesize($path);
+                    if(!$info||!in_array($info['mime'],['image/png','image/jpeg','image/webp'],true)||
+                        $info[0]<16||$info[1]<16||$info[0]*$info[1]>12000000||
+                        !function_exists('imagecreatefromstring')){
+                        throw ValidationException::withMessages(['image'=>'اختر صورة PNG أو JPEG أو WebP صالحة.']);
+                    }
+                    $bytes=file_get_contents($path);
+                    $bitmap=@imagecreatefromstring($bytes);
+                    if(!$bitmap)throw ValidationException::withMessages(['image'=>'ملف الصورة تالف أو غير مدعوم.']);
+                    imagedestroy($bitmap);
+                    $ext=match($info['mime']){'image/png'=>'png','image/jpeg'=>'jpg','image/webp'=>'webp'};
+                    $id=(string)Str::uuid();$folder=public_path('studio-media');
+                    if(!is_dir($folder) && !mkdir($folder,0755,true) && !is_dir($folder))abort(503);
+                    $filename=$id.'.'.$ext;
+                    if(file_put_contents($folder.'/'.$filename,$bytes,LOCK_EX)!==strlen($bytes))abort(503);
+                    chmod($folder.'/'.$filename,0644);
+                    try {
+                        DB::table('studio_media')->insert([
+                            'id'=>$id,'relative_path'=>'studio-media/'.$filename,'mime'=>$info['mime'],
+                            'width'=>$info[0],'height'=>$info[1],'bytes'=>strlen($bytes),
+                            'sha256'=>hash('sha256',$bytes),'created_by'=>$actor->id,'created_at'=>now(),
+                        ]);
+                    }catch(\Throwable $e){@unlink($folder.'/'.$filename);throw $e;}
+                    $subject=$id;
+                    break;
+                case 'document_save':
+                    $title=$this->validTitle($r);
+                    $d=$r->validate([
+                        'id'=>'nullable|uuid','kind'=>'required|in:world_art,village_scene,village_item',
+                        'slug'=>'required|regex:/^[a-z0-9_-]{3,80}$/D',
+                        'world_id'=>'nullable|exists:worlds,id',
+                        'position'=>'required|integer|between:1,100000',
+                        'draft_revision'=>'nullable|integer|min:1',
+                        'background_asset_id'=>'nullable|uuid',
+                        'cover_asset_id'=>'nullable|uuid',
+                        'image_asset_id'=>'nullable|uuid',
+                        'objects_json'=>'nullable|string|max:100000',
+                    ]);
+                    $objects=[];
+                    if($d['kind']==='village_scene'){
+                        try{$objects=Json::read($d['objects_json']??'[]');}
+                        catch(\Throwable $e){throw ValidationException::withMessages(['objects_json'=>'الترتيب غير صالح.']);}
+                        if(!is_array($objects)||!array_is_list($objects)){
+                            throw ValidationException::withMessages(['objects_json'=>'يجب إرسال قائمة مبانٍ صالحة.']);
+                        }
+                    }
+                    $payload=match($d['kind']){
+                        'world_art'=>['background_asset_id'=>$d['background_asset_id']??null,
+                            'cover_asset_id'=>$d['cover_asset_id']??null],
+                        'village_item'=>['image_asset_id'=>$d['image_asset_id']??null],
+                        default=>['background_asset_id'=>$d['background_asset_id']??null,
+                            'objects'=>$objects],
+                    };
+                    $input=['kind'=>$d['kind'],'slug'=>$d['slug'],
+                        'world_id'=>$d['world_id']??null,
+                        'position'=>(int)$d['position'],
+                        'title'=>['ar'=>$title['title_ar'],'en'=>$title['title_en']],
+                        'payload'=>$payload];
+                    $doc=$d['id']??null;
+                    if($doc){
+                        $existing=DB::table('studio_documents')->where('id',$doc)->first();
+                        abort_unless($existing,404);
+                        if($existing->kind!==$d['kind']||$existing->slug!==$d['slug'])
+                            abort(409,'Document identity is immutable');
+                        $saved=$this->documents->edit($doc,$input,(int)($d['draft_revision']??0));
+                    }else{
+                        if(DB::table('studio_documents')->where('kind',$d['kind'])
+                            ->where('slug',$d['slug'])->exists()){
+                            throw ValidationException::withMessages(['slug'=>'المعرف مستخدم بالفعل.']);
+                        }
+                        $saved=$this->documents->create($input,(int)$actor->id);
+                    }
+                    $subject=$saved['id'];
+                    break;
+                case 'document_publish':
+                    $d=$r->validate([
+                        'id'=>'required|uuid|exists:studio_documents,id',
+                        'draft_revision'=>'required|integer|min:1',
+                        'content_qa_approved'=>'required|accepted',
+                    ]);
+                    $this->requireReauth($r);
+                    $saved=$this->documents->publish($d['id'],(int)$actor->id,(int)$d['draft_revision']);
+                    $subject=$saved['id'];
+                    break;
+                case 'content_upload':
+                    $r->validate(['archive'=>'required|file|max:131072']);
+                    $saved=app(Content::class)->import($r->file('archive')->getRealPath());
+                    $subject=$saved['id'];
+                    break;
+                case 'content_publish':
+                    $d=$r->validate(['id'=>'required|uuid|exists:content_revisions,id',
+                        'device_qa'=>'required|accepted']);
+                    $this->requireReauth($r);
+                    DB::transaction(fn()=>app(Content::class)->publish($d['id'],true));
+                    $subject=$d['id'];
+                    break;
+                default:abort(404);
+            }
+            $this->settings->audit((int)$actor->id,'visual.'.$action,$subject);
+            return redirect('/admin/visual-studio')->with('success','تم حفظ التغييرات بأمان.')->with('visual_selected',$subject);
+        }catch(ValidationException $e){throw $e;}
+    }
+
+    private function requireReauth(Request $r): void {
+        if(time()-(int)$r->session()->get('admin_reauth_at',0)>600){
+            throw ValidationException::withMessages(['reauth'=>'أعد تأكيد كلمة المرور قبل النشر.']);
+        }
+    }
+
+    public function media(Request $r,string $id) {
+        $this->actor($r);
+        $media=DB::table('studio_media')->where('id',$id)->first();
+        abort_unless($media,404);
+        abort_unless(preg_match('~^studio-media/[a-f0-9-]{36}\.(png|jpg|webp)$~D',$media->relative_path),404);
+        $root=realpath(public_path('studio-media'));
+        $path=realpath(public_path($media->relative_path));
+        abort_unless($root && $path && str_starts_with($path,$root.DIRECTORY_SEPARATOR)
+            && is_file($path) && !is_link($path) && hash_equals($media->sha256,hash_file('sha256',$path)),404);
+        return response()->file($path,['Content-Type'=>$media->mime,'Cache-Control'=>'private, no-store',
+            'X-Content-Type-Options'=>'nosniff','Content-Security-Policy'=>"default-src 'none'; sandbox"]);
+    }
+
+    public function master(Request $r,string $id) {
+        $this->actor($r);
+        $rev=DB::table('content_revisions')->where('id',$id)->first();
+        abort_unless($rev,404);
+        $payload=Json::read($rev->payload);
+        $base=$payload['asset_prefix']??'';
+        $master=$payload['manifest']['master_image_path']??'master.png';
+        abort_unless(preg_match('~^content/[a-z0-9_]{3,100}/[a-zA-Z0-9_-]{8,100}$~D',$base),404);
+        abort_unless($master==='master.png',404);
+        $root=realpath(public_path('content'));
+        $path=realpath(public_path($base.'/master.png'));
+        $hash=$payload['hashes']['master.png']??null;
+        abort_unless($root && $path && str_starts_with($path,$root.DIRECTORY_SEPARATOR)
+            && is_file($path) && !is_link($path) && is_string($hash)
+            && hash_equals($hash,hash_file('sha256',$path)),404);
+        return response()->file($path,['Content-Type'=>'image/png',
+            'Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff']);
+    }
+}
