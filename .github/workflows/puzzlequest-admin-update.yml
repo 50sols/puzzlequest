@@ -42,6 +42,9 @@ jobs:
         run: |
           php -l app/Http/Controllers/ContentAssetController.php
           php -l app/Http/Controllers/AuthController.php
+          php -l app/Http/Controllers/VisualStudioController.php
+          php -l routes/web.php
+          node --check public/visual-studio.js
           php -l app/Services/Identity.php
           php -l app/Services/Game.php
           php -l routes/api.php
