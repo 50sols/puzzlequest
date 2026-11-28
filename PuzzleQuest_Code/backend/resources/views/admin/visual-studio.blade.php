@@ -57,6 +57,16 @@
         <p class="vs-hint">العالم الجديد يظل مغلقًا حتى نشر مراحل حقيقية. لا نعيد ترتيب عالم منشور.</p>
         <button>حفظ اسم العالم</button>
       </form>
+      <form method="post" action="/admin/visual-studio" id="world-visibility-form"
+        onsubmit="return confirm('تغيير حالة العالم سيؤثر على ظهور مراحله للاعبين. هل تمت مراجعة المحتوى؟')">
+        @csrf<input type="hidden" name="action" value="world_visibility">
+        <input type="hidden" name="id" id="visibility-world-id">
+        <label>حالة العالم<select name="published" id="visibility-world-status">
+          <option value="0">مغلق / غير منشور</option><option value="1">منشور</option>
+        </select></label>
+        <label class="check"><input type="checkbox" name="content_qa_approved" value="1" required> تمت مراجعة أثر التغيير على اللاعبين</label>
+        <button class="secondary">تطبيق حالة العالم</button>
+      </form>
     </section>
   </div>
   <section><h2>صورة العالم وخلفيته</h2>
@@ -102,6 +112,13 @@
         </div>
         <p class="vs-hint">لا نغيّر هوية المرحلة أو ترتيبها بعد النشر حفاظًا على تقدم اللاعبين.</p>
         <button>حفظ بيانات المرحلة</button>
+      </form>
+      <form method="post" action="/admin/visual-studio" id="level-hide-form"
+        onsubmit="return confirm('إخفاء المرحلة عن البدايات الجديدة؟ لن تتغير المحاولات القديمة.')">
+        @csrf<input type="hidden" name="action" value="level_unpublish">
+        <input type="hidden" name="id" id="unpublish-level-id">
+        <label class="check"><input type="checkbox" name="content_qa_approved" value="1" required> أوافق على إخفاء المرحلة للمستخدمين الجدد</label>
+        <button class="secondary">إخفاء المرحلة الحالية</button>
       </form>
     </section>
   </div>
