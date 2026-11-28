@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:puzzlequest/core/studio_artwork.dart';
-import 'package:puzzlequest/widgets/published_village_scene.dart';
+import 'package:puzzlequest_game/core/studio_artwork.dart';
+import 'package:puzzlequest_game/widgets/published_village_scene.dart';
 
 void main() {
   test('Studio art is downloaded once, SHA checked, then available offline', () async {
