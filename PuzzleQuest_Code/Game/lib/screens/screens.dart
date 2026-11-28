@@ -53,6 +53,8 @@ class ScreenPage extends StatefulWidget {
 }
 class _ScreenPageState extends State<ScreenPage> {
   bool _completionPending = false;
+  LevelSpec? _pinnedGameplayLevel;
+  bool? _pinnedPracticeMode;
   int _levelPage = 0;
   int _tutorialStep = 0;
   bool _showEvents = false;
@@ -936,10 +938,13 @@ class _ScreenPageState extends State<ScreenPage> {
     children: [icon, const SizedBox(height: 4), Text(label, textAlign: TextAlign.center)],
   ));
 
-  Widget _play(){final level=_currentLevel;
+  Widget _play(){
+    // Never swap an in-flight server attempt onto a bundled/offline revision.
+    final level=_pinnedGameplayLevel??=_currentLevel;
+    final practice=_pinnedPracticeMode??=s.practiceMode;
     if(level==null)return PQEmpty(text:s.tr('المرحلة غير متاحة','Level unavailable'));
     final gameplay = PuzzleGameplay(key:_gameplayKey,level:level,session:s,
-      practice:s.practiceMode,offlineTicket:widget.extra['offline']==true&&!s.practiceMode,
+      practice:practice,offlineTicket:widget.extra['offline']==true&&!practice,
       onExit:()=>Navigator.pop(context),
       onLocalCompleted: () {
         if (mounted) setState(() => _completionPending = true);
@@ -953,7 +958,7 @@ class _ScreenPageState extends State<ScreenPage> {
     );
     return Stack(fit: StackFit.expand, children: [
       Offstage(offstage: _completionPending, child: gameplay),
-      if (_completionPending) _completionView(level, const {}, pending: true, practice:s.practiceMode),
+      if (_completionPending) _completionView(level, const {}, pending: true, practice:practice),
     ]);
   }
 
