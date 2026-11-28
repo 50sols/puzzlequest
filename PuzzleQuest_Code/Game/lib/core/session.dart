@@ -340,7 +340,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> logout() => run(() async {
     try { await api.post('auth/logout',{}); } catch (_) {}
     try {await _pushService?.disable();}catch(_){}
-    api.token = null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;reauthenticationRequired=false;
+    api.token = null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;
     levels=await LocalCatalog.load();worlds=[];_cache.clear();_staleResponses.clear();
     final prefs=await SharedPreferences.getInstance();
     await _secure.delete(key:'puzzlequest.confirmed_player');
@@ -357,7 +357,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     try {await _pushService?.disable();}catch(_){}
     // The deletion endpoint revoked the server session. Never call auth/logout
     // or refreshPlayer with a token which has just been invalidated.
-    api.token=null;player={};offlineGuest=false;offline=false;
+    api.token=null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;
     levels=await LocalCatalog.load();worlds=[];_cache.clear();_staleResponses.clear();
     final prefs=await SharedPreferences.getInstance();
     await _secure.delete(key:'puzzlequest.confirmed_player');
