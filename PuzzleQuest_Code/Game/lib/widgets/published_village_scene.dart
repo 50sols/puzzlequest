@@ -73,19 +73,44 @@ class _PublishedVillageSceneState extends State<PublishedVillageScene> {
     );
   }
 
+
+  Widget _placedObject(Map<String,dynamic> placement,
+      double width,double height,List<Map<String,dynamic>> levels) {
+    final assetId='${placement['asset_id']??''}';
+    final x=(placement['x'] is num?(placement['x'] as num).toDouble():.5).clamp(0.0,1.0).toDouble();
+    final y=(placement['y'] is num?(placement['y'] as num).toDouble():.5).clamp(0.0,1.0).toDouble();
+    final scale=(placement['scale'] is num?(placement['scale'] as num).toDouble():1.0).clamp(.1,4.0).toDouble();
+    final size=(width*.14*scale).clamp(20.0,width*.45).toDouble();
+    final buildingId='${placement['building_id']??''}';
+    final upgradeable=buildingId=='cottage'||buildingId=='windmill';
+    final owned=levels.firstWhere((b)=>b['id']==buildingId,orElse:()=>{});
+    final canUpgrade=upgradeable&&owned.isNotEmpty;
+    final stage=canUpgrade?number(owned['stage']).clamp(0,4).toInt()
+      :number(placement['stage']).clamp(0,4).toInt();
+    return Positioned(
+      left:x*width-size/2,top:y*height-size/2,width:size,height:size,
+      child:Semantics(
+        label:canUpgrade?'$buildingId stage $stage':'Village decoration',
+        button:canUpgrade,
+        child:Material(type:MaterialType.transparency,child:InkWell(
+          onTap:canUpgrade?()=>widget.onBuildingTap(buildingId):null,
+          child:_art(assetId,fit:BoxFit.contain,
+            fallback:upgradeable
+              ?Image.asset('assets/design/art/buildings/stages/${buildingId}_stage_$stage.png',
+                  fit:BoxFit.contain,
+                  errorBuilder:(_,__,___)=>const SizedBox.shrink())
+              :const SizedBox.shrink()),
+        )),
+      ),
+    );
+  }
+
   @override Widget build(BuildContext context) {
     final payload=obj(widget.scene['payload']);
     final background='${payload['background_asset_id']??''}';
     final objects=arr(payload['objects']).map(obj).toList()
       ..sort((a,b)=>number(a['z']).compareTo(number(b['z'])));
     final levels=widget.buildings.map(obj).toList();
-    int stageFor(String buildingId) {
-      for(final b in levels) {
-        if(b['id']==buildingId)return number(b['stage']).clamp(0,4).toInt();
-      }
-      return 0;
-    }
-
     return LayoutBuilder(builder:(context,layout) {
       final width=layout.maxWidth, height=layout.maxHeight;
       return ClipRRect(borderRadius:BorderRadius.circular(18),child: Stack(
@@ -97,37 +122,7 @@ class _PublishedVillageSceneState extends State<PublishedVillageScene> {
               fit:BoxFit.cover))),
           for(final placement in objects)
             if(placement['asset_id'] is String)
-              Builder(builder:(context) {
-                final key='${placement['asset_id']}';
-                final x=(placement['x'] is num?(placement['x'] as num).toDouble():.5)
-                    .clamp(0.0,1.0).toDouble();
-                final y=(placement['y'] is num?(placement['y'] as num).toDouble():.5)
-                    .clamp(0.0,1.0).toDouble();
-                final scale=(placement['scale'] is num?(placement['scale'] as num).toDouble():1.0)
-                    .clamp(.1,4.0).toDouble();
-                final size=(width*.14*scale).clamp(20.0,width*.45).toDouble();
-                final buildingId='${placement['building_id']??''}';
-                final upgradeable=buildingId=='cottage'||buildingId=='windmill';
-                final known=levels.any((b)=>b['id']==buildingId);
-                final stage=upgradeable&&known?stageFor(buildingId):number(placement['stage']);
-                return Positioned(
-                  left:x*width-size/2,top:y*height-size/2,
-                  width:size,height:size,
-                  child:Semantics(
-                    label: upgradeable?'$buildingId stage $stage':'Village decoration',
-                    button:upgradeable&&known,
-                    child:InkWell(
-                      onTap:upgradeable&&known?()=>widget.onBuildingTap(buildingId):null,
-                      child:_art(key,fit:BoxFit.contain,
-                        fallback:upgradeable
-                        ?Image.asset('assets/design/art/buildings/stages/${buildingId}_stage_$stage.png',
-                            fit:BoxFit.contain,
-                            errorBuilder:(_,__,___)=>const SizedBox.shrink())
-                        :const SizedBox.shrink()),
-                    ),
-                  ),
-                );
-              }),
+              _placedObject(placement,width,height,levels),
           if(widget.scenes.length>1)
             Positioned(
               top:8,left:8,right:8,
