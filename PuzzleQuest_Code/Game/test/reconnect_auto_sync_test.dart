@@ -123,4 +123,34 @@ void main() {
       expect(prefs.containsKey('pq.practice_attempt.level_001'),true);
     }finally{session.dispose();}
   });
+  testWidgets('foreground reconnect timer recovers without closing the app',
+      (tester) async {
+    var online=false;
+    var tries=0;
+    final api=ApiClient(client:MockClient((request) async {
+      if(request.url.path.endsWith('/me')){
+        tries++;
+        if(!online)throw const SocketException('offline');
+        return http.Response(jsonEncode({'id':9,'name':'Recovered Player'}),200);
+      }
+      return http.Response('{}',200);
+    }))..token='review-token';
+    final session=PuzzleSession(client:api)..offline=true;
+    try {
+      session.startRecoveryMonitor();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds:100));
+      expect(tries,greaterThanOrEqualTo(1));
+      online=true;
+      // The scheduled probe is independent of screen navigation or restart.
+      await tester.pump(const Duration(seconds:11));
+      await tester.pump(const Duration(milliseconds:100));
+      expect(session.offline,false);
+      expect(session.player['name'],'Recovered Player');
+      expect(session.recoveryEpoch,greaterThanOrEqualTo(1));
+    } finally {
+      session.dispose();
+    }
+  });
+
 }
