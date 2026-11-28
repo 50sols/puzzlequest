@@ -18,3 +18,6 @@ The earlier signed package `PuzzleQuest-Update-v1.0.1.zip` correctly requires a 
 
 ## Acceptance status
 GitHub Actions signing, integrity and automated tests are build gates, **not** evidence of production installation. Test the full in-place 1.0.1→1.0.2 upgrade on staging, confirm live URLs for the published art, and test the Android QA app offline/reconnect and multi-village rendering. Do not merge PR #1 or close Issue #3 without completing these gates.
+
+## Release-candidate sign-off
+Automated PHP/Laravel tests, ZIP compatibility checks, and distinct version-error regression tests passed on the preceding commit. Generate a trusted, Ed25519-signed in-place update from the exact final commit. Real cPanel runtime validation remains required before claiming deployment.
