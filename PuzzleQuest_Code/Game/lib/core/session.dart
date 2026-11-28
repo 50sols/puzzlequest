@@ -29,6 +29,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   final Set<String> _staleResponses = {};
   Timer? _recoveryTimer;
   bool _watchingRecovery=false, _foreground=true, _recovering=false;
+  bool reauthenticationRequired=false;
   int recoveryEpoch=0;
   final Set<String> _activeGameplayAttempts={};
   void registerGameplayAttempt(String id)=>_activeGameplayAttempts.add(id);
@@ -41,17 +42,19 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     _watchingRecovery=true;
     WidgetsBinding.instance.addObserver(this);
     _recoveryTimer=Timer.periodic(const Duration(seconds:10),(_){
-      if(_foreground && authenticated && (offline || _staleResponses.isNotEmpty)){
+      if(_foreground && authenticated && !reauthenticationRequired &&
+          (offline || _staleResponses.isNotEmpty)){
         unawaited(recoverOnline());
       }
     });
-    if(authenticated && offline)unawaited(recoverOnline());
+    // Also reconcile saved journals when the application starts online.
+    if(authenticated && !reauthenticationRequired)unawaited(recoverOnline());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
     _foreground=state==AppLifecycleState.resumed;
-    if(_foreground && authenticated)unawaited(recoverOnline());
+    if(_foreground && authenticated && !reauthenticationRequired)unawaited(recoverOnline());
   }
 
   /// Only the server can validate attempts, balances and claimed rewards.
@@ -109,7 +112,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   /// Single-flight reconnect. Re-reads all server-owned mission/reward data,
   /// then notifies existing routes to replace old FutureBuilder snapshots.
   Future<bool> recoverOnline() async {
-    if(_recovering || !authenticated || !_foreground)return false;
+    if(_recovering || !authenticated || !_foreground || reauthenticationRequired)return false;
     final bearer=api.token!;
     _recovering=true;
     try{
@@ -119,6 +122,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       if(api.token!=bearer)return false;
       if(applied)current=await api.get('me');
       if(api.token!=bearer)return false;
+      reauthenticationRequired=false;
       player=current;
       await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
       offline=false;
@@ -140,6 +144,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       return !offline;
     }on ApiException catch(error){
       if(error.status==0)offline=true;
+      if(error.status==401 || error.status==403)reauthenticationRequired=true;
       status=error.message;
       notifyListeners();
       return false;
@@ -274,7 +279,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     api.token = next;
     await _secure.write(key: tokenKey, value: next);
     player = obj(response['player']);
-    offlineGuest=false;offline=false;
+    offlineGuest=false;offline=false;reauthenticationRequired=false;
     final prefs=await SharedPreferences.getInstance();
     await prefs.remove('puzzlequest.offline_guest');
     await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
@@ -335,7 +340,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> logout() => run(() async {
     try { await api.post('auth/logout',{}); } catch (_) {}
     try {await _pushService?.disable();}catch(_){}
-    api.token = null;player={};offlineGuest=false;offline=false;
+    api.token = null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;reauthenticationRequired=false;
     levels=await LocalCatalog.load();worlds=[];_cache.clear();_staleResponses.clear();
     final prefs=await SharedPreferences.getInstance();
     await _secure.delete(key:'puzzlequest.confirmed_player');
