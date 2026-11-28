@@ -56,6 +56,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   @override
   void initState(){
     super.initState();
+    widget.session.enterGameplay();
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     widget.session.addListener(_onRecoveredSession);
     WidgetsBinding.instance.addObserver(this);
@@ -72,6 +73,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   @override
   void dispose(){
     widget.session.removeListener(_onRecoveredSession);
+    widget.session.leaveGameplay();
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();_stopwatch.stop();_content.dispose();_trayScroll.dispose();
