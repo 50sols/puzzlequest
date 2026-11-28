@@ -6,10 +6,16 @@
   "files": [
     "app/Http/Controllers/AuthController.php",
     "app/Http/Controllers/ContentAssetController.php",
-    "app/Services/Identity.php",
+    "app/Http/Controllers/VisualStudioController.php",
     "app/Services/Game.php",
+    "app/Services/Identity.php",
     "config/puzzlequest.php",
-    "routes/api.php"
+    "public/visual-studio.css",
+    "public/visual-studio.js",
+    "resources/views/admin/module.blade.php",
+    "resources/views/admin/visual-studio.blade.php",
+    "routes/api.php",
+    "routes/web.php"
   ],
-  "notes": "Backend gateway and email guest registration safety hotfix; no migrations or dependencies; preserves existing data."
+  "notes": "v1.0.1 compatibility update: checksum-pinned published puzzle gateway, secure guest email registration, plus browser Visual Content Studio (world/level metadata, media names, multiple village draft scenes, drag/drop preview) with no schema changes. Includes new public JS/CSS assets. Staging and real-device QA mandatory."
 }
