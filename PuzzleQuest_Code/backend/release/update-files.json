@@ -1,6 +1,6 @@
 {
-  "from_version": "1.0.0",
-  "version": "1.0.1",
+  "from_version": "1.0.1",
+  "version": "1.0.2",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
@@ -11,6 +11,7 @@
     "app/Services/Game.php",
     "app/Services/Identity.php",
     "app/Services/StudioDocuments.php",
+    "app/Services/Updates.php",
     "config/puzzlequest.php",
     "public/visual-studio.css",
     "public/visual-studio.js",
@@ -20,5 +21,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "v1.0.1 full visual studio: 349 original Flutter LFS images delivered as SHA-pinned bundled-art with signed inventory, uploaded + bundled media editor, multi-village published snapshots in game catalog, backward-compatible AR/EN dashboard and immutable level gateway; backend and browser assets updated without schema migration. Must stage-upgrade and on-device QA before release."
+  "notes": "v1.0.2 compatibility release: support installed PuzzleQuest 1.0.1 -> 1.0.2 with the complete visual content studio, bundled original art catalog, multi-village game catalog and all SHA-pinned assets. No data reset or DB migration. Never install onto 1.0.0 or same-version sites; use trusted Ed25519 Admin Update with verified backup."
 }
