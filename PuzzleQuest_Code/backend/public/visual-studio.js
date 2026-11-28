@@ -67,11 +67,19 @@
     E('art-cover').value=art?.draft_payload?.cover_asset_id||'';
     E('art-background').value=art?.draft_payload?.background_asset_id||'';
     E('world-art-hint').textContent=art?'مسودة '+art.draft_revision+' / منشور '+art.live_revision:'ابدأ بإضافة صور للعالم';
+    E('world-art-form').querySelector('button[type="submit"],button:not([type])').disabled=false;
     paintArt();worldsList();
   };
   E('new-world').addEventListener('click',()=>{
     chosenWorld=null;E('world-form').reset();E('world-id').readOnly=false;
-    E('world-position').value=worlds.length+1;worldsList();E('world-id').focus();
+    E('world-position').value=worlds.length+1;
+    for(const id of ['art-doc-id','art-slug','art-world','art-ar','art-en']){
+      E(id).value='';
+    }
+    E('art-cover').value='';E('art-background').value='';
+    E('world-art-hint').textContent='احفظ العالم الجديد أولًا قبل اختيار صوره.';
+    E('world-art-form').querySelector('button[type="submit"],button:not([type])').disabled=true;
+    paintArt();worldsList();E('world-id').focus();
   });
   E('art-cover').addEventListener('change',paintArt);
   E('art-background').addEventListener('change',paintArt);
