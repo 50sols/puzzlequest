@@ -15,6 +15,7 @@ Future<void> main() async {
   final session=PuzzleSession();
   runApp(PuzzleQuestApp(session:session));
   await session.initialize();
+  session.startRecoveryMonitor();
 }
 
 class PuzzleQuestApp extends StatelessWidget {
