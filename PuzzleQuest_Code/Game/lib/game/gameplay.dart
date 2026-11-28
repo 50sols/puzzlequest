@@ -43,6 +43,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   Map<String,Uint8List> _pieceImages = {};
   Uint8List? _master;
   String? _attemptId;
+  int _seenRecoveryEpoch=0;
   bool _lifecyclePaused=false,_watchingAd=false;
   bool _pendingSave=false,_restoringPreview=false;
   bool _loading=true,_paused=false,_submitting=false,_finished=false,_offlineTicket=false,_practice=false,_exiting=false,_localComplete=false,_syncPending=false;
@@ -53,9 +54,29 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   String? _selected,_hintPieceId;
   List<String> _trayOrder=[];
   @override
-  void initState(){super.initState();WidgetsBinding.instance.addObserver(this);_initialize();}
+  void initState(){
+    super.initState();
+    _seenRecoveryEpoch=widget.session.recoveryEpoch;
+    widget.session.addListener(_onRecoveredSession);
+    WidgetsBinding.instance.addObserver(this);
+    _initialize();
+  }
+  void _onRecoveredSession(){
+    if(!mounted || _seenRecoveryEpoch==widget.session.recoveryEpoch)return;
+    _seenRecoveryEpoch=widget.session.recoveryEpoch;
+    if(!_practice && !_finished && (_pendingSave||_syncPending)){
+      // Gameplay owns live journals; replay here, not concurrently in Session.
+      unawaited(retryCompletion());
+    }
+  }
   @override
-  void dispose(){WidgetsBinding.instance.removeObserver(this);_ticker?.cancel();_stopwatch.stop();_content.dispose();_trayScroll.dispose();super.dispose();}
+  void dispose(){
+    widget.session.removeListener(_onRecoveredSession);
+    if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
+    WidgetsBinding.instance.removeObserver(this);
+    _ticker?.cancel();_stopwatch.stop();_content.dispose();_trayScroll.dispose();
+    super.dispose();
+  }
   int get _activeMs=>_elapsed+_stopwatch.elapsedMilliseconds;
   int get _remaining=>math.max(0,widget.level.limit*1000-_activeMs);
   bool get _terminal=>_finished||_remaining<=0||_localComplete;
@@ -136,6 +157,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       setState((){
         _manifest=manifest;_pieceImages=images;_master=master;
         _attemptId=id;_journal=journal;_board=game;
+        if(!widget.practice)widget.session.registerGameplayAttempt(id);
         _loading=false;_elapsed=math.max(number(activeAttempt['elapsed_ms']),journal.elapsedMs);
         _offlineTicket=activeAttempt['offline']==true;
         _practice=widget.practice;
@@ -175,7 +197,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         'attempts/$_attemptId/events',
         {'events':_journal!.events}, _batchKey(_journal!.events));
       await _handleServerEvents(result);
-    } catch (_) {
+    } catch (error) {
+      widget.session.reportTransportError(error);
       if (mounted) setState(()=>_pendingSave=true);
     } finally {
       if (mounted) setState(()=>_submitting=false);
@@ -300,7 +323,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       await prefs.remove('pq.active_attempt.${widget.level.id}');
       await prefs.remove('pq.attempt_snapshot.$_attemptId');
       if(mounted)widget.onCompleted(result);
-    }catch(e){_syncPending=true;if(mounted)setState((){});_showError(
+    }catch(e){widget.session.reportTransportError(e);_syncPending=true;if(mounted)setState((){});_showError(
       widget.session.tr('النتيجة تنتظر تحقق الخادم؛ لن تُمنح مكافأة الآن.','Result pending server verification; no reward has been granted.'));
     }
   }
@@ -345,6 +368,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _batchKey(_journal!.events));
       await _handleServerEvents(response);
     }catch(e){
+      widget.session.reportTransportError(e);
       _pendingSave=true;
       // Never award locally on uncertain network result. Preserve all journal data.
       _showError(widget.session.tr('الحفظ معلّق. سنحتفظ بمحاولتك على الجهاز.',
@@ -386,6 +410,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     final prefs=await SharedPreferences.getInstance();
     await prefs.remove(_practice?'pq.practice_attempt.${widget.level.id}':'pq.active_attempt.${widget.level.id}');
     if(_practice)await _journal?.discardAfterServerConfirmation();
+    if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     if(!mounted)return;
     setState((){
       _loading=true;_error=null;_board=null;_journal=null;_attemptId=null;
@@ -630,7 +655,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       if(_pendingSave && !_offlineTicket)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
         label:widget.session.tr('إعادة محاولة حفظ القطع','Retry Piece Sync'),onPressed:_retryPendingSave)),
       if(_syncPending)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
-        label:widget.session.tr('إعادة محاولة مزامنة النتيجة','Retry Result Sync'),onPressed:_syncOffline)),
+        label:widget.session.tr('إعادة محاولة مزامنة النتيجة','Retry Result Sync'),onPressed:retryCompletion)),
       const SizedBox(height:10),
       Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 12), child: Row(children: [
         Expanded(child: _gameTool(s.tr('تلميح', 'Hint'), 'art/rewards/hint_bulb.png',
