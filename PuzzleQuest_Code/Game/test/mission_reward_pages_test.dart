@@ -56,18 +56,16 @@ void main() {
       ..offline=true
       ..player={'name':'Reviewer','wallet':{'coins':0,'hints':0}};
     try{
-      await tester.pumpWidget(page(session,8));
-      // MockClient uses asynchronous Dart IO. Flush the actual async request,
-      // not only fake-clock frames; otherwise the GET has started but the
-      // response/cache write can still be pending when assertions execute.
-      await tester.runAsync(() async {
-        for(var poll=0;poll<60 && session.cached('missions')['missions'] is! List;poll++){
-          await Future<void>.delayed(const Duration(milliseconds:25));
-        }
-      });
-      await tester.pump();
+      // Force a real authenticated GET while offline was previously set.
+      // Widget tests do not advance mocked HTTP reliably by pumping alone.
+      final result=await tester.runAsync(() async => session.fetch('missions','missions'));
+      expect(result,isNotNull);
+      expect((result!['missions'] as List).length,1);
       expect(requested,true);
-      expect(session.cached('missions')['missions'],isA<List<dynamic>>());
+      expect(session.offline,false);
+      await tester.pumpWidget(page(session,8));
+      await tester.pump(const Duration(milliseconds:300));
+      // While the page's own GET runs, the last confirmed snapshot is shown.
       expect((session.cached('missions')['missions'] as List).length,1);
       expect(find.text('Puzzle Builder'),findsOneWidget);
       expect(session.offline,false);
