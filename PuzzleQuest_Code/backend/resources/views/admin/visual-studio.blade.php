@@ -128,8 +128,19 @@
       <button>رفع الصورة إلى المكتبة</button>
     </form>
     <p>الصور تضاف للمكتبة فقط؛ لا تظهر للاعب قبل نشر المحتوى المرتبط بها. يُستخدم اسم ملف UUID لتجنب الاستبدال.</p>
-    <label>ابحث داخل الصور<input id="asset-search" placeholder="ابحث بمعرف الصورة أو نوعها"></label>
+    <label>ابحث داخل الصور<input id="asset-search" placeholder="اسم الصورة أو معرفها أو نوعها"></label>
     <div id="asset-grid" class="vs-gallery"></div>
+    <form method="post" action="/admin/visual-studio" id="asset-label-form">
+      @csrf<input type="hidden" name="action" value="media_label">
+      <input type="hidden" name="id" id="asset-label-id" required>
+      <h3>تسمية الصورة المختارة</h3>
+      <p id="asset-label-status">اضغط على صورة لإضافة اسم واضح بالعربي والإنجليزي.</p>
+      <div class="form-grid">
+        <label>اسم الصورة بالعربية<input name="label_ar" id="asset-label-ar" maxlength="120" required></label>
+        <label>English asset name<input name="label_en" id="asset-label-en" maxlength="120" required></label>
+      </div>
+      <button>حفظ اسم الصورة</button>
+    </form>
   </section>
 </div>
 
@@ -162,6 +173,26 @@
       <p class="vs-hint">ترقية المباني داخل اللعبة حاليًا تستخدم cottage وwindmill فقط. التوزيعات الإضافية عناصر بصرية ولا تمنح رصيدًا.</p>
     </section>
   </div>
+  <section><h2>تعريف مبنى أو عنصر ديكور</h2>
+    <p>سجّل صورة المبنى واسمه وراجعها قبل إضافة نسخ منه لأي قرية.</p>
+    <label>مبنى مسجل<select id="item-picker"><option value="">+ مبنى جديد</option></select></label>
+    <form method="post" action="/admin/visual-studio" id="item-form">
+      @csrf<input type="hidden" name="action" value="document_save">
+      <input type="hidden" name="kind" value="village_item">
+      <input type="hidden" name="id" id="item-id">
+      <input type="hidden" name="draft_revision" id="item-revision" value="1">
+      <div class="form-grid">
+        <label>معرف العنصر<input name="slug" id="item-slug" pattern="[a-z0-9_-]{3,80}" required placeholder="golden_windmill"></label>
+        <label>العالم (اختياري)<select name="world_id" id="item-world"><option value="">كل العوالم</option></select></label>
+        <label>الاسم العربي<input name="title_ar" id="item-ar" required></label>
+        <label>English name<input name="title_en" id="item-en" required></label>
+        <label>الترتيب<input type="number" name="position" id="item-position" value="1" min="1" required></label>
+        <label>الصورة<select name="image_asset_id" id="item-image" required></select></label>
+      </div>
+      <img id="item-image-preview" class="vs-revision-thumb" alt="معاينة صورة المبنى">
+      <button>حفظ تعريف المبنى</button>
+    </form>
+  </section>
   <section><h2>محرر توزيع المباني — معاينة مباشرة</h2>
     <div class="vs-editor">
       <div class="vs-canvas-wrap">
@@ -192,6 +223,13 @@
 <div class="vs-pane" id="pane-publish">
   <section><h2>مسودة مقابل المنشور</h2>
     <p>راجع الاسم والصورة ومكان المباني قبل الموافقة. النشر ليس حفظًا تلقائيًا؛ يحتفظ النظام بتاريخ إصدارات منفصل.</p>
+    <label>اختر قرية أو عالمًا للمقارنة بين المسودة والمنشور
+      <select id="compare-picker"><option value="">اختر المحتوى</option></select>
+    </label>
+    <div class="vs-compare">
+      <figure><figcaption>معاينة المسودة الحالية</figcaption><div id="compare-draft" class="vs-mini-scene"></div></figure>
+      <figure><figcaption>النسخة المنشورة بالفعل</figcaption><div id="compare-live" class="vs-mini-scene"></div></figure>
+    </div>
     <div class="vs-publish-grid" id="draft-list">
       @foreach($documents as $doc)
       <article>
