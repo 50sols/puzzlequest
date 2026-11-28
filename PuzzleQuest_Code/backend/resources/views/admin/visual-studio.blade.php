@@ -150,7 +150,10 @@
       <button>رفع الصورة إلى المكتبة</button>
     </form>
     <p>الصور تضاف للمكتبة فقط؛ لا تظهر للاعب قبل نشر المحتوى المرتبط بها. يُستخدم اسم ملف UUID لتجنب الاستبدال.</p>
-    <label>ابحث داخل الصور<input id="asset-search" placeholder="اسم الصورة أو معرفها أو نوعها"></label>
+    <div class="form-grid">
+      <label>المجموعة<select id="asset-group"><option value="">كل المجموعات</option></select></label>
+      <label>ابحث داخل الصور<input id="asset-search" placeholder="اسم الصورة أو نوعها أو معرفها"></label>
+    </div>
     <div id="asset-grid" class="vs-gallery"></div>
     <form method="post" action="/admin/visual-studio" id="asset-label-form">
       @csrf<input type="hidden" name="action" value="media_label">
