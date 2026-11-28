@@ -272,6 +272,48 @@ final class VisualStudioController extends Controller {
             'X-Content-Type-Options'=>'nosniff','Content-Security-Policy'=>"default-src 'none'; sandbox"]);
     }
 
+    /** Lists only PNG puzzle piece files pinned in the revision's hash manifest. */
+    public function revisionAssets(Request $r,string $id) {
+        $this->actor($r);
+        $rev=DB::table('content_revisions')->where('id',$id)->first();
+        abort_unless($rev,404);
+        $p=Json::read($rev->payload);
+        $files=[];
+        foreach(($p['manifest']['pieces']??[]) as $piece){
+            $relative=$piece['image_path']??'';
+            if(preg_match('~^(16|36|64|100)_pieces/piece_[0-9]{3}\.png$~D',$relative)
+                && isset($p['hashes'][$relative])){
+                $files[]=['id'=>$piece['id']??basename($relative),'path'=>$relative];
+            }
+        }
+        return response()->json(['level_id'=>$rev->level_id,'state'=>$rev->state,
+            'piece_count'=>$p['piece_count']??count($files),'pieces'=>$files])
+            ->header('Cache-Control','private, no-store');
+    }
+
+    /** Protected draft preview; never serves masks, JSON or arbitrary paths. */
+    public function piece(Request $r,string $id,string $file) {
+        $this->actor($r);
+        abort_unless(preg_match('~^(16|36|64|100)_pieces/piece_[0-9]{3}\.png$~D',$file),404);
+        $rev=DB::table('content_revisions')->where('id',$id)->first();
+        abort_unless($rev,404);
+        $p=Json::read($rev->payload);
+        $expected=$p['hashes'][$file]??null;
+        abort_unless(is_string($expected)&&preg_match('/^[a-f0-9]{64}$/D',$expected),404);
+        $prefix=$p['asset_prefix']??'';
+        abort_unless(preg_match('~^content/[a-z0-9_]{3,100}/[a-zA-Z0-9_-]{8,100}$~D',$prefix),404);
+        $root=realpath(public_path('content'));
+        $revisionRoot=realpath(public_path($prefix));
+        $actual=$revisionRoot?realpath($revisionRoot.'/'.$file):false;
+        abort_unless($root && $revisionRoot &&
+            str_starts_with($revisionRoot,$root.DIRECTORY_SEPARATOR)
+            && $actual && str_starts_with($actual,$revisionRoot.DIRECTORY_SEPARATOR)
+            && is_file($actual)&&!is_link($actual)
+            && hash_equals($expected,hash_file('sha256',$actual)),404);
+        return response()->file($actual,['Content-Type'=>'image/png',
+            'Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff']);
+    }
+
     public function master(Request $r,string $id) {
         $this->actor($r);
         $rev=DB::table('content_revisions')->where('id',$id)->first();
