@@ -96,9 +96,10 @@ void main() {
     expect(tester.widget<DropdownButton<String>>(
       find.byType(DropdownButton<String>)).value,'village-west');
     // Economy upgrades remain controlled by the original building ID.
-    final taps=find.byType(InkWell);
-    expect(taps,findsWidgets);
-    await tester.tap(taps.last);
+    final buildingTap=find.byKey(const ValueKey('village-building-mill_1'));
+    expect(buildingTap,findsOneWidget);
+    await tester.tap(buildingTap);
+    await tester.pump();
     expect(building,'windmill');
   });
 }
