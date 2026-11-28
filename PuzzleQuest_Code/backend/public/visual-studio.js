@@ -59,6 +59,9 @@
     E('world-id').value=w.id;E('world-id').readOnly=true;
     E('world-ar').value=w.title?.ar||'';E('world-en').value=w.title?.en||'';
     E('world-position').value=w.position;
+    E('visibility-world-id').value=w.id;
+    E('visibility-world-status').value=w.published?'1':'0';
+    E('world-visibility-form').querySelector('button').disabled=false;
     const art=docs.find(d=>d.kind==='world_art'&&d.world_id===w.id);
     E('art-doc-id').value=art?.id||'';E('art-revision').value=art?.draft_revision||1;
     E('art-slug').value=art?.slug||('world_'+w.id).slice(0,80);
@@ -78,6 +81,8 @@
     }
     E('art-cover').value='';E('art-background').value='';
     E('world-art-hint').textContent='احفظ العالم الجديد أولًا قبل اختيار صوره.';
+    E('visibility-world-id').value='';
+    E('world-visibility-form').querySelector('button').disabled=true;
     E('world-art-form').querySelector('button[type="submit"],button:not([type])').disabled=true;
     paintArt();worldsList();E('world-id').focus();
   });
@@ -131,7 +136,10 @@
     chosenLevel=l;E('level-id').value=l.id;E('level-id').readOnly=true;
     E('level-world').value=l.world_id;E('level-code').value=l.display_code;E('level-code').readOnly=true;
     E('level-ar').value=l.title?.ar||'';E('level-en').value=l.title?.en||'';
-    E('level-position').value=l.position;levelPredecessors();
+    E('level-position').value=l.position;
+    E('unpublish-level-id').value=l.id;
+    E('level-hide-form').querySelector('button').disabled=!l.published;
+    levelPredecessors();
     E('level-previous').value=l.previous_level_id||'';
     const list=revisions.filter(r=>r.level_id===l.id);
     clear(E('level-revisions'),list.length?'':'لا توجد أصول صور للمرحلة');
@@ -149,6 +157,8 @@
     const position=levels.filter(l=>l.world_id===E('level-world').value).length+1;
     const w=worlds.find(w=>w.id===E('level-world').value);
     E('level-position').value=position;E('level-code').value=(w?.position||1)+'-'+position;
+    E('unpublish-level-id').value='';
+    E('level-hide-form').querySelector('button').disabled=true;
     levelPredecessors();levelsList();E('level-id').focus();
   });
   if(levels.length)openLevel(levels[0]);else levelsList();
