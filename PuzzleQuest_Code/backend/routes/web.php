@@ -9,6 +9,7 @@ Route::get('/admin/login',[AdminController::class,'login']);Route::post('/admin/
 Route::middleware('administrator')->group(function(){Route::get('/admin',[AdminController::class,'page']);Route::get('/admin/module/{module}',[AdminController::class,'page'])->whereNumber('module');Route::post('/admin/module/{module}',[AdminController::class,'action'])->whereNumber('module');Route::get('/admin/visual-studio',[\App\Http\Controllers\VisualStudioController::class,'index']);
 Route::post('/admin/visual-studio',[\App\Http\Controllers\VisualStudioController::class,'action']);
 Route::get('/admin/visual-studio/media/{id}',[\App\Http\Controllers\VisualStudioController::class,'media'])->whereUuid('id');
+Route::get('/admin/visual-studio/bundled',[\App\Http\Controllers\VisualStudioController::class,'bundledPreview']);
 Route::get('/admin/visual-studio/master/{id}',[\App\Http\Controllers\VisualStudioController::class,'master'])->whereUuid('id');
 Route::get('/admin/visual-studio/revision-assets/{id}',[\App\Http\Controllers\VisualStudioController::class,'revisionAssets'])->whereUuid('id');
 Route::get('/admin/visual-studio/piece/{id}/{file}',[\App\Http\Controllers\VisualStudioController::class,'piece'])->whereUuid('id')->where('file','.*');
