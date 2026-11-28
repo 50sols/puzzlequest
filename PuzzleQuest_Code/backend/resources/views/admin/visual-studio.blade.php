@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token() }}">
+<title>إدارة اللعبة المرئية · PuzzleQuest</title>
+<link rel="stylesheet" href="{{ asset('admin.css') }}">
+<link rel="stylesheet" href="{{ asset('visual-studio.css') }}">
+</head>
+<body class="visual-studio">
+<aside>
+  <a class="brand" href="/admin">PuzzleQuest<span>لوحة التحكم</span></a>
+  <nav>
+    <a href="/admin">نظرة عامة</a>
+    <a class="active" href="/admin/visual-studio">🎨 إدارة اللعبة المرئية</a>
+    <a href="/admin/module/2">العوالم والمراحل القديمة</a>
+    <a href="/admin/module/3">حزم المراحل</a>
+    <a href="/admin/module/7">اقتصاد المباني</a>
+    <a href="/admin/module/11">النسخ والتحديثات</a>
+  </nav>
+  <p>أي حفظ هنا ينشئ مسودة. النشر إجراء منفصل ومحمي.</p>
+  <div class="aside-footer"><a href="/admin/studio">ربط برنامج Studio</a></div>
+</aside>
+<main class="workspace">
+<header class="vs-header"><div><div class="eyebrow">PUZZLEQUEST / VISUAL CONTENT STUDIO</div>
+<h1>إدارة اللعبة المرئية</h1><p>نظّم العوالم والمراحل والأصول ومشاهد القرى بدون كتابة JSON.</p></div>
+<a class="pill" href="/admin">رجوع للوحة</a></header>
+@if(session('success'))<div class="notice success">{{ session('success') }}</div>@endif
+@if($errors->any())<div class="notice error" role="alert">@foreach($errors->all() as $error)<div>{{ $error }}</div>@endforeach</div>@endif
+<div class="vs-summary">
+  <article><small>العوالم</small><strong>{{ count($worlds) }}</strong></article>
+  <article><small>المراحل</small><strong>{{ count($levels) }}</strong></article>
+  <article><small>الصور المرفوعة</small><strong>{{ count($media) }}</strong></article>
+  <article><small>مشاهد القرى</small><strong>{{ count(array_filter($documents,fn($d)=>$d['kind']==='village_scene')) }}</strong></article>
+</div>
+<div class="vs-tabs" role="tablist" aria-label="أقسام إدارة محتوى اللعبة">
+  <button type="button" class="vs-tab is-active" data-tab="worlds">🌍 العوالم</button>
+  <button type="button" class="vs-tab" data-tab="levels">🧩 المراحل</button>
+  <button type="button" class="vs-tab" data-tab="assets">🖼️ مكتبة الصور</button>
+  <button type="button" class="vs-tab" data-tab="villages">🏘️ القرى والمباني</button>
+  <button type="button" class="vs-tab" data-tab="publish">✅ المعاينة والنشر</button>
+</div>
+
+<div class="vs-pane is-active" id="pane-worlds">
+  <div class="vs-split">
+    <section><h2>قائمة العوالم</h2><p>اختر عالمًا لعرض وتعديل عنوانه أو إضافة عالم جديد.</p>
+      <div class="vs-card-list" id="world-list"></div>
+      <button type="button" class="secondary" id="new-world">+ عالم جديد</button>
+    </section>
+    <section><h2>بيانات العالم</h2>
+      <form method="post" action="/admin/visual-studio" id="world-form">
+        @csrf<input type="hidden" name="action" value="world_save">
+        <label>معرّف العالم (English snake_case)<input name="id" id="world-id" pattern="[a-z0-9_]{3,80}" maxlength="80" required placeholder="magic_forest"></label>
+        <div class="form-grid"><label>الاسم بالعربية<input name="title_ar" id="world-ar" maxlength="120" required></label>
+          <label>English name<input name="title_en" id="world-en" maxlength="120" required></label></div>
+        <label>ترتيب العالم<input name="position" id="world-position" type="number" min="1" max="100000" value="4" required></label>
+        <p class="vs-hint">العالم الجديد يظل مغلقًا حتى نشر مراحل حقيقية. لا نعيد ترتيب عالم منشور.</p>
+        <button>حفظ اسم العالم</button>
+      </form>
+    </section>
+  </div>
+  <section><h2>صورة العالم وخلفيته</h2>
+    <p>حدد صورة من المكتبة للغلاف أو الخلفية؛ تُحفظ في مسودة فنية مستقلة ولا تتغير النسخة المنشورة تلقائيًا.</p>
+    <form method="post" action="/admin/visual-studio" id="world-art-form">
+      @csrf<input type="hidden" name="action" value="document_save">
+      <input type="hidden" name="kind" value="world_art">
+      <input type="hidden" name="id" id="art-doc-id">
+      <input type="hidden" name="draft_revision" id="art-revision" value="1">
+      <input type="hidden" name="slug" id="art-slug" required>
+      <input type="hidden" name="world_id" id="art-world" required>
+      <input type="hidden" name="title_ar" id="art-ar" required>
+      <input type="hidden" name="title_en" id="art-en" required>
+      <input type="hidden" name="position" id="art-position" value="1">
+      <div class="form-grid">
+      <label>الغلاف<select name="cover_asset_id" id="art-cover"><option value="">اختر صورة</option></select></label>
+      <label>الخلفية<select name="background_asset_id" id="art-background"><option value="">اختر صورة</option></select></label>
+      </div>
+      <div class="vs-duo-preview"><figure><img id="world-cover-preview" alt="معاينة غلاف العالم"><figcaption>الغلاف</figcaption></figure>
+      <figure><img id="world-bg-preview" alt="معاينة خلفية العالم"><figcaption>الخلفية</figcaption></figure></div>
+      <button>حفظ مسودة الصور</button><span class="vs-hint" id="world-art-hint"></span>
+    </form>
+  </section>
+</div>
+
+<div class="vs-pane" id="pane-levels">
+  <div class="vs-split">
+    <section><h2>مراحل العالم</h2><label>اختيار العالم<select id="level-world-filter"></select></label>
+      <div class="vs-card-list" id="level-list"></div>
+      <button type="button" class="secondary" id="new-level">+ مرحلة جديدة</button>
+    </section>
+    <section><h2>معلومات المرحلة</h2>
+      <form method="post" action="/admin/visual-studio" id="level-form">@csrf
+        <input type="hidden" name="action" value="level_save">
+        <label>معرف المرحلة<input name="id" id="level-id" pattern="[a-z0-9_]{3,100}" required></label>
+        <div class="form-grid">
+          <label>العالم<select name="world_id" id="level-world" required></select></label>
+          <label>كود العرض (مثال 4-1)<input name="display_code" id="level-code" pattern="[0-9]+-[0-9]+" required></label>
+          <label>الاسم بالعربية<input name="title_ar" id="level-ar" required></label>
+          <label>English name<input name="title_en" id="level-en" required></label>
+          <label>الترتيب<input type="number" name="position" id="level-position" min="1" value="1" required></label>
+          <label>المرحلة السابقة<select name="previous_level_id" id="level-previous"><option value="">الأولى / بدون</option></select></label>
+        </div>
+        <p class="vs-hint">لا نغيّر هوية المرحلة أو ترتيبها بعد النشر حفاظًا على تقدم اللاعبين.</p>
+        <button>حفظ بيانات المرحلة</button>
+      </form>
+    </section>
+  </div>
+  <section><h2>معاينة الصورة الأصلية والإصدار</h2>
+    <div class="vs-level-preview">
+      <figure><img id="level-master" alt="الصورة الرئيسية للمرحلة" /><figcaption id="level-image-caption">اختر مرحلة تحتوي إصدارًا مصورًا</figcaption></figure>
+      <div><h3>الإصدارات الحالية</h3><div id="level-revisions" class="vs-card-list"></div>
+        <p>رفع حزمة ZIP صحيحة يحافظ على كل صور القطع والأقنعة بنظام مراجعة غير قابل للتغيير.</p>
+        <form method="post" action="/admin/visual-studio" enctype="multipart/form-data">
+          @csrf<input type="hidden" name="action" value="content_upload">
+          <label>رفع ZIP المرحلة (level.json + manifest.json + master.png + pieces)<input type="file" name="archive" accept=".zip,application/zip" required></label>
+          <button>فحص الحزمة وإنشاء إصدار جاهز</button>
+        </form>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="vs-pane" id="pane-assets">
+  <section><h2>أضف صور العوالم والمباني والخلفيات</h2>
+    <form method="post" action="/admin/visual-studio" enctype="multipart/form-data" class="vs-upload">
+      @csrf<input type="hidden" name="action" value="media_upload">
+      <label>الصورة PNG / JPEG / WebP (حتى 8MB؛ لا SVG تنفيذي)<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label>
+      <button>رفع الصورة إلى المكتبة</button>
+    </form>
+    <p>الصور تضاف للمكتبة فقط؛ لا تظهر للاعب قبل نشر المحتوى المرتبط بها. يُستخدم اسم ملف UUID لتجنب الاستبدال.</p>
+    <label>ابحث داخل الصور<input id="asset-search" placeholder="ابحث بمعرف الصورة أو نوعها"></label>
+    <div id="asset-grid" class="vs-gallery"></div>
+  </section>
+</div>
+
+<div class="vs-pane" id="pane-villages">
+  <div class="vs-split vs-village-top">
+    <section><h2>القرى المتعددة</h2>
+      <p>كل قرية لها معرف وخلفية وتوزيع مستقل، ويمكن إنشاء عدة قرى داخل العالم الواحد.</p>
+      <label>اختر قرية أو أنشئ واحدة جديدة<select id="village-picker"></select></label>
+      <button type="button" class="secondary" id="new-village">+ قرية جديدة</button>
+      <form method="post" action="/admin/visual-studio" id="village-form">
+        @csrf<input type="hidden" name="action" value="document_save">
+        <input type="hidden" name="kind" value="village_scene">
+        <input type="hidden" name="id" id="scene-id">
+        <input type="hidden" name="draft_revision" id="scene-revision" value="1">
+        <input type="hidden" name="objects_json" id="scene-objects" value="[]">
+        <div class="form-grid">
+          <label>معرّف القرية<input name="slug" id="scene-slug" pattern="[a-z0-9_-]{3,80}" required></label>
+          <label>العالم<select name="world_id" id="scene-world" required></select></label>
+          <label>اسم القرية بالعربية<input name="title_ar" id="scene-ar" required></label>
+          <label>English village name<input name="title_en" id="scene-en" required></label>
+          <label>الترتيب<input name="position" id="scene-position" type="number" min="1" value="1" required></label>
+          <label>خلفية القرية<select name="background_asset_id" id="scene-bg"><option value="">بدون خلفية</option></select></label>
+        </div>
+        <button>حفظ مسودة القرية والتوزيع</button>
+      </form>
+    </section>
+    <section><h2>مكتبة المباني والصور</h2>
+      <p>اضغط على صورة لإضافة مبنى على الخريطة. بعد الإضافة اسحب المبنى لتغيير مكانه.</p>
+      <div id="building-gallery" class="vs-gallery vs-building-gallery"></div>
+      <p class="vs-hint">ترقية المباني داخل اللعبة حاليًا تستخدم cottage وwindmill فقط. التوزيعات الإضافية عناصر بصرية ولا تمنح رصيدًا.</p>
+    </section>
+  </div>
+  <section><h2>محرر توزيع المباني — معاينة مباشرة</h2>
+    <div class="vs-editor">
+      <div class="vs-canvas-wrap">
+        <div id="village-canvas" class="vs-canvas" role="region" aria-label="خريطة القرية القابلة للتحريك">
+          <div class="vs-grid-overlay" aria-hidden="true"></div>
+          <div id="village-objects"></div>
+        </div>
+        <p>اسحب بالماوس أو الإصبع؛ الحدود نسبية من 0–100% وتُحفظ لكل قرية على حدة.</p>
+      </div>
+      <div class="vs-inspector">
+        <h3>إعدادات العنصر المحدد</h3>
+        <p id="object-label">اختر مبنى من الخريطة</p>
+        <label>النوع (بصري)<select id="object-type"><option value="">عنصر ديكور</option><option value="cottage">Cottage</option><option value="windmill">Windmill</option></select></label>
+        <div class="form-grid">
+          <label>الحالة / Stage<input type="number" id="object-stage" min="0" max="4" value="0"></label>
+          <label>الحجم<input type="range" id="object-scale" min=".1" max="4" step=".05" value="1"></label>
+          <label>الطبقة Z<input type="number" id="object-z" min="-100" max="100" value="0"></label>
+          <label>X %<input type="number" id="object-x" min="0" max="100" step=".1"></label>
+          <label>Y %<input type="number" id="object-y" min="0" max="100" step=".1"></label>
+        </div>
+        <button type="button" class="secondary" id="remove-object">حذف من المشهد</button>
+        <p class="vs-hint">التعديل على المشهد مسودة حتى تضغط «حفظ»؛ لا يمس نسخة اللاعب المنشورة.</p>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="vs-pane" id="pane-publish">
+  <section><h2>مسودة مقابل المنشور</h2>
+    <p>راجع الاسم والصورة ومكان المباني قبل الموافقة. النشر ليس حفظًا تلقائيًا؛ يحتفظ النظام بتاريخ إصدارات منفصل.</p>
+    <div class="vs-publish-grid" id="draft-list">
+      @foreach($documents as $doc)
+      <article>
+        <small>{{ ['village_scene'=>'قرية','village_item'=>'مبنى','world_art'=>'صور عالم'][$doc['kind']] ?? $doc['kind'] }}</small>
+        <h3>{{ $doc['title']['ar'] ?? $doc['slug'] }}</h3>
+        <p>{{ $doc['slug'] }} · مسودة {{ $doc['draft_revision'] }} / منشور {{ $doc['live_revision'] }}</p>
+        <span class="vs-state">{{ $doc['state']==='published'?'منشور':'مسودة' }}</span>
+        <form method="post" action="/admin/visual-studio" onsubmit="return confirm('هل تم اختبار المحتوى وتريد نشر هذه المسودة؟')">
+          @csrf<input type="hidden" name="action" value="document_publish">
+          <input type="hidden" name="id" value="{{ $doc['id'] }}">
+          <input type="hidden" name="draft_revision" value="{{ $doc['draft_revision'] }}">
+          <label class="check"><input type="checkbox" name="content_qa_approved" value="1" required> تم التحقق من المعاينة واللغتين</label>
+          <button>نشر إصدار المسودة</button>
+        </form>
+      </article>
+      @endforeach
+    </div>
+  </section>
+  <section><h2>إصدارات المراحل الجاهزة للنشر</h2>
+    <p>حزم المراحل المستوردة تمر بفحص الصور والقطع والأقنعة والـSHA-256 قبل ظهورها هنا.</p>
+    <div class="vs-publish-grid">
+      @foreach($revisions as $rev)
+      @if($rev->state==='ready')
+      <article><h3>{{ $rev->level_id }}</h3><p>Revision {{ substr($rev->revision,0,16) }}</p>
+        <img class="vs-revision-thumb" src="/admin/visual-studio/master/{{ $rev->id }}" alt="معاينة الصورة الأصلية">
+        <form method="post" action="/admin/visual-studio" onsubmit="return confirm('تأكيد النشر بعد QA الفعلي؟')">
+        @csrf<input type="hidden" name="action" value="content_publish">
+        <input type="hidden" name="id" value="{{ $rev->id }}">
+        <label class="check"><input type="checkbox" name="device_qa" value="1" required> تم الاختبار على الجهاز</label>
+        <button>نشر هذه المرحلة</button></form>
+      </article>
+      @endif
+      @endforeach
+    </div>
+  </section>
+  <details><summary>تأكيد الهوية قبل النشر</summary>
+    <form method="post" action="/admin/reauth" class="inline">
+      @csrf<label>كلمة المرور<input name="password" type="password" autocomplete="current-password" required></label><button class="secondary">تأكيد</button>
+    </form>
+  </details>
+</div>
+<footer>Draft-first · Assets are referenced by immutable identifiers · No changes to player balances or progress · {{ now()->utc()->format('Y-m-d H:i') }} UTC</footer>
+</main>
+<script id="vs-data" type="application/json">@json(['worlds'=>$worlds,'levels'=>$levels,'media'=>$media,'documents'=>$documents,'revisions'=>$revisions], JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)</script>
+<script src="{{ asset('visual-studio.js') }}" defer></script>
+</body></html>
