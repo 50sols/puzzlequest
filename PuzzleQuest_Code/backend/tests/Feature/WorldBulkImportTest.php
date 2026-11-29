@@ -58,6 +58,21 @@ final class WorldBulkImportTest extends TestCase {
         finally{@unlink($path);}
         $this->assertDatabaseMissing('worlds',['id'=>'snow_world']);
     }
+    public function test_preview_and_import_have_independent_admin_rate_limits(): void {
+        $this->login();
+        // Repeated invalid previews must not exhaust the separate import quota.
+        for($n=0;$n<12;$n++){
+            $this->postJson('/admin/visual-studio/bulk',['mode'=>'preview'])
+                ->assertUnprocessable()->assertJsonValidationErrors(['bundle']);
+        }
+        $this->postJson('/admin/visual-studio/bulk',['mode'=>'preview'])
+            ->assertStatus(429)->assertHeader('Retry-After');
+        // Even after preview throttling, a valid administrator can still
+        // attempt a guarded import, subject to import-specific validation.
+        $this->postJson('/admin/visual-studio/bulk',['mode'=>'import'])
+            ->assertUnprocessable()->assertJsonValidationErrors(['bundle']);
+    }
+
     public function test_template_contract_is_versioned_and_contains_two_real_stage_descriptors(): void {
         $data=json_decode(file_get_contents(resource_path('product/world-bulk-template.json')),true);
         $this->assertSame('puzzlequest.world_bulk.v1',$data['schema_version']);

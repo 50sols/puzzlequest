@@ -17,6 +17,16 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('identity',fn($r)=>Limit::perMinute(12)->by($r->ip()));
         RateLimiter::for('ssv',fn($r)=>Limit::perMinute(600)->by($r->ip()));
         RateLimiter::for('admin-login',fn($r)=>Limit::perMinute(5)->by($r->ip()));
+        // Bulk ZIP scans can be repeated during editing. Separate the cheap
+        // preview and the destructive import budgets, and scope both to an
+        // authenticated administrator rather than a shared cPanel office IP.
+        RateLimiter::for('world-bulk',function($r){
+            $actor=$r->attributes->get('admin');
+            $identity=$actor ? 'admin:'.$actor->id : 'ip:'.$r->ip();
+            $import=$r->input('mode')==='import';
+            return Limit::perMinute($import?3:12)
+                ->by('puzzlequest:world-bulk:'.($import?'import:':'preview:').$identity);
+        });
         if(is_file(storage_path('installed.lock'))){
             try{if(Schema::hasTable('settings')){
                 $settings=app(\App\Services\Settings::class);

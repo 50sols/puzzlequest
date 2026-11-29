@@ -1,6 +1,6 @@
 {
-  "from_version": "1.0.8",
-  "version": "1.0.9",
+  "from_version": "1.0.9",
+  "version": "1.0.10",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
@@ -9,6 +9,7 @@
     "app/Http/Controllers/GameController.php",
     "app/Http/Controllers/VisualStudioController.php",
     "app/Http/Controllers/WorldBulkController.php",
+    "app/Providers/AppServiceProvider.php",
     "app/Services/BundledArt.php",
     "app/Services/Content.php",
     "app/Services/Game.php",
@@ -31,5 +32,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "v1.0.8→v1.0.9 ChatGPT-guided world bulk ZIP importer: secure checksum-pinned JSON/images/nested puzzle ZIPs; preview and all-or-nothing draft creation; manual QA and explicit publish required. No schema or Composer changes. Keep .env, storage, uploads, player progress and published art. Requires validated CI and trusted Ed25519 signing before distribution."
+  "notes": "v1.0.9→v1.0.10: fix 429 Too Many Attempts in world Bulk Import by separating preview (12/min) from import (3/min) quotas per authenticated admin, preserving request limits; 429 UI explains Retry-After seconds without automatic retry. No database schema/Composer change, no live state or content publication. Requires trusted Ed25519 signature and staging verification."
 }

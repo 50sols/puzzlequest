@@ -5,15 +5,32 @@
   const output = el('bulk-result'), approval = el('bulk-approval');
   const typed = el('bulk-world-confirm'), consent = el('bulk-draft-confirm');
   let verified = null;
+  let blockedUntil = 0;
+  let rateLimitTimer = null;
+  function secondsRemaining() {
+    return Math.max(0,Math.ceil((blockedUntil-Date.now())/1000));
+  }
+  function showCooldown(seconds) {
+    blockedUntil=Date.now()+seconds*1000;
+    if(rateLimitTimer!==null)clearTimeout(rateLimitTimer);
+    check.disabled=true;
+    install.disabled=true;
+    rateLimitTimer=setTimeout(() => {
+      rateLimitTimer=null;
+      check.disabled=false;
+      ready();
+    },seconds*1000+250);
+  }
   function reset() { verified = null; approval.hidden = true; install.disabled = true; output.replaceChildren(); }
   function message(s, error = false) {
     const p = document.createElement('p'); p.className = error ? 'error' : 'notice';
     p.textContent = s; output.append(p);
   }
-  function ready() { install.disabled = !verified || typed.value.trim() !== verified.world.id || !consent.checked; }
+  function ready() { install.disabled = secondsRemaining()>0 || !verified || typed.value.trim() !== verified.world.id || !consent.checked; }
   file.addEventListener('change', reset);
   typed.addEventListener('input', ready); consent.addEventListener('change', ready);
   async function request(mode) {
+    if(secondsRemaining()>0)throw new Error('تم إيقاف الطلبات مؤقتًا لحماية السيرفر. حاول مجددًا بعد '+secondsRemaining()+' ثانية.');
     if (!file.files.length) throw new Error('اختر ملف ZIP أولًا.');
     const data = new FormData();
     data.append('mode', mode); data.append('bundle', file.files[0]);
@@ -28,6 +45,13 @@
         'Accept': 'application/json'
       }, body: data
     });
+    if(response.status===429) {
+      const retryAfter=Number(response.headers.get('Retry-After'));
+      const seconds=Number.isFinite(retryAfter)&&retryAfter>0?
+        Math.ceil(retryAfter):60;
+      showCooldown(seconds);
+      throw new Error('عدد محاولات الفحص/الاستيراد تجاوز الحد الآمن. حاول مجددًا بعد '+seconds+' ثانية. لم يتم استيراد أي عالم من هذا الطلب.');
+    }
     let body;
     try { body = await response.json(); }
     catch (_) { throw new Error('رد غير متوقع من السيرفر. راجع حدود PHP وحجم الملف.'); }
@@ -51,7 +75,7 @@
       output.append(list); message('SHA-256: ' + data.sha256); message(data.notice);
       approval.hidden = false; ready();
     } catch (err) { reset(); message(err.message, true); }
-    finally { check.disabled = false; }
+    finally { check.disabled = secondsRemaining()>0; }
   });
   install.addEventListener('click', async () => {
     if (install.disabled || !verified ||
@@ -66,6 +90,6 @@
       link.href = done.url; link.textContent = 'افتح العالم لمراجعة الصور ونشر المراحل بعد QA';
       output.append(link);
     } catch (err) { message(err.message, true); ready(); }
-    finally { check.disabled = false; }
+    finally { check.disabled = secondsRemaining()>0; }
   });
 })();

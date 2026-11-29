@@ -10,7 +10,7 @@ Route::middleware('administrator')->group(function(){Route::get('/admin',[AdminC
 Route::get('/admin/visual-studio/bulk',[\App\Http\Controllers\WorldBulkController::class,'index']);
 Route::get('/admin/visual-studio/bulk/template',[\App\Http\Controllers\WorldBulkController::class,'template']);
 Route::get('/admin/visual-studio/bulk/prompt',[\App\Http\Controllers\WorldBulkController::class,'prompt']);
-Route::post('/admin/visual-studio/bulk',[\App\Http\Controllers\WorldBulkController::class,'upload'])->middleware('throttle:6,1');
+Route::post('/admin/visual-studio/bulk',[\App\Http\Controllers\WorldBulkController::class,'upload'])->middleware('throttle:world-bulk');
 Route::post('/admin/visual-studio',[\App\Http\Controllers\VisualStudioController::class,'action']);
 Route::get('/admin/visual-studio/media/{id}',[\App\Http\Controllers\VisualStudioController::class,'media'])->whereUuid('id');
 Route::get('/admin/visual-studio/bundled',[\App\Http\Controllers\VisualStudioController::class,'bundledPreview']);
