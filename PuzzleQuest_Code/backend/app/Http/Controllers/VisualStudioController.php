@@ -66,7 +66,7 @@ final class VisualStudioController extends Controller {
                 'label_en'=>$labels[$asset['id']]['en']??basename($asset['path']),
             ];
         }
-        $documents=DB::table('studio_documents')->whereIn('kind',['world_art','village_scene','village_item'])
+        $documents=DB::table('studio_documents')->whereIn('kind',['world_art','level_art','village_scene','village_item'])
             ->orderBy('kind')->orderBy('position')->limit(500)->get()
             ->map(fn($d)=>$this->documents->serialize($d))->all();
         // Escape HTML-significant characters before embedding JSON in a
@@ -290,6 +290,41 @@ final class VisualStudioController extends Controller {
                     }else{
                         $redirect=$this->levelRedirect($d['world_id'],$d['id']);
                     }
+                    break;
+                case 'level_image_save':
+                    $d=$r->validate([
+                        'level_id'=>'required|exists:levels,id',
+                        'image_asset_id'=>'required|string|max:180',
+                        'image_document_id'=>'nullable|uuid',
+                        'image_draft_revision'=>'nullable|integer|min:1',
+                    ]);
+                    $level=DB::table('levels')->where('id',$d['level_id'])->first();
+                    $slug='stage_image_'.substr(hash('sha256',$level->id),0,32);
+                    $input=[
+                        'kind'=>'level_art','slug'=>$slug,'world_id'=>$level->world_id,
+                        'position'=>(int)$level->position,
+                        'title'=>Json::read($level->title),
+                        'payload'=>[
+                            'level_id'=>$level->id,'image_asset_id'=>$d['image_asset_id'],
+                        ],
+                    ];
+                    $saved=DB::transaction(function()use($input,$d,$level,$actor){
+                        $existing=DB::table('studio_documents')->where('kind','level_art')
+                            ->where('slug',$input['slug'])->first();
+                        if($existing){
+                            if($existing->world_id!==$level->world_id||
+                                $existing->state==='retired'||
+                                $existing->id!==($d['image_document_id']??null))
+                                abort(409,'Stage image identity changed; refresh');
+                            return $this->documents->edit($existing->id,$input,
+                                (int)($d['image_draft_revision']??0));
+                        }
+                        if(!empty($d['image_document_id']))abort(409,'Stage image has been removed or replaced');
+                        return $this->documents->create($input,(int)$actor->id);
+                    });
+                    $subject=$saved['id'];
+                    $redirect=$this->levelRedirect($level->world_id,$level->id);
+                    $success='تم حفظ صورة المرحلة كمسودة. ستنشر مع حزمة البازل عند اعتماد الإصدار من صفحة المراحل.';
                     break;
                 case 'media_upload':
                     $r->validate(['image'=>'required|file|max:8192']);
@@ -523,6 +558,8 @@ final class VisualStudioController extends Controller {
                         'expected_level_id'=>'required|exists:levels,id',
                         'expected_piece_count'=>'required|in:16,36,64,100',
                         'device_qa'=>'required|accepted',
+                        'image_document_id'=>'nullable|uuid',
+                        'image_draft_revision'=>'required_with:image_document_id|integer|min:1',
                     ]);
                     $rev=DB::table('content_revisions')->where('id',$d['id'])->first();
                     $payload=Json::read($rev->payload);
@@ -531,7 +568,30 @@ final class VisualStudioController extends Controller {
                         throw ValidationException::withMessages(['id'=>'تغيّر الإصدار المختار. أعد معاينة المرحلة والقطع قبل النشر.']);
                     }
                     $this->requireReauth($r);
-                    DB::transaction(fn()=>app(Content::class)->publish($d['id'],true));
+                    DB::transaction(function()use($d,$rev){
+                        // The puzzle ZIP is authoritative for actual gameplay.
+                        // Stage thumbnail art is an independent published snapshot
+                        // and must never make an unverified ZIP playable.
+                        if(!empty($d['image_document_id'])){
+                            $doc=DB::table('studio_documents')
+                                ->where('id',$d['image_document_id'])->first();
+                            if(!$doc||$doc->kind!=='level_art'||
+                                $doc->world_id!==DB::table('levels')
+                                    ->where('id',$rev->level_id)->value('world_id')||
+                                (Json::read($doc->draft_payload)['level_id']??null)!==$rev->level_id){
+                                throw ValidationException::withMessages([
+                                    'image_document_id'=>'صورة المرحلة غير مرتبطة بإصدار البازل المختار.',
+                                ]);
+                            }
+                            if((int)$doc->draft_revision!==(int)$d['image_draft_revision']){
+                                abort(409,'Stage thumbnail changed; refresh before publishing');
+                            }
+                        }
+                        app(Content::class)->publish($d['id'],true);
+                        if(!empty($d['image_document_id']))
+                            $this->documents->publish($d['image_document_id'],
+                                (int)$this->actor(request())->id,(int)$d['image_draft_revision']);
+                    });
                     $subject=$d['id'];
                     $worldId=DB::table('levels')->where('id',$rev->level_id)->value('world_id');
                     $redirect=$this->levelRedirect($worldId,$rev->level_id,$d['id']);
