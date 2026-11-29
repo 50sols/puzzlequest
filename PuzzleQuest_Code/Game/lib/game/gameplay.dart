@@ -50,7 +50,18 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   String _loadStage='Preparing puzzle';
   void _reportLoading(double value, String stage) {
     if (!mounted) return;
-    setState(() { _loadProgress=value.clamp(0.0,1.0); _loadStage=stage; });
+    setState(() { _loadProgress=value.clamp(0.0,1.0).toDouble(); _loadStage=stage; });
+  }
+  String _loadingStageArabic(String stage) {
+    if(stage.startsWith('Loading pieces')) return 'جارٍ تحميل القطع ${stage.substring('Loading pieces'.length)}';
+    switch(stage) {
+      case 'Loading level information': return 'جارٍ تحميل بيانات المرحلة';
+      case 'Preparing puzzle pieces': return 'جارٍ تجهيز قطع البازل';
+      case 'Loading completed image': return 'جارٍ تحميل الصورة الكاملة';
+      case 'Restoring your puzzle': return 'جارٍ استعادة تقدم اللعب';
+      case 'Preparing game board': return 'جارٍ تجهيز لوحة اللعب';
+      default: return 'جارٍ تجهيز البازل';
+    }
   }
   bool _loading=true,_paused=false,_submitting=false,_finished=false,_offlineTicket=false,_practice=false,_exiting=false,_localComplete=false,_syncPending=false;
   String? _error;
@@ -564,7 +575,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           Text('${(_loadProgress*100).round()}%',
             style:Theme.of(context).textTheme.titleSmall),
           const SizedBox(height:6),
-          Text(_loadStage,textAlign:TextAlign.center,
+          Text(s.arabic ? _loadingStageArabic(_loadStage) : _loadStage,textAlign:TextAlign.center,
             style:Theme.of(context).textTheme.bodySmall),
         ]),
       ),
