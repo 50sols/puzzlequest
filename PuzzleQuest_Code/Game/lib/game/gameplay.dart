@@ -495,15 +495,51 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     catch(e){_showError(e);}
     finally{_watchingAd=false;await _resume();}
   }
+  Widget _previewChoice(BuildContext dialogContext,{
+    required String title,required String detail,
+    required IconData icon,required String choice}) => Material(
+      color:const Color(0xFF351052),borderRadius:BorderRadius.circular(16),
+      child:InkWell(onTap:()=>Navigator.pop(dialogContext,choice),
+        borderRadius:BorderRadius.circular(16),
+        child:Container(width:double.infinity,
+          padding:const EdgeInsets.symmetric(horizontal:14,vertical:16),
+          decoration:BoxDecoration(borderRadius:BorderRadius.circular(16),
+            border:Border.all(color:const Color(0xFFF5CA70),width:2)),
+          child:Row(children:[
+            Icon(icon,color:const Color(0xFFFFD876),size:28),
+            const SizedBox(width:12),
+            Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+              children:[
+                Text(title,style:const TextStyle(color:Colors.white,
+                  fontSize:16,fontWeight:FontWeight.bold)),
+                const SizedBox(height:5),
+                Text(detail,style:const TextStyle(color:Color(0xFFF4DFFB),fontSize:13)),
+              ])),
+          ])),
+      ));
   Future<void> _showFullImage() async {
     final choice=await showPuzzleSheet<String>(context:context,backgroundColor:PQColors.surface,
       builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        ListTile(title:Text(widget.session.tr('استخدام عرض 30 ثانية','Use 30-second preview')),
-          subtitle:Text('${widget.session.fullImages} ${widget.session.tr('استخدام متاح','available')}'),onTap:()=>Navigator.pop(ctx,'paid')),
-        ListTile(title:Text(widget.session.tr('مشاهدة إعلان 10 ثوانٍ','Watch ad for 10 seconds')),
-          subtitle:Text(widget.session.tr('يتطلب تحقق Google AdMob','Google AdMob verification required')),
-          onTap:()=>Navigator.pop(ctx,'ad')),
-        TextButton(onPressed:()=>Navigator.pop(ctx),child:Text(widget.session.tr('إلغاء','Cancel'))),
+        Text(widget.session.tr('عرض الصورة الكاملة','Preview completed image'),
+          textAlign:TextAlign.center,style:const TextStyle(
+            fontSize:19,fontWeight:FontWeight.bold,color:Colors.white)),
+        const SizedBox(height:16),
+        _previewChoice(ctx,
+          title:widget.session.tr('عرض الصورة لمدة 30 ثانية','Preview for 30 seconds'),
+          detail:'${widget.session.fullImages} ${widget.session.tr('استخدام متاح','available')}',
+          icon:Icons.image_outlined,choice:'paid'),
+        const SizedBox(height:12),
+        _previewChoice(ctx,
+          title:widget.session.tr('مشاهدة إعلان للحصول على عرض 10 ثوانٍ',
+            'Watch an ad for a 10-second preview'),
+          detail:widget.session.tr('يتطلب تحقق Google AdMob','Google AdMob verification required'),
+          icon:Icons.ondemand_video_rounded,choice:'ad'),
+        const SizedBox(height:14),
+        OutlinedButton(onPressed:()=>Navigator.pop(ctx),
+          style:OutlinedButton.styleFrom(foregroundColor:Colors.white,
+            side:const BorderSide(color:Color(0xFFE6B8FF),width:1.5),
+            minimumSize:const Size(double.infinity,48)),
+          child:Text(widget.session.tr('إلغاء','Cancel'))),
       ])));
     if(choice=='paid'){
       try{
