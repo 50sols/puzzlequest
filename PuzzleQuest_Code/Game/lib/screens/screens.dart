@@ -1409,7 +1409,7 @@ class _ScreenPageState extends State<ScreenPage> {
           TextButton(onPressed:()=>Navigator.pop(ctx),
             child:Text(s.tr('إغلاق','Close'))),
         ])),
-      )));
+      ));
   }
 
   Widget _collectionTile(LevelSpec level, bool collected) => Semantics(
