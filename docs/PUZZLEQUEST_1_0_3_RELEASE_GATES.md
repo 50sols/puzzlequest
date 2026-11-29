@@ -18,3 +18,6 @@
 - [ ] Exact-head Flutter, Laravel, JS, dependency/security checks green; required repository reviews and protections satisfied.
 
 **Stop rule:** Until all boxes have independently verifiable evidence, keep PR #1 Draft and Issue #3 open; no merge, branch deletion, or production deployment.
+
+## Authorized CI trigger — 2026-11-29
+Owner explicitly requested running the two existing branch-push workflows: QA APK and signed-admin-update validation. This documentation commit intentionally triggers their `push` events. The admin publish job is deliberately not activated without trusted release-signing configuration and acceptance; no production deployment is authorized.
