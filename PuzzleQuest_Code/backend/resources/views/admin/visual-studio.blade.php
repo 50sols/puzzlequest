@@ -276,6 +276,15 @@
       <button type="submit">حفظ صورة المنتج</button>
     </form>
   @endforeach
+  <form method="post" action="/admin/visual-studio">
+    @csrf
+    <input type="hidden" name="action" value="shop_art_publish">
+    <label><input type="checkbox" name="content_qa_approved" value="1" required>
+      راجعت صور المنتجات وأوافق على نشر اختيارات المسودة للاعبين
+    </label>
+    <button type="submit">نشر صور المتجر المعتمدة</button>
+    <p>يتطلب إعادة مصادقة المسؤول وفق سياسة النشر الحالية.</p>
+  </form>
 </section>
 
 <div class="vs-pane" id="pane-villages">
