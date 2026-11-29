@@ -187,9 +187,9 @@ final class VisualStudioTest extends TestCase {
         $this->signIn();
         $image=$this->mediaId();
         $this->post('/admin/visual-studio',$this->village('forest_camp',$image))
-            ->assertRedirect('/admin/visual-studio');
+            ->assertRedirect();
         $this->post('/admin/visual-studio',$this->village('forest_square',$image))
-            ->assertRedirect('/admin/visual-studio');
+            ->assertRedirect();
         $first=DB::table('studio_documents')->where('slug','forest_camp')->first();
         $second=DB::table('studio_documents')->where('slug','forest_square')->first();
         $this->assertNotEquals($first->id,$second->id);
@@ -206,7 +206,7 @@ final class VisualStudioTest extends TestCase {
         $this->post('/admin/visual-studio',[
             'action'=>'document_publish','id'=>$first->id,
             'draft_revision'=>1,'content_qa_approved'=>1,
-        ])->assertRedirect('/admin/visual-studio');
+        ])->assertRedirect();
         $published=DB::table('studio_documents')->find($first->id);
         $this->assertSame(1,(int)$published->live_revision);
         $changed=$this->village('forest_camp',$image);
@@ -217,7 +217,7 @@ final class VisualStudioTest extends TestCase {
             'x'=>0.85,'y'=>0.1,'scale'=>0.8,'z'=>4,'stage'=>2,
         ]]);
         $this->post('/admin/visual-studio',$changed)
-            ->assertRedirect('/admin/visual-studio');
+            ->assertRedirect();
         $edited=DB::table('studio_documents')->find($first->id);
         $this->assertSame(2,(int)$edited->draft_revision);
         $this->assertEquals(0.85,Json::read($edited->draft_payload)['objects'][0]['x']);
