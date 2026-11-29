@@ -1,0 +1,71 @@
+import 'dart:io';
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:puzzlequest_game/core/content.dart';
+import 'package:puzzlequest_game/core/models.dart';
+import 'package:puzzlequest_game/core/world_downloads.dart';
+
+const revision='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbb';
+LevelSpec sample(String id,{bool published=true, bool valid=true}){
+  final master=utf8.encode('master');
+  final piece=utf8.encode('piece');
+  return LevelSpec(id:id,code:'8-1',worldId:'animals',assetFolder:'',
+    pieceCount:1,limit:600,three:180,two:360,published:published,unlocked:false,
+    revision:revision,
+    remoteManifest:{
+      'board_size_px':[960,960],
+      'snap_threshold_board_px':12,
+      'pieces':[{
+        'id':'piece_000','image_path':'1_pieces/piece_000.png',
+        'target_rect_px':[0,0,20,20],'snap_anchor_px':[10,10],
+      }],
+    },
+    assets:{
+      'master.png':{'url':'https://puzzlequest.50sols.com/content/$id/$revision/master.png',
+        'sha256':sha256.convert(master).toString()},
+      '1_pieces/piece_000.png':{
+        'url':'https://puzzlequest.50sols.com/content/$id/$revision/1_pieces/piece_000.png',
+        'sha256':valid?sha256.convert(piece).toString():
+          sha256.convert(utf8.encode('other')).toString()},
+    },
+  );
+}
+void main(){
+  test('preloads locked published stage from verified bytes without unlocking it',()async{
+    final dir=await Directory.systemTemp.createTemp('pq-world-cache-');
+    addTearDown(()=>dir.delete(recursive:true));
+    var requests=0;
+    final store=ContentStore(cacheRoot:dir,client:MockClient((req)async{
+      requests++;
+      return http.Response.bytes(req.url.path.endsWith('master.png')
+        ?utf8.encode('master'):utf8.encode('piece'),200);
+    }));
+    final downloads=WorldContentDownloads(store:store);
+    addTearDown(downloads.dispose);
+    final first=sample('animal_one');
+    await downloads.start('animals',[first,sample('unpublished',published:false)]);
+    expect(first.unlocked,isFalse);
+    expect(downloads.stateFor('animals').finished,isTrue);
+    expect(downloads.stateFor('animals').percent,100);
+    expect(requests,2);
+    // A second explicit download request gets cache hits, not another network fetch.
+    await downloads.start('animals',[first]);
+    expect(requests,2);
+  });
+  test('checksum mismatch never reports completed or 100%',()async{
+    final dir=await Directory.systemTemp.createTemp('pq-world-cache-');
+    addTearDown(()=>dir.delete(recursive:true));
+    final store=ContentStore(cacheRoot:dir,client:MockClient((req)async=>
+      http.Response.bytes(req.url.path.endsWith('master.png')
+        ?utf8.encode('master'):utf8.encode('piece'),200)));
+    final downloads=WorldContentDownloads(store:store);
+    addTearDown(downloads.dispose);
+    await downloads.start('animals',[sample('animal_two',valid:false)]);
+    expect(downloads.stateFor('animals').error,'download_failed');
+    expect(downloads.stateFor('animals').finished,isFalse);
+    expect(downloads.stateFor('animals').percent,lessThan(100));
+  });
+}

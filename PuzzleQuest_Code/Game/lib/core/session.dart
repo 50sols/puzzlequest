@@ -9,10 +9,12 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api.dart';
 import 'models.dart';
 import 'push_service.dart';
+import 'world_downloads.dart';
 
 class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   PuzzleSession({ApiClient? client}) : api = client ?? ApiClient();
   final ApiClient api;
+  final WorldContentDownloads worldDownloads=WorldContentDownloads();
   PushService? _pushService;
   final _secure = const FlutterSecureStorage();
   static const String tokenKey = 'puzzlequest.v1.token';
@@ -569,5 +571,5 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() { _statusTimer?.cancel(); _recoveryTimer?.cancel();
     if(_watchingRecovery)WidgetsBinding.instance.removeObserver(this);
-    _pushService?.dispose();api.dispose();super.dispose();}
+    _pushService?.dispose();worldDownloads.dispose();api.dispose();super.dispose();}
 }
