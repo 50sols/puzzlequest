@@ -8,7 +8,7 @@ use Illuminate\Validation\ValidationException;
 
 /** Draft-first, immutable published snapshots; visual content does not mint player rewards. */
 final class StudioDocuments {
-    public const KINDS = ['collection','level_group','world_art','village_scene','village_item','event','mission','achievement','banner','story'];
+    public const KINDS = ['collection','level_group','world_art','level_art','village_scene','village_item','event','mission','achievement','banner','story'];
     public function validateKind(string $kind): void {abort_unless(in_array($kind,self::KINDS,true),404);}
     private function existsAsset(?string $id): void {
         if($id===null)return;
@@ -84,6 +84,22 @@ final class StudioDocuments {
         $w=$turn($c,$d,$a);$x=$turn($c,$d,$b);
         return $u*$v<0&&$w*$x<0;
     }
+    /** A stage thumbnail is draft-only until the same puzzle ZIP is approved. */
+    private function validateLevelArt(array $payload,?string $worldId): void {
+        $levelId=$payload['level_id']??null;
+        if(!is_string($levelId)||!preg_match('/^[a-z0-9_]{3,100}$/D',$levelId)||
+            !is_string($worldId)||!$worldId){
+            throw ValidationException::withMessages([
+                'level_id'=>'صورة المرحلة يجب ربطها بمرحلة موجودة وعالمها الصحيح.',
+            ]);
+        }
+        $level=DB::table('levels')->where('id',$levelId)->where('world_id',$worldId)->first();
+        if(!$level||empty($payload['image_asset_id'])){
+            throw ValidationException::withMessages([
+                'level_id'=>'احفظ المرحلة أولًا واختر صورة صالحة لها.',
+            ]);
+        }
+    }
     public function validateData(string $kind,array $payload): array {
         $this->validateKind($kind);
         if(strlen(Json::encode($payload))>131072)throw ValidationException::withMessages(['payload'=>'Document is too large']);
@@ -103,6 +119,7 @@ final class StudioDocuments {
             'payload.background_asset_id'=>'nullable|string|max:180',
             'payload.cover_asset_id'=>'nullable|string|max:180',
             'payload.image_asset_id'=>'nullable|string|max:180',
+            'payload.level_id'=>'nullable|string|max:100',
             'payload.banner_asset_id'=>'nullable|string|max:180',
             'payload.level_ids'=>'sometimes|array|max:200',
             'payload.level_ids.*'=>'string|max:100',
@@ -123,6 +140,8 @@ final class StudioDocuments {
             if(!array_key_exists('background_asset_id',$payload))throw ValidationException::withMessages(['payload'=>'Village scene requires background_asset_id (null allowed)']);
             if(!is_array($payload['objects']??null))throw ValidationException::withMessages(['payload'=>'Village scene requires objects array']);
         }
+        if($kind==='level_art' && empty($payload['image_asset_id']))
+            throw ValidationException::withMessages(['payload'=>'Stage art requires a selected image']);
         if($kind==='village_item' && empty($payload['image_asset_id']))throw ValidationException::withMessages(['payload'=>'Village item requires image_asset_id']);
         if($kind==='event' && (empty($payload['starts_at'])||empty($payload['ends_at'])))throw ValidationException::withMessages(['payload'=>'Event requires starts_at and ends_at']);
         foreach(['background_asset_id','cover_asset_id','image_asset_id','banner_asset_id',
@@ -145,6 +164,7 @@ final class StudioDocuments {
     public function create(array $data,int $actor): array {
         $this->validateKind($data['kind']);$this->validateData($data['kind'],$data['payload']);
         if($data['kind']==='village_scene')$this->validateRestoration($data['payload'],$data['world_id']??null);
+        if($data['kind']==='level_art')$this->validateLevelArt($data['payload'],$data['world_id']??null);
         if(!empty($data['world_id'])&&!DB::table('worlds')->where('id',$data['world_id'])->exists())throw ValidationException::withMessages(['world_id'=>'Unknown world']);
         $id=(string)Str::uuid();DB::table('studio_documents')->insert(['id'=>$id,'kind'=>$data['kind'],'slug'=>$data['slug'],'world_id'=>$data['world_id']??null,'title'=>Json::encode($data['title']),'position'=>$data['position'],'draft_payload'=>Json::encode($data['payload']),'created_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
         return $this->serialize(DB::table('studio_documents')->where('id',$id)->first());
@@ -155,6 +175,7 @@ final class StudioDocuments {
             if($row->state==='retired')abort(409,'Retired content cannot be modified');
             $this->validateData($row->kind,$data['payload']);
             if($row->kind==='village_scene')$this->validateRestoration($data['payload'],$data['world_id']??null);
+            if($row->kind==='level_art')$this->validateLevelArt($data['payload'],$data['world_id']??null);
             if(!empty($data['world_id'])&&!DB::table('worlds')->where('id',$data['world_id'])->exists())throw ValidationException::withMessages(['world_id'=>'Unknown world']);
             DB::table('studio_documents')->where('id',$id)->update(['title'=>Json::encode($data['title']),'position'=>$data['position'],'world_id'=>$data['world_id']??null,'draft_payload'=>Json::encode($data['payload']),'draft_revision'=>$expected+1,'updated_at'=>now()]);
             return $this->serialize(DB::table('studio_documents')->where('id',$id)->first());
@@ -165,6 +186,7 @@ final class StudioDocuments {
             if($r->state==='retired'||(int)$r->draft_revision!==$expected)abort(409,'Document changed or retired');
             $snapshot=Json::read($r->draft_payload);$this->validateData($r->kind,$snapshot);
             if($r->kind==='village_scene')$this->validateRestoration($snapshot,$r->world_id);
+            if($r->kind==='level_art')$this->validateLevelArt($snapshot,$r->world_id);
             if($r->kind==='collection'&&empty($snapshot['level_ids']))throw ValidationException::withMessages(['payload'=>'Collection requires at least one existing level']);
             if($r->kind==='banner'&&empty($snapshot['image_asset_id']))throw ValidationException::withMessages(['payload'=>'Banner requires an uploaded image_asset_id']);
             if($r->kind==='world_art'&&empty($snapshot['background_asset_id'])&&empty($snapshot['cover_asset_id']))throw ValidationException::withMessages(['payload'=>'World art requires a background_asset_id or cover_asset_id']);
@@ -189,6 +211,7 @@ final class StudioDocuments {
             $prior=DB::table('studio_document_history')->where('document_id',$id)->where('revision',$revision)->first();abort_unless($prior,404);
             $snapshot=Json::read($prior->snapshot);$this->validateData($row->kind,$snapshot['payload']);
             if($row->kind==='village_scene')$this->validateRestoration($snapshot['payload'],$snapshot['world_id']??null);
+            if($row->kind==='level_art')$this->validateLevelArt($snapshot['payload'],$snapshot['world_id']??null);
             DB::table('studio_documents')->where('id',$id)->update(['title'=>Json::encode($snapshot['title']),'world_id'=>$snapshot['world_id'],'position'=>$snapshot['position'],'draft_payload'=>Json::encode($snapshot['payload']),'draft_revision'=>$expected+1,'updated_at'=>now()]);
             return $this->serialize(DB::table('studio_documents')->where('id',$id)->first());
         });
