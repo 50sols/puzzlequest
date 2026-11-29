@@ -5,7 +5,7 @@
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <title>إدارة اللعبة المرئية · PuzzleQuest</title>
 <link rel="stylesheet" href="{{ asset('admin.css') }}">
-<link rel="stylesheet" href="{{ asset('visual-studio.css') }}?v={{ filemtime(public_path('visual-studio.css')) }}">
+<link rel="stylesheet" href="{{ asset('visual-studio.css') }}?v=20261129-imagepicker?v={{ filemtime(public_path('visual-studio.css')) }}">
 </head>
 <body class="visual-studio">
 <aside>
@@ -87,11 +87,41 @@
       <input type="hidden" name="title_en" id="art-en" required>
       <input type="hidden" name="position" id="art-position" value="1">
       <div class="form-grid">
-      <label>الغلاف<select name="cover_asset_id" id="art-cover"><option value="">اختر صورة</option></select></label>
-      <label>الخلفية<select name="background_asset_id" id="art-background"><option value="">اختر صورة</option></select></label>
+        <div class="vs-image-field">
+          <label for="art-cover">الغلاف</label>
+          <select name="cover_asset_id" id="art-cover"><option value="">بدون صورة</option></select>
+          <div class="vs-image-picker">
+            <button type="button" class="vs-image-trigger" aria-haspopup="dialog" aria-expanded="false"
+              aria-controls="vs-cover-options" aria-label="اختيار صورة غلاف العالم">
+              <span class="vs-image-trigger-thumb" aria-hidden="true">🖼️</span>
+              <span class="vs-image-trigger-title">بدون صورة</span><span aria-hidden="true">▾</span>
+            </button>
+            <div class="vs-image-popover" id="vs-cover-options" role="dialog" aria-label="صور أغلفة العوالم" hidden>
+              <input type="search" class="vs-image-search" placeholder="ابحث باسم الصورة أو مسارها" aria-label="بحث عن صورة الغلاف">
+              <div class="vs-image-results"></div><span class="vs-image-count"></span>
+            </div>
+          </div>
+        </div>
+        <div class="vs-image-field">
+          <label for="art-background">الخلفية</label>
+          <select name="background_asset_id" id="art-background"><option value="">بدون صورة</option></select>
+          <div class="vs-image-picker">
+            <button type="button" class="vs-image-trigger" aria-haspopup="dialog" aria-expanded="false"
+              aria-controls="vs-bg-options" aria-label="اختيار صورة خلفية العالم">
+              <span class="vs-image-trigger-thumb" aria-hidden="true">🖼️</span>
+              <span class="vs-image-trigger-title">بدون صورة</span><span aria-hidden="true">▾</span>
+            </button>
+            <div class="vs-image-popover" id="vs-bg-options" role="dialog" aria-label="صور خلفيات العوالم" hidden>
+              <input type="search" class="vs-image-search" placeholder="ابحث باسم الصورة أو مسارها" aria-label="بحث عن صورة الخلفية">
+              <div class="vs-image-results"></div><span class="vs-image-count"></span>
+            </div>
+          </div>
+        </div>
       </div>
-      <div class="vs-duo-preview"><figure><img id="world-cover-preview" alt="معاينة غلاف العالم"><figcaption>الغلاف</figcaption></figure>
-      <figure><img id="world-bg-preview" alt="معاينة خلفية العالم"><figcaption>الخلفية</figcaption></figure></div>
+      <div class="vs-duo-preview">
+        <figure><img id="world-cover-preview" alt="معاينة غلاف العالم"><span class="vs-preview-empty">لم يتم اختيار غلاف لهذا العالم</span><figcaption>الغلاف</figcaption></figure>
+        <figure><img id="world-bg-preview" alt="معاينة خلفية العالم"><span class="vs-preview-empty">لم يتم اختيار خلفية لهذا العالم</span><figcaption>الخلفية</figcaption></figure>
+      </div>
       <button>حفظ مسودة الصور</button><span class="vs-hint" id="world-art-hint"></span>
     </form>
   </section>
@@ -342,5 +372,5 @@
 <footer>Draft-first · Assets are referenced by immutable identifiers · No changes to player balances or progress · {{ now()->utc()->format('Y-m-d H:i') }} UTC</footer>
 </main>
 <template id="vs-data">{!! $studioDataJson !!}</template>
-<script src="{{ asset('visual-studio.js') }}?v={{ filemtime(public_path('visual-studio.js')) }}" defer></script>
+<script src="{{ asset('visual-studio.js') }}?v=20261129-imagepicker?v={{ filemtime(public_path('visual-studio.js')) }}" defer></script>
 </body></html>
