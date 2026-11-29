@@ -167,13 +167,55 @@ final class VisualStudioController extends Controller {
                     $subject=$d['id'];
                     $redirect=$this->worldRedirect($d['id']);
                     break;
+                case 'world_launch':
+                    // Publish the currently saved artwork draft and open this world
+                    // atomically. Metadata-only worlds may be visible in Flutter,
+                    // but no puzzle can start without a published ZIP revision.
+                    $d=$r->validate([
+                        'id'=>'required|exists:worlds,id',
+                        'first_level_id'=>'required|regex:/^[a-z0-9_]{3,100}$/D',
+                        'art_document_id'=>'required|uuid|exists:studio_documents,id',
+                        'art_draft_revision'=>'required|integer|min:1',
+                        'content_qa_approved'=>'required|accepted',
+                        'metadata_only_ack'=>'required|accepted',
+                    ]);
+                    $this->requireReauth($r);
+                    DB::transaction(function()use($d,$actor){
+                        $world=DB::table('worlds')->where('id',$d['id'])->lockForUpdate()->first();
+                        abort_unless($world,404);
+                        $this->assertWorldHasStarter($d['id'],$d['first_level_id']);
+                        $art=DB::table('studio_documents')
+                            ->where('id',$d['art_document_id'])->lockForUpdate()->first();
+                        if(!$art||$art->kind!=='world_art'||$art->world_id!==$d['id']||
+                            $art->state==='retired'||(int)$art->draft_revision!==(int)$d['art_draft_revision']){
+                            throw ValidationException::withMessages([
+                                'art_document_id'=>'صور العالم المسجلة تغيرت أو لا تخص هذا العالم. أعد اختيارها وحفظ المسودة.',
+                            ]);
+                        }
+                        $this->assertWorldArtPair(Json::read($art->draft_payload));
+                        $this->documents->publish($art->id,(int)$actor->id,(int)$d['art_draft_revision']);
+                        DB::table('worlds')->where('id',$d['id'])
+                            ->update(['published'=>true,'updated_at'=>now()]);
+                    });
+                    $subject=$d['id'];
+                    $redirect=$this->worldRedirect($d['id']);
+                    $success='تم اعتماد صور العالم وفتح العالم في فهرس التطبيق. اللعب يظل مغلقًا حتى تنشر حزمة المرحلة الأولى من تبويب المراحل.';
+                    break;
                 case 'world_visibility':
                     $d=$r->validate(['id'=>'required|exists:worlds,id',
                         'published'=>'required|boolean','content_qa_approved'=>'required|accepted']);
                     $this->requireReauth($r);
-                    if($d['published']&&!DB::table('levels')->where('world_id',$d['id'])
-                        ->where('published',true)->exists()){
-                        throw ValidationException::withMessages(['published'=>'لا تنشر عالمًا بدون مرحلة منشورة وصالحة.']);
+                    if($d['published']){
+                        // Legacy endpoint must not bypass the paired-art and
+                        // first-stage requirements of the new one-page workflow.
+                        $this->assertWorldHasStarter($d['id']);
+                        $art=DB::table('studio_documents')->where('kind','world_art')
+                            ->where('world_id',$d['id'])->where('state','published')
+                            ->whereNotNull('published_payload')->first();
+                        if(!$art)throw ValidationException::withMessages([
+                            'published'=>'اعتمد صورة العالم والغلاف من قسم نشر العالم في نفس الصفحة أولًا.',
+                        ]);
+                        $this->assertWorldArtPair(Json::read($art->published_payload)['payload']??[]);
                     }
                     DB::table('worlds')->where('id',$d['id'])
                         ->update(['published'=>(bool)$d['published'],'updated_at'=>now()]);
@@ -194,6 +236,7 @@ final class VisualStudioController extends Controller {
                         'published'=>false,'updated_at'=>now()]);
                     $subject=$d['id'];
                     break;
+                case 'world_first_level_save':
                 case 'level_save':
                     $title=$this->validTitle($r);
                     $d=$r->validate([
@@ -204,6 +247,12 @@ final class VisualStudioController extends Controller {
                         'previous_level_id'=>'nullable|exists:levels,id',
                     ]);
                     $previous=$d['previous_level_id']??null;
+                    if($action==='world_first_level_save' &&
+                        ((int)$d['position']!==1||$previous!==null)){
+                        throw ValidationException::withMessages([
+                            'position'=>'المرحلة الأولى في العالم يجب أن يكون ترتيبها 1 وبدون مرحلة سابقة.',
+                        ]);
+                    }
                     if($previous && ($previous===$d['id'] ||
                         DB::table('levels')->where('id',$previous)->value('world_id')!==$d['world_id'])){
                         throw ValidationException::withMessages(['previous_level_id'=>'يجب اختيار مرحلة سابقة من نفس العالم.']);
@@ -235,6 +284,12 @@ final class VisualStudioController extends Controller {
                         'created_at'=>now(),
                     ]);
                     $subject=$d['id'];
+                    if($action==='world_first_level_save'){
+                        $redirect=$this->worldRedirect($d['world_id']);
+                        $success='تم حفظ اسم وكود المرحلة الأولى. أضف صور العالم والغلاف، ثم اعتمد العالم من نفس الصفحة.';
+                    }else{
+                        $redirect=$this->levelRedirect($d['world_id'],$d['id']);
+                    }
                     break;
                 case 'media_upload':
                     $r->validate(['image'=>'required|file|max:8192']);
@@ -487,6 +542,29 @@ final class VisualStudioController extends Controller {
             $this->settings->audit((int)$actor->id,'visual.'.$action,$subject);
             return redirect($redirect)->with('success',$success)->with('visual_selected',$subject);
         }catch(ValidationException $e){throw $e;}
+    }
+
+    /** A launch requires a registered first stage, never a synthetic unlock. */
+    private function assertWorldHasStarter(string $worldId,?string $expected=null): void {
+        $first=DB::table('levels')->where('world_id',$worldId)
+            ->where('position',1)->whereNull('previous_level_id')->first();
+        if(!$first || ($expected!==null&&$first->id!==$expected)){
+            throw ValidationException::withMessages([
+                'first_level_id'=>'سجّل المرحلة الأولى (ترتيب 1، وبدون مرحلة سابقة) واحفظ اسمها وكودها قبل فتح العالم.',
+            ]);
+        }
+    }
+
+    /** World card and level header both need approved, immutable cover + backdrop. */
+    private function assertWorldArtPair(array $payload): void {
+        if(empty($payload['cover_asset_id'])||empty($payload['background_asset_id'])){
+            throw ValidationException::withMessages([
+                'art_document_id'=>'اختر صورة غلاف وصورة خلفية للعالم واحفظ مسودتهما أولًا.',
+            ]);
+        }
+        // Validates that both references resolve to authentic media or pinned
+        // bundled assets; the publish service rechecks at immutable snapshot.
+        $this->documents->validateData('world_art',$payload);
     }
 
     private function worldRedirect(string $world): string {
