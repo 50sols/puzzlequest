@@ -33,8 +33,11 @@ void main() {
         });
         await tester.pump();
         expect(tester.takeException(), isNull);
-        final title = find.text(arabic ? 'رمّم قريتك' : 'Rebuild Your Village');
-        expect(tester.getSize(title).width, greaterThan(150));
+        final title = find.byKey(const ValueKey('home-current-world-title'));
+        expect(tester.getSize(title).width, greaterThan(100));
+        expect(find.byKey(const ValueKey('home-world-carousel')),findsOneWidget);
+        expect(find.byKey(const ValueKey('home-collection-world-carousel')),findsOneWidget);
+        expect(find.byType(SingleChildScrollView),findsNothing);
         await tester.pumpWidget(const SizedBox());
         session.dispose();
       });

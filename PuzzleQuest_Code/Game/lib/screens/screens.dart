@@ -24,6 +24,7 @@ import '../widgets/mission_claim_button.dart';
 import '../widgets/world_card_lighting.dart';
 import '../widgets/avatar_picker.dart';
 import '../widgets/published_village_scene.dart';
+import '../widgets/world_progress.dart';
 import '../game/gameplay.dart';
 import '../core/content.dart';
 import '../core/studio_artwork.dart';
@@ -66,6 +67,11 @@ class _ScreenPageState extends State<ScreenPage> {
   int _tutorialStep = 0;
   bool _showEvents = false;
   bool _showBadges = false;
+  int _homeWorldIndex=0;
+  late final PageController _homeScenePages;
+  late final PageController _homeCollectionPages;
+  late final PageController _collectionWorldPages;
+  int _missionPage=0;
   String? _selectedBuilding;
   final _gameplayKey = GlobalKey<PuzzleGameplayState>();
   PuzzleSession get s=>widget.session;
@@ -89,6 +95,17 @@ class _ScreenPageState extends State<ScreenPage> {
     if(!recovered&&!catalogUpdated)return;
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     _seenCatalogEpoch=widget.session.catalogEpoch;
+    if(catalogUpdated){
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if(!mounted)return;
+        final index=_homeWorldIds().indexOf(s.selectedWorldId);
+        if(index<0)return;
+        _homeWorldIndex=index;
+        for(final controller in [_homeScenePages,_homeCollectionPages,_collectionWorldPages]){
+          if(controller.hasClients)controller.jumpToPage(index);
+        }
+      });
+    }
     // Already visible worlds and village imagery react to newly published
     // server revisions. Only recovery invalidates personal-data queries.
     setState((){
@@ -328,70 +345,155 @@ class _ScreenPageState extends State<ScreenPage> {
       TextButton(onPressed: () => s.setLanguage(!s.arabic), child: Text(s.arabic ? 'English' : 'العربية')),
     ]),
   ], welcome: true);
-  Widget _homeScreen()=>LayoutBuilder(builder:(context,constraints){
-    final viewportHeight = constraints.maxHeight;
-    final scale = (viewportHeight / 844).clamp(.68, 1.0).toDouble();
-    final gap = 6 * scale;
-    return Column(children: [
-      Expanded(child: LayoutBuilder(builder: (context, body) {
-        final fixedHeight = 188 * scale + (s.offline ? 30 : 0);
-        final sceneHeight = math.max(120.0, body.maxHeight - fixedHeight);
-        return SingleChildScrollView(padding: EdgeInsets.fromLTRB(16, 8 * scale, 16, 0),
-      child:Column(children:[
-        _homeHeader(scale), SizedBox(height: gap),
-        _villageProgress(scale), SizedBox(height: gap),
-        SizedBox(height: sceneHeight, child: OverflowBox(
-          minWidth: constraints.maxWidth, maxWidth: constraints.maxWidth,
-          child: _villageScene(sceneHeight))),
-        SizedBox(height:gap),
-        if(s.offline)Padding(padding:const EdgeInsets.only(top:8),
-          child:Text(s.tr('اللعب المحلي متاح — المكافآت تتطلب الاتصال','Local play available — rewards require internet'),
-            style:const TextStyle(color:PQColors.muted,fontSize:12))),
-      ]),
+  List<String> _homeWorldIds(){
+    final ordered=s.worlds.map(obj)
+      .where((w)=>w['published']==true && w['id'] is String).toList()
+      ..sort((a,b)=>number(a['position']).compareTo(number(b['position'])));
+    return ordered.isEmpty
+      ?<String>['green_valley']
+      :ordered.map((w)=>w['id'] as String).toList();
+  }
+
+  String _homeWorldTitle(String id){
+    for(final raw in s.worlds) {
+      final w=obj(raw);
+      if(w['id']==id) {
+        final title=localized(w['title'],s.arabic);
+        if(title.trim().isNotEmpty)return title;
+      }
+    }
+    return switch(id) {
+      'green_valley'=>s.tr('الوادي الأخضر','Green Valley'),
+      'snow_land'=>s.tr('أرض الثلج','Snow Land'),
+      'desert_ruins'=>s.tr('أطلال الصحراء','Desert Ruins'),
+      _=>id.replaceAll('_',' '),
+    };
+  }
+
+  WorldProgress _progressFor(String id,Map<String,dynamic> data)=>
+    WorldProgress.forWorld(s.levels,id,_completedLevelsFor(data),
+      confirmed:s.authenticated && data['pictures'] is List);
+
+  void _onHomeSlide(int index,{required bool fromPicture}){
+    final ids=_homeWorldIds();
+    if(index<0||index>=ids.length||index==_homeWorldIndex)return;
+    setState(()=>_homeWorldIndex=index);
+    unawaited(s.chooseWorld(ids[index]));
+    final other=fromPicture?_homeCollectionPages:_homeScenePages;
+    if(other.hasClients)unawaited(other.animateToPage(index,
+      duration:const Duration(milliseconds:240),curve:Curves.easeOutCubic));
+  }
+
+  Widget _homeWorldStrip(List<String> ids,Map<String,dynamic> data,double scale)=>
+    SizedBox(height:54*scale,child:PageView.builder(
+      key:const ValueKey('home-collection-world-carousel'),
+      controller:_homeCollectionPages,
+      itemCount:ids.length,
+      onPageChanged:(index)=>_onHomeSlide(index,fromPicture:false),
+      itemBuilder:(context,index) {
+        final id=ids[index],progress=_progressFor(id,data);
+        return Container(
+          margin:EdgeInsets.symmetric(horizontal:12*scale,vertical:4*scale),
+          padding:EdgeInsets.symmetric(horizontal:13*scale),
+          decoration:BoxDecoration(
+            color:PQColors.surface.withValues(alpha:.95),
+            borderRadius:BorderRadius.circular(14),
+            border:Border.all(color:PQColors.gold.withValues(alpha:.55))),
+          child:Row(children:[
+            Expanded(child:Text(s.tr('المجموعة','Collection')+' · '+_homeWorldTitle(id),
+              maxLines:1,overflow:TextOverflow.ellipsis,
+              style:TextStyle(fontSize:13*scale,fontWeight:FontWeight.w700))),
+            Text(progress.confirmed?'${progress.percent}%':'—',
+              textDirection:TextDirection.ltr,
+              style:TextStyle(fontSize:14*scale,color:PQColors.gold,
+                fontWeight:FontWeight.w700)),
+            if(ids.length>1)...[
+              SizedBox(width:8*scale),
+              Text('${index+1}/${ids.length}',textDirection:TextDirection.ltr,
+                style:TextStyle(fontSize:10*scale,color:PQColors.muted)),
+            ],
+          ]),
         );
-      })),
-      Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Directionality(textDirection: TextDirection.ltr, child: LayoutBuilder(
-          builder: (context, row) => SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(width: math.max(row.maxWidth, 354.0), child: Row(children: [
-          Expanded(child: _homeShortcut('assets/design/art/worlds/floating_island.png', s.tr('العوالم', 'Worlds'), 0, () => _navigate(3))),
-          const SizedBox(width: 3),
-          Expanded(child: FutureBuilder<Map<String, dynamic>>(
-            future: s.authenticated && !s.offline
-                ? _queries.putIfAbsent('missions', () => s.fetch('missions','missions'))
-                : null,
-            builder: (context, snapshot) {
-              final pending = arr((snapshot.data ?? s.cached('missions'))['missions']).map(obj)
-                  .where((mission) => mission['eligible'] == true && mission['claimed'] != true).length;
-              return _homeShortcut('assets/design/art/rewards/puzzle_piece.png', s.tr('المهام', 'Missions'), pending,
-                () => _navigate(8));
-            },
-          )),
-          const SizedBox(width:3),
-          Expanded(child:_homeShortcut('assets/design/art/worlds/hot_air_balloon.png',s.tr('الأحداث','Events'),0,
-            ()=>_navigate(8, {'events': true}))),
-          const SizedBox(width:3),
-          Expanded(child:_homeShortcut('assets/design/art/rewards/coins_stack.png',s.tr('المتجر','Shop'),0,()=>_navigate(11))),
-          const SizedBox(width: 3),
-          Expanded(child: _homeShortcut('assets/design/art/worlds/green_valley_puzzle_thumb.png', s.tr('المجموعة', 'Collection'), 0, () => _navigate(9))),
-          const SizedBox(width: 3),
-          Expanded(child: _homeShortcut('assets/ui/buttons/rank_art.png', s.tr('الترتيب', 'Rank'), 0, () => _navigate(10))),
-        ])),
-          ),
+      },
+    ));
+
+  /// The panorama and the collection strip swipe in sync; home never scrolls
+  /// vertically. The server's published world set defines selectable pages.
+  Widget _homeScreen()=>LayoutBuilder(builder:(context,space){
+    final scale=(space.maxHeight/844).clamp(.63,1.0).toDouble();
+    final ids=_homeWorldIds();
+    final active=ids[_homeWorldIndex.clamp(0,ids.length-1)];
+    final future=s.authenticated&&!s.offline
+      ?_queries.putIfAbsent('collections',()=>s.fetch('collections','collections'))
+      :null;
+    return FutureBuilder<Map<String,dynamic>>(future:future,builder:(context,snapshot){
+      final data=s.authenticated
+        ?(snapshot.data??s.cached('collections')):<String,dynamic>{};
+      return Column(children:[
+        Padding(padding:EdgeInsets.symmetric(horizontal:12*scale),child:_homeHeader(scale)),
+        SizedBox(height:5*scale),
+        Padding(padding:EdgeInsets.symmetric(horizontal:12*scale),
+          child:_villageProgress(scale,active,_progressFor(active,data))),
+        SizedBox(height:5*scale),
+        Expanded(child:LayoutBuilder(builder:(context,area)=>PageView.builder(
+          key:const ValueKey('home-world-carousel'),
+          controller:_homeScenePages,
+          itemCount:ids.length,
+          onPageChanged:(index)=>_onHomeSlide(index,fromPicture:true),
+          itemBuilder:(context,index){
+            final worldId=ids[index];
+            final progress=_progressFor(worldId,data);
+            final brightness=Color.lerp(Colors.black,Colors.white,progress.illumination)!;
+            return Semantics(
+              label:_homeWorldTitle(worldId)+' · '+
+                (progress.confirmed?'${progress.percent}%':'—'),
+              child:ClipRect(child:ColorFiltered(
+                colorFilter:ColorFilter.mode(brightness,BlendMode.modulate),
+                child:_villageScene(area.maxHeight,worldId:worldId))));
+          },
         ))),
-      if (RewardedAdsService.canPreviewTestAd)
-        TextButton.icon(
-          onPressed: () => _perform(RewardedAdsService.previewTestAd),
-          icon: const Icon(Icons.ondemand_video),
-          label: Text(s.tr('اعرض إعلان تجريبي', 'Show test ad')),
-        ),
-      Padding(padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: _HomePlayShine(
-          enabled: !s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
-          child: GameArtButton(asset:'assets/ui/buttons/play_art.png',
-            label:s.tr('العب','Play'),crop:const Rect.fromLTRB(.03,.12,.97,.88),
-            sourceAspectRatio:3,onPressed:()=>_navigate(3)))),
-    ]);
+        _homeWorldStrip(ids,data,scale),
+        if(s.offline)Padding(padding:EdgeInsets.only(bottom:2*scale),
+          child:Text(s.tr('اللعب المحلي متاح — المكافآت تتطلب الاتصال',
+              'Local play available — rewards require internet'),
+            maxLines:1,overflow:TextOverflow.ellipsis,
+            style:TextStyle(color:PQColors.muted,fontSize:10*scale))),
+        SizedBox(height:72*scale,child:Padding(
+          padding:EdgeInsets.symmetric(horizontal:5*scale),
+          child:Directionality(
+            textDirection:s.arabic?TextDirection.rtl:TextDirection.ltr,
+            child:Row(children:[
+              Expanded(child:_homeShortcut('assets/design/art/worlds/floating_island.png',
+                s.tr('العوالم','Worlds'),0,()=>_navigate(3))),
+              Expanded(child:FutureBuilder<Map<String,dynamic>>(
+                future:s.authenticated&&!s.offline
+                  ?_queries.putIfAbsent('missions',()=>s.fetch('missions','missions')):null,
+                builder:(context,snapshot){
+                  final pending=arr((snapshot.data??s.cached('missions'))['missions'])
+                    .map(obj).where((m)=>m['eligible']==true&&m['claimed']!=true).length;
+                  return _homeShortcut('assets/design/art/rewards/puzzle_piece.png',
+                    s.tr('المهام','Missions'),pending,()=>_navigate(8));
+                })),
+              Expanded(child:_homeShortcut('assets/design/art/worlds/hot_air_balloon.png',
+                s.tr('الأحداث','Events'),0,()=>_navigate(8,{'events':true}))),
+              Expanded(child:_homeShortcut('assets/design/art/rewards/coins_stack.png',
+                s.tr('المتجر','Shop'),0,()=>_navigate(11))),
+              Expanded(child:_homeShortcut(
+                'assets/design/art/worlds/green_valley_puzzle_thumb.png',
+                s.tr('المجموعة','Collection'),0,()=>_navigate(9))),
+              Expanded(child:_homeShortcut('assets/ui/buttons/rank_art.png',
+                s.tr('الترتيب','Rank'),0,()=>_navigate(10))),
+            ]),
+          ))),
+        SizedBox(height:72*scale,child:Padding(
+          padding:EdgeInsets.symmetric(horizontal:32*scale),
+          child:_HomePlayShine(
+            enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
+            child:GameArtButton(asset:'assets/ui/buttons/play_art.png',
+              label:s.tr('العب','Play'),crop:const Rect.fromLTRB(.03,.12,.97,.88),
+              sourceAspectRatio:3,onPressed:()=>_navigate(3))))),
+      ]);
+    });
   });
   Widget _homeHeader(double scale){
     final avatar='${s.player['avatar']??''}';
@@ -456,12 +558,13 @@ class _ScreenPageState extends State<ScreenPage> {
     }
   }
 
-  Widget _villageScene(double height)=>FutureBuilder<Map<String,dynamic>>(
+  Widget _villageScene(double height,{String? worldId})=>FutureBuilder<Map<String,dynamic>>(
     future:s.authenticated&&!s.offline?_queries.putIfAbsent('village',()=>s.fetch('village','village')):null,
     builder:(context,snapshot){
       final live=obj(snapshot.data).isNotEmpty?obj(snapshot.data):s.cached('village');
       final buildings=arr(live['buildings']);
-      final scenes=s.villagesForWorld(s.selectedWorldId);
+      final currentWorld=worldId??s.selectedWorldId;
+      final scenes=s.villagesForWorld(currentWorld);
       if(scenes.isNotEmpty){
         final selected=scenes.where((e)=>e['id']==s.selectedVillageId).toList();
         // The dashboard's restoration map is the primary scene by default.
@@ -475,8 +578,8 @@ class _ScreenPageState extends State<ScreenPage> {
             showSceneSelector:false,
             buildings:buildings,
             worldBackgroundAssetId:(
-              _publishedWorldArt(s.selectedWorldId)['background_asset_id']??
-              _publishedWorldArt(s.selectedWorldId)['cover_asset_id']??'').toString(),
+              _publishedWorldArt(currentWorld)['background_asset_id']??
+              _publishedWorldArt(currentWorld)['cover_asset_id']??'').toString(),
             restoration:obj(obj(live['restoration'])[scene['id']]),
             onRestore:s.offline?null:(zoneId){
               final sceneId=(scene['id']??'').toString();
@@ -492,8 +595,8 @@ class _ScreenPageState extends State<ScreenPage> {
       }
       // Do not show Green Valley's village on Snow Land or another world.
       // Without a published village_scene, only show this world's artwork.
-      if(s.selectedWorldId!='green_valley'){
-        final worldId=s.selectedWorldId;
+      if(currentWorld!='green_valley'){
+        final worldId=currentWorld;
         final artwork=_publishedWorldArt(worldId);
         final background=(artwork['background_asset_id']??
           artwork['cover_asset_id']??'').toString();
@@ -573,77 +676,56 @@ class _ScreenPageState extends State<ScreenPage> {
   Set<Object?> _completedLevelsFor(Map<String, dynamic>? data) =>
       arr(obj(data)['pictures']).map((entry) => obj(entry)['level_id']).toSet();
 
-  Widget _villageProgress(double scale){
-    final future = s.authenticated
-        ? _queries.putIfAbsent('collections', () => s.api.get('collections'))
-        : null;
-    return FutureBuilder<Map<String,dynamic>>(future:future,builder:(context,snapshot){
-      final villageLevels = s.levels
-          .where((level) => level.worldId == s.selectedWorldId && level.published)
-          .toList();
-      final confirmed = _completedLevelsFor(snapshot.data);
-      final missing = villageLevels.where((level) => !confirmed.contains(level.id)).toList();
-      final total = villageLevels.length;
-      final completed = total - missing.length;
-      final hasProgress = snapshot.hasData && total > 0;
-      final percent = hasProgress ? (100 * completed / total).round() : 0;
-      final status = hasProgress
-          ? '$completed / $total · $percent%'
-          : s.tr('بانتظار المزامنة', 'Awaiting sync');
-      return Container(
-        constraints: BoxConstraints(minHeight: 116 * scale),
-        padding: EdgeInsets.symmetric(horizontal: 16 * scale, vertical: 10 * scale),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.topCenter, end: Alignment.bottomCenter,
-            colors: [Color(0xFF7044CF), Color(0xFF30196E), Color(0xFF4C267C)],
-          ),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFFAE86F1), width: 1.5),
-          boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 4))],
-        ),
-        child: Row(textDirection: TextDirection.ltr, children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(s.selectedWorldId=='green_valley'
-                ?s.tr('رمّم قريتك', 'Rebuild Your Village')
-                :s.tr('رمّم عالمك', 'Restore Your World'),
-              textAlign: TextAlign.left,
-              style: TextStyle(fontSize: 23 * scale, fontWeight: FontWeight.w700)),
-            Text(hasProgress && missing.isNotEmpty
-                ? s.tr('المراحل المتبقية: ${missing.map((level) => level.code).join('، ')}',
-                    'Remaining: ${missing.map((level) => level.code).join(', ')}')
-                : s.tr('مراحل مكتملة لفتح ترقيات القرية', 'Puzzles completed toward village upgrades'),
-              textAlign: TextAlign.left,
-              style: TextStyle(fontSize: 14 * scale, color: PQColors.white)),
-            SizedBox(height: 7 * scale),
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              SizedBox(height: 16 * scale,
-                child: LayoutBuilder(builder: (context, bar) => Stack(children: [
-                  Positioned.fill(child: Image.asset(
-                    'assets/design/ui/progress/bar_track.png', fit: BoxFit.fill)),
-                  if (hasProgress && completed > 0)
-                    Positioned(left: 0, top: 0, bottom: 0,
-                      width: bar.maxWidth * completed / total,
-                      child: Image.asset('assets/design/ui/progress/bar_fill.png', fit: BoxFit.fill)),
-                ]))),
-              SizedBox(height: 4 * scale),
-              Text(status, textDirection: hasProgress ? TextDirection.ltr : Directionality.of(context),
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14 * scale)),
+  Widget _villageProgress(double scale,String id,WorldProgress progress){
+    return Container(
+      height:100*scale,
+      padding:EdgeInsets.symmetric(horizontal:13*scale,vertical:6*scale),
+      decoration:BoxDecoration(
+        gradient:const LinearGradient(colors:[
+          Color(0xFF7044CF),Color(0xFF30196E),Color(0xFF4C267C)]),
+        borderRadius:BorderRadius.circular(18),
+        border:Border.all(color:const Color(0xFFAE86F1),width:1.5)),
+      child:Row(children:[
+        Expanded(child:Column(
+          mainAxisAlignment:MainAxisAlignment.center,
+          crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+            Text(_homeWorldTitle(id),key:const ValueKey('home-current-world-title'),
+              maxLines:1,overflow:TextOverflow.ellipsis,
+              style:TextStyle(fontSize:23*scale,fontWeight:FontWeight.w700)),
+            SizedBox(height:5*scale),
+            Row(children:[
+              Expanded(child:ClipRRect(
+                borderRadius:BorderRadius.circular(8),
+                child:LinearProgressIndicator(
+                  value:progress.confirmed&&progress.total>0
+                    ?progress.completed/progress.total:0,
+                  minHeight:9*scale,backgroundColor:PQColors.background,
+                  valueColor:const AlwaysStoppedAnimation<Color>(PQColors.gold)))),
+              SizedBox(width:8*scale),
+              Text(progress.confirmed?'${progress.percent}%':'—',
+                key:const ValueKey('home-world-progress-percent'),
+                textDirection:TextDirection.ltr,
+                style:TextStyle(fontSize:16*scale,fontWeight:FontWeight.w700)),
             ]),
+            SizedBox(height:3*scale),
+            Text(progress.confirmed
+              ?s.tr('${progress.completed} من ${progress.total} مرحلة',
+                '${progress.completed} of ${progress.total} stages')
+              :s.tr('بانتظار مزامنة التقدم','Awaiting progress sync'),
+              maxLines:1,overflow:TextOverflow.ellipsis,
+              style:TextStyle(color:PQColors.white,fontSize:11*scale)),
           ])),
-          if(s.villagesForWorld(s.selectedWorldId).length>1)
-            IconButton(
-              key:const ValueKey('choose-village-outside-picture'),
-              tooltip:s.tr('اختيار القرية','Choose village'),
-              onPressed:_chooseVillageOutsidePicture,
-              icon:const Icon(Icons.holiday_village_outlined,color:Colors.white)),
-          SizedBox(width: 8 * scale),
-          RewardShine(enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
-            child:Image.asset('assets/design/art/rewards/treasure_chest.png',
-              width:88*scale,height:88*scale,fit:BoxFit.contain,excludeFromSemantics:true)),
-        ]),
-      );
-    });
+        if(s.villagesForWorld(id).length>1)IconButton(
+          key:const ValueKey('choose-village-outside-picture'),
+          tooltip:s.tr('اختيار القرية','Choose village'),
+          onPressed:_chooseVillageOutsidePicture,
+          icon:const Icon(Icons.holiday_village_outlined,color:Colors.white)),
+        RewardShine(enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
+          child:Image.asset('assets/design/art/rewards/treasure_chest.png',
+            width:66*scale,height:66*scale,fit:BoxFit.contain,
+            excludeFromSemantics:true)),
+      ]),
+    );
   }
   Widget _homeShortcut(String art, String label, int badge, VoidCallback? onTap) {
     return Semantics(
@@ -655,7 +737,7 @@ class _ScreenPageState extends State<ScreenPage> {
         borderRadius: BorderRadius.circular(12),
         child: SizedBox(height: 72, child: Stack(alignment: Alignment.topCenter, children: [
           ExcludeSemantics(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Image.asset(art, width: 42, height: 39, fit: BoxFit.contain),
+            Image.asset(art, width: 38, height: 36, fit: BoxFit.contain),
             const SizedBox(height: 3),
             Padding(padding: const EdgeInsets.symmetric(horizontal: 1),
               child: FittedBox(fit: BoxFit.scaleDown, child: Text(label, textAlign: TextAlign.center,
@@ -1888,6 +1970,12 @@ class _ScreenPageState extends State<ScreenPage> {
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     _seenCatalogEpoch=widget.session.catalogEpoch;
     widget.session.addListener(_onRecoveredSession);
+    final available=_homeWorldIds();
+    final initial=math.max(0,available.indexOf(widget.session.selectedWorldId));
+    _homeWorldIndex=initial;
+    _homeScenePages=PageController(initialPage:initial);
+    _homeCollectionPages=PageController(initialPage:initial);
+    _collectionWorldPages=PageController(initialPage:initial);
     _showEvents = widget.extra['events'] == true;
     if(widget.id==21){
     _otpChallengeId=obj(widget.extra['challenge'])['challenge_id'] as String?;
@@ -1899,6 +1987,9 @@ class _ScreenPageState extends State<ScreenPage> {
     widget.session.removeListener(_onRecoveredSession);
     _nameField.dispose();_emailField.dispose();_passwordField.dispose();_confirmPasswordField.dispose();
     _otpTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();
+    _homeScenePages.dispose();
+    _homeCollectionPages.dispose();
+    _collectionWorldPages.dispose();
     _shopArtStore.dispose();super.dispose();
   }
   Widget _field(String title,TextEditingController controller,{bool secret=false,int lines=1,
