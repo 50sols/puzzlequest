@@ -1,6 +1,6 @@
 {
-  "from_version": "1.0.2",
-  "version": "1.0.3",
+  "from_version": "1.0.3",
+  "version": "1.0.4",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
@@ -22,5 +22,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "v1.0.3 signed in-place Admin update: 1.0.2 -> 1.0.3. Includes Arabic-first visual world artwork thumbnail search, world-scoped cover/background preview and preserved selection, and owner-only guarded deletion of never-published ready level revisions with reauthentication, safe quarantine and rollback handling. Includes all previously maintained visual studio and game content gateway components, 349 immutable original bundled images and public JS/CSS. No DB migrations, version reset, Composer changes, player reward/progress changes or secret replacement; validates host PHP 8.3+, deployment layout and trusted Ed25519 signature."
+  "notes": "v1.0.4 signed in-place Admin update: 1.0.3 -> 1.0.4. Includes Arabic-first visual world artwork thumbnail search, world-scoped cover/background preview and preserved selection, and owner-only guarded deletion of never-published ready level revisions with reauthentication, safe quarantine and rollback handling. Includes all previously maintained visual studio and game content gateway components, 349 immutable original bundled images and public JS/CSS. No DB migrations, version reset, Composer changes, player reward/progress changes or secret replacement; validates host PHP 8.3+, deployment layout and trusted Ed25519 signature."
 }
