@@ -1,4 +1,8 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:puzzlequest_game/core/api.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:puzzlequest_game/core/session.dart';
@@ -85,5 +89,95 @@ void main() {
     expect(find.byKey(const ValueKey('village-world-map-snow_land')),findsOneWidget);
     expect(find.text('خريطة ترميم هذا العالم لم تُنشر بعد'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+  test('A new world from a freshly published API catalog needs no bundled asset',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final onlineCatalog={
+      'schema_version':1,
+      'levels':[{
+        'id':'green_valley_house_001','world_id':'green_valley',
+        'display_code':'1-1','piece_count':16,
+        'level_time_limit_seconds':360,'three_star_seconds':150,
+        'two_star_seconds':270,'unlocked':true,
+      }],
+      'worlds':[
+        {'id':'green_valley','published':true,'position':1},
+        {'id':'aurora_realm','published':true,'position':2,
+          'title':{'ar':'عالم الشفق','en':'Aurora Realm'}},
+      ],
+      'studio_content':[
+        {'id':'aurora-art','kind':'world_art','world_id':'aurora_realm',
+          'payload':{'background_asset_id':'server-aurora-background',
+            'cover_asset_id':'server-aurora-cover'}},
+        {'id':'aurora-village','kind':'village_scene','world_id':'aurora_realm',
+          'title':{'ar':'قلعة الشفق','en':'Aurora Castle'},
+          'payload':{'background_asset_id':'server-village','objects':[]}},
+      ],
+      'studio_assets':{
+        'server-village':{
+          'url':'https://puzzlequest.50sols.com/studio-media/village.png',
+          'sha256':List.filled(64,'a').join()
+        },
+      },
+    };
+    final client=ApiClient(client:MockClient((request) async {
+      expect(request.url.path,endsWith('/api/v1/catalog'));
+      return http.Response(jsonEncode({'catalog':onlineCatalog}),200,
+        headers:{'content-type':'application/json'});
+    }));
+    final s=PuzzleSession(client:client)..api.token='test-session';
+    addTearDown(s.dispose);
+    await s.refreshCatalog();
+    expect(s.worlds.any((world)=>world['id']=='aurora_realm'),isTrue);
+    await s.chooseWorld('aurora_realm');
+    expect(s.selectedWorldId,'aurora_realm');
+    expect(s.villagesForWorld('aurora_realm').single['id'],'aurora-village');
+    expect(s.publishedStudioAssets.containsKey('server-village'),isTrue);
+    expect((await SharedPreferences.getInstance())
+      .getString('puzzlequest.selected_world'),'aurora_realm');
+  });
+
+  testWidgets('A published village revision changes on the running Home screen',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final s=makeSession();
+    addTearDown(s.dispose);
+    await s.chooseWorld('snow_land');
+    await tester.pumpWidget(MaterialApp(theme:puzzleTheme(true),
+      home:ScreenPage(session:s,id:2)));
+    await tester.pump();
+    expect(tester.widget<PublishedVillageScene>(
+      find.byType(PublishedVillageScene)).scene['id'],'snow-scene');
+
+    // Simulate Laravel's next published catalog snapshot, not a client update.
+    s.catalogData['studio_content']=[
+      {'id':'snow-village-v2','kind':'village_scene','world_id':'snow_land',
+        'title':{'ar':'قرية الثلج الجديدة','en':'New Snow Village'},
+        'payload':{'background_asset_id':'new-server-photo','objects':[]}},
+    ];
+    s.catalogEpoch++;
+    s.notifyListeners();
+    await tester.pump();
+    expect(tester.widget<PublishedVillageScene>(
+      find.byType(PublishedVillageScene)).scene['id'],'snow-village-v2');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Unknown worlds do not show the Green Valley backdrop on error',
+      (tester) async {
+    const scene={
+      'id':'aurora-scene','world_id':'aurora_realm','kind':'village_scene',
+      'title':{'ar':'عالم الشفق','en':'Aurora Realm'},
+      'payload':{'background_asset_id':'server-image-not-available',
+        'objects':[]},
+    };
+    await tester.pumpWidget(MaterialApp(home:Scaffold(
+      body:SizedBox(width:360,height:300,child:PublishedVillageScene(
+        scene:scene,scenes:const [scene],assets:const {},buildings:const [],
+        onSelect:(_){},onBuildingTap:(_){},
+      )),
+    )));
+    expect(find.byIcon(Icons.landscape_rounded),findsOneWidget);
   });
 }

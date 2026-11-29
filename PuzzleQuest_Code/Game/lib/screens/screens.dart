@@ -71,24 +71,35 @@ class _ScreenPageState extends State<ScreenPage> {
   PuzzleSession get s=>widget.session;
   int get id=>widget.id;
   int _seenRecoveryEpoch=0;
+  int _seenCatalogEpoch=0;
   @override void didUpdateWidget(covariant ScreenPage oldWidget){
     super.didUpdateWidget(oldWidget);
     if(!identical(oldWidget.session,widget.session)){
       oldWidget.session.removeListener(_onRecoveredSession);
       _seenRecoveryEpoch=widget.session.recoveryEpoch;
+      _seenCatalogEpoch=widget.session.catalogEpoch;
       widget.session.addListener(_onRecoveredSession);
       _queries.clear();
     }
   }
   void _onRecoveredSession(){
-    if(!mounted || widget.session.recoveryEpoch==_seenRecoveryEpoch)return;
+    if(!mounted)return;
+    final recovered=widget.session.recoveryEpoch!=_seenRecoveryEpoch;
+    final catalogUpdated=widget.session.catalogEpoch!=_seenCatalogEpoch;
+    if(!recovered&&!catalogUpdated)return;
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
-    // Clear completed FutureBuilders so already-open mission and reward routes
-    // re-read authoritative data without navigating or restarting the app.
-    setState(()=>_queries.clear());
+    _seenCatalogEpoch=widget.session.catalogEpoch;
+    // Already visible worlds and village imagery react to newly published
+    // server revisions. Only recovery invalidates personal-data queries.
+    setState((){
+      if(recovered)_queries.clear();
+    });
   }
   Future<void> _navigate(int target,[Map<String,dynamic> extra=const {}]) async {
-    if (target == 5 && s.authenticated && !s.offline) {
+    // Pull newly approved worlds/scenes when opening the hub or returning home.
+    // Previously only entering a puzzle refreshed the dynamic catalogue.
+    if ((target == 2 || target == 3 || target == 5) &&
+        s.authenticated && !s.offline) {
       try { await s.refreshCatalog(); } catch (_) {}
       if (!mounted) return;
     }
@@ -101,8 +112,16 @@ class _ScreenPageState extends State<ScreenPage> {
       }
     });
   }
-  void _home() => Navigator.of(context).pushAndRemoveUntil(
-    MaterialPageRoute(builder:(_)=>ScreenPage(session:s,id:2)),(_)=>false);
+  void _home() {
+    final session=s;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder:(_)=>ScreenPage(session:session,id:2)),
+      (_)=>false);
+    // A fresh catalog can change the village image without a new APK.
+    if(session.authenticated&&!session.offline){
+      unawaited(session.refreshCatalog().catchError((Object _) {}));
+    }
+  }
   bool _handlingAction=false;
   Future<void> _perform(Future<void> Function() body, {int? next}) async {
     if(_handlingAction)return; // UI double taps must not double-spend.
@@ -424,11 +443,18 @@ class _ScreenPageState extends State<ScreenPage> {
       final scenes=s.villagesForWorld(s.selectedWorldId);
       if(scenes.isNotEmpty){
         final selected=scenes.where((e)=>e['id']==s.selectedVillageId).toList();
-        final scene=selected.isNotEmpty?selected.first:scenes.first;
+        // The dashboard's restoration map is the primary scene by default.
+        // Preserve an explicit per-world village choice if the player made one.
+        final scene=selected.isNotEmpty?selected.first:scenes.firstWhere(
+          (v)=>obj(v['payload'])['mode']=='restoration_map',
+          orElse:()=>scenes.first);
         return SizedBox(height:height,width:double.infinity,
           child:PublishedVillageScene(
             scene:scene,scenes:scenes,assets:s.publishedStudioAssets,
             buildings:buildings,
+            worldBackgroundAssetId:(
+              _publishedWorldArt(s.selectedWorldId)['background_asset_id']??
+              _publishedWorldArt(s.selectedWorldId)['cover_asset_id']??'').toString(),
             restoration:obj(obj(live['restoration'])[scene['id']]),
             onRestore:s.offline?null:(zoneId){
               final sceneId=(scene['id']??'').toString();
@@ -452,17 +478,19 @@ class _ScreenPageState extends State<ScreenPage> {
         final bundledWorld=switch(worldId){
           'snow_land'=>'snow_land',
           'desert_ruins'=>'desert_city',
-          _=>'floating_island',
+          _=>'',
         };
         return ClipRRect(
           key:ValueKey('village-world-map-$worldId'),
           borderRadius:BorderRadius.circular(18),
           child:Stack(fit:StackFit.expand,children:[
             _verifiedStudioArtwork(background,
-              fallback:Image.asset('assets/design/art/worlds/$bundledWorld.png',
-                fit:BoxFit.cover,
-                errorBuilder:(_,__,___)=>const ColoredBox(
-                  color:Color(0xFF263C62))),
+              fallback:bundledWorld.isEmpty
+                ?const ColoredBox(color:Color(0xFF263C62))
+                :Image.asset('assets/design/art/worlds/$bundledWorld.png',
+                  fit:BoxFit.cover,
+                  errorBuilder:(_,__,___)=>const ColoredBox(
+                    color:Color(0xFF263C62))),
               fit:BoxFit.cover),
             Positioned(bottom:12,left:12,right:12,
               child:DecoratedBox(
@@ -711,7 +739,7 @@ class _ScreenPageState extends State<ScreenPage> {
         if(defaults.any((d)=>d.$1==id))
           defaults.firstWhere((d)=>d.$1==id)
         else
-          (id,'floating_island',
+          (id,'__dynamic__',
             localized(obj(catalog[id])['title'],s.arabic),PQColors.purple),
     ];
     return SingleChildScrollView(
@@ -762,9 +790,14 @@ class _ScreenPageState extends State<ScreenPage> {
                 PQWorldCardLighting.artworkTint(available: visibleOpen)??Colors.white,
                 BlendMode.modulate),
               child:_verifiedStudioArtwork(
-                (_publishedWorldArt(worldId)['cover_asset_id']??'').toString(),
-                fallback:Image.asset('assets/design/art/worlds/$art.png',
-                  fit:BoxFit.cover,excludeFromSemantics:true),
+                (_publishedWorldArt(worldId)['cover_asset_id']??
+                  _publishedWorldArt(worldId)['background_asset_id']??'').toString(),
+                fallback:art=='__dynamic__'
+                  ?const ColoredBox(color:Color(0xFF263C62),
+                      child:Center(child:Icon(Icons.public_rounded,
+                        color:Colors.white70,size:44)))
+                  :Image.asset('assets/design/art/worlds/$art.png',
+                      fit:BoxFit.cover,excludeFromSemantics:true),
                 fit:BoxFit.cover))),
             Positioned.fill(child: IgnorePointer(child: DecoratedBox(
               decoration: BoxDecoration(
@@ -1836,6 +1869,7 @@ class _ScreenPageState extends State<ScreenPage> {
   @override void initState(){
     super.initState();
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
+    _seenCatalogEpoch=widget.session.catalogEpoch;
     widget.session.addListener(_onRecoveredSession);
     _showEvents = widget.extra['events'] == true;
     if(widget.id==21){

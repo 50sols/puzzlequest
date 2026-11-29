@@ -73,3 +73,27 @@ Laravel `VisualStudioTest` covers 16/36/64/100 ZIP metadata detection, reject wr
 
 ## Testing contract
 Python generation tests, Laravel real \`Content::validate\` with GD, ZIP slip/bomb/symlink rejection, upload API auth/rate limit, publish QA flag, client content SHA, 960×960 full piece placement, device replay. Incomplete integration must be reported as such.
+
+
+## Dynamic mobile worlds and restoration scenes — dashboard-owned publication
+
+**Owner rule (2026-11-29):** A published new world must not require rebuilding or resubmitting an APK merely to change its background, village image or restoration landmarks. The world identifier, presentation assets and restoration zones are published data in the Laravel catalog; the client code must be generic.
+
+Dashboard workflow for every new world:
+
+1. **العوالم:** create an immutable `world_id` (e.g. `aurora_realm`), localized AR/EN names, position and the first stage metadata. Upload **world cover** and **world background** to the managed media library, save draft, QA approve and launch the world. This publishes a `world_art` snapshot with `world_id`, `cover_asset_id` and `background_asset_id`.
+2. **القرى والمباني / المعاينة والنشر:** create a `village_scene` for **that same `world_id`**. The recommended main scene uses `mode: restoration_map`, `locked_asset_id`, `restored_asset_id` (same natural size), and each zone's `id`, `level_id`, `polygon`. Save draft, validate and separately publish after QA. An additional generic village scene can have `background_asset_id` and positioned `objects`; multiple scenes per world are supported.
+3. **المراحل:** import and approve puzzle ZIP revisions for the world, using exact `world_id` and real level IDs. Zone `level_id` must belong to the same world. Completing a puzzle does not by itself restore a landmark: `ready` becomes `restored` only through the protected restoration action.
+
+**Mobile contract (already supported by the server catalog):**
+
+- `GET /api/v1/catalog` includes worlds, published stages, `studio_content` published documents and `studio_assets` with SHA-256 pinned same-origin URLs. Draft media and unpublished world scenes never appear in the public catalog.
+- Opening **العوالم** and returning to **قريتي** refreshes the catalog online. Newly published worlds appear in the existing app; selecting a world persists `selected_world` locally.
+- **قريتي** renders only `village_scene.world_id == selected_world`; for several scenes, the published `restoration_map` is the default unless the player selected another scene. Progress and restored zone IDs are scoped to the selected world/scene, not global.
+- If no scene has been published for that world, show that world's published `world_art.background_asset_id` or `cover_asset_id` with a clear **map not yet published** notice. Never substitute Green Valley's scene, its restoration regions or a different world's artwork.
+- All published image updates use their own `sha256` cache keys and HTTPS URLs. Cached art is a display-only offline fallback; no local unlock, coins, stars or restoration can be authorized by the cache.
+- Unknown future `world_id` values have a neutral local placeholder only if remote imagery is unavailable. Never require a hard-coded bundled world image or new Flutter switch case for each future world.
+
+**Release distinction:** An already-installed legacy APK that lacks this generic world-aware client needs **one tested APK update** to adopt the dynamic contract. **After that**, adding or updating approved world artwork and restoration scenes is a dashboard/backend content operation and does **not** need another APK, provided there are no new native features, schemas or incompatible API changes. A Laravel admin deployment is required only when its own software changes, not when an operator publishes valid art.
+
+**Validation required before production acceptance:** Flutter analyzer/tests + device check for world switching, fresh catalog updates, no cross-world restoration, offline cached-art behavior, AR/EN, real stage→ready→restored flow, world with no published scene, multiple villages, and an entirely **new** world uploaded and published from the browser without building a second APK. Respect PR #1 / Issue #3 Draft gates.

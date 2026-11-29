@@ -36,6 +36,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   Map<String,dynamic> player = {}, daily = {}, catalogData = {};
   /// Selected world affects only published artwork, not gameplay eligibility.
   String selectedWorldId = 'green_valley';
+  int catalogEpoch = 0;
   String? selectedVillageId;
   List<Map<String,dynamic>> get publishedVillages {
     final docs=arr(catalogData['studio_content']).map(obj)
@@ -461,6 +462,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     final data = arr(inner['levels']).map((e)=>LevelSpec.fromCatalog(obj(e))).toList();
     if (data.isEmpty) throw const FormatException('Empty content catalog');
     levels = data;worlds=arr(inner['worlds']); catalogData = inner;
+    catalogEpoch++;
     if(worlds.isNotEmpty && !worlds.map(obj).any((world) =>
       world['id']==selectedWorldId && world['published']==true)){
       selectedWorldId='green_valley';

@@ -19,6 +19,7 @@ class PublishedVillageScene extends StatefulWidget {
     this.restoration=const {},
     this.onRestore,
     this.artworkStore,
+    this.worldBackgroundAssetId,
   });
 
   final Map<String,dynamic> scene;
@@ -31,6 +32,8 @@ class PublishedVillageScene extends StatefulWidget {
   final Map<String,dynamic> restoration;
   final ValueChanged<String>? onRestore;
   final StudioArtworkStore? artworkStore;
+  /// Published world backdrop used if a new village has no own picture.
+  final String? worldBackgroundAssetId;
 
   @override State<PublishedVillageScene> createState() => _PublishedVillageSceneState();
 }
@@ -79,6 +82,19 @@ class _PublishedVillageSceneState extends State<PublishedVillageScene> {
     );
   }
 
+
+  Widget _worldFallback({BoxFit fit=BoxFit.cover}) {
+    // Never borrow the old Green Valley panorama for a different world.
+    final worldId=(widget.scene['world_id']??'green_valley').toString();
+    final Widget local=worldId=='green_valley'
+      ?Image.asset('assets/design/art/backgrounds/village_clean.png',fit:fit)
+      :const ColoredBox(color:Color(0xFF263C62),
+        child:Center(child:Icon(Icons.landscape_rounded,
+          color:Colors.white70,size:44)));
+    final assetId=widget.worldBackgroundAssetId;
+    if(assetId==null||assetId.isEmpty)return local;
+    return _art(assetId,fallback:local,fit:fit);
+  }
 
   Widget _placedObject(Map<String,dynamic> placement,
       double width,double height,List<Map<String,dynamic>> levels) {
@@ -131,8 +147,7 @@ class _PublishedVillageSceneState extends State<PublishedVillageScene> {
         Positioned(left:left,top:top,width:sceneW,height:sceneH,
           child:Stack(children:[
             Positioned.fill(child:_art(dark,fit:BoxFit.fill,
-              fallback:Image.asset('assets/design/art/backgrounds/village_clean.png',
-                fit:BoxFit.fill))),
+              fallback:_worldFallback(fit:BoxFit.fill))),
             for(final zone in zones)
               if(widget.restoration[(zone['id']??'').toString()]=='restored')
                 Positioned.fill(child:ClipPath(
@@ -218,8 +233,7 @@ class _PublishedVillageSceneState extends State<PublishedVillageScene> {
         children:[
           Positioned.fill(child: _art(background,
             fit:BoxFit.cover,
-            fallback:Image.asset('assets/design/art/backgrounds/village_clean.png',
-              fit:BoxFit.cover))),
+            fallback:_worldFallback())),
           for(final placement in objects)
             if(placement['asset_id'] is String)
               _placedObject(placement,width,height,levels),
