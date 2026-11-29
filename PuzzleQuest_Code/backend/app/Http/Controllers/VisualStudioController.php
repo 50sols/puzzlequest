@@ -192,8 +192,16 @@ final class VisualStudioController extends Controller {
                                 'art_document_id'=>'صور العالم المسجلة تغيرت أو لا تخص هذا العالم. أعد اختيارها وحفظ المسودة.',
                             ]);
                         }
-                        $this->assertWorldArtPair(Json::read($art->draft_payload));
-                        $this->documents->publish($art->id,(int)$actor->id,(int)$d['art_draft_revision']);
+                        $draft=Json::read($art->draft_payload);
+                        $this->assertWorldArtPair($draft);
+                        $live=$art->published_payload?Json::read($art->published_payload):null;
+                        if(!$live||$art->state!=='published'||($live['payload']??null)!==$draft
+                            ||($live['title']??null)!==Json::read($art->title)
+                            ||($live['position']??null)!==(int)$art->position
+                            ||($live['world_id']??null)!==$art->world_id){
+                            $this->documents->publish($art->id,(int)$actor->id,
+                                (int)$d['art_draft_revision']);
+                        }
                         DB::table('worlds')->where('id',$d['id'])
                             ->update(['published'=>true,'updated_at'=>now()]);
                     });
@@ -568,7 +576,7 @@ final class VisualStudioController extends Controller {
                         throw ValidationException::withMessages(['id'=>'تغيّر الإصدار المختار. أعد معاينة المرحلة والقطع قبل النشر.']);
                     }
                     $this->requireReauth($r);
-                    DB::transaction(function()use($d,$rev){
+                    DB::transaction(function()use($d,$rev,$actor){
                         // The puzzle ZIP is authoritative for actual gameplay.
                         // Stage thumbnail art is an independent published snapshot
                         // and must never make an unverified ZIP playable.
@@ -590,7 +598,7 @@ final class VisualStudioController extends Controller {
                         app(Content::class)->publish($d['id'],true);
                         if(!empty($d['image_document_id']))
                             $this->documents->publish($d['image_document_id'],
-                                (int)$this->actor(request())->id,(int)$d['image_draft_revision']);
+                                (int)$actor->id,(int)$d['image_draft_revision']);
                     });
                     $subject=$d['id'];
                     $worldId=DB::table('levels')->where('id',$rev->level_id)->value('world_id');
