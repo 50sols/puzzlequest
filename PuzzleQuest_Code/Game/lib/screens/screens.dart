@@ -378,9 +378,17 @@ class _ScreenPageState extends State<ScreenPage> {
     return SizedBox(height:64*scale,child:Directionality(textDirection:TextDirection.ltr,child:Row(children:[
       Semantics(button:true,label:s.tr('حسابي','My account'),child:InkWell(
         onTap:()=>_navigate(26),borderRadius:BorderRadius.circular(32),
-        child:ClipOval(child:Image.asset(avatarPath,width:math.max(48.0,64*scale),height:math.max(48.0,64*scale),fit:BoxFit.cover,
-          errorBuilder:(context,error,stack)=>Image.asset(
-            'assets/design/art/characters/hero_avatar.png',width:math.max(48.0,64*scale),height:math.max(48.0,64*scale),fit:BoxFit.cover))),
+        child:Container(
+          padding:const EdgeInsets.all(3),
+          decoration:BoxDecoration(shape:BoxShape.circle,
+            border:Border.all(width:3,color:(s.offline||s.offlineGuest||s.serverReachable==false)
+              ?const Color(0xFFE53935)
+              :s.serverReachable==null?const Color(0xFFFFA726):const Color(0xFF22D653))),
+          child:ClipOval(child:Image.asset(avatarPath,
+            width:math.max(42.0,58*scale),height:math.max(42.0,58*scale),fit:BoxFit.cover,
+            errorBuilder:(context,error,stack)=>Image.asset(
+              'assets/design/art/characters/hero_avatar.png',
+              width:math.max(42.0,58*scale),height:math.max(42.0,58*scale),fit:BoxFit.cover)))),
       )),
       SizedBox(width:10*scale),Expanded(child:Text(s.displayName,maxLines:2,
         overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight:FontWeight.w700))),
