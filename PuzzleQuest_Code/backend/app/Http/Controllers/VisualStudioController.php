@@ -162,6 +162,7 @@ final class VisualStudioController extends Controller {
                     else DB::table('worlds')->insert(['id'=>$d['id'],'published'=>false,
                         'created_at'=>now()]+$values);
                     $subject=$d['id'];
+                    $redirect=$this->worldRedirect($d['id']);
                     break;
                 case 'world_visibility':
                     $d=$r->validate(['id'=>'required|exists:worlds,id',
@@ -174,6 +175,7 @@ final class VisualStudioController extends Controller {
                     DB::table('worlds')->where('id',$d['id'])
                         ->update(['published'=>(bool)$d['published'],'updated_at'=>now()]);
                     $subject=$d['id'];
+                    $redirect=$this->worldRedirect($d['id']);
                     break;
                 case 'level_unpublish':
                     $d=$r->validate(['id'=>'required|exists:levels,id',
@@ -324,6 +326,9 @@ final class VisualStudioController extends Controller {
                         $saved=$this->documents->create($input,(int)$actor->id);
                     }
                     $subject=$saved['id'];
+                    if($d['kind']==='world_art'&&!empty($d['world_id'])){
+                        $redirect=$this->worldRedirect($d['world_id']);
+                    }
                     break;
                 case 'document_publish':
                     $d=$r->validate([
@@ -389,6 +394,12 @@ final class VisualStudioController extends Controller {
             $this->settings->audit((int)$actor->id,'visual.'.$action,$subject);
             return redirect($redirect)->with('success',$success)->with('visual_selected',$subject);
         }catch(ValidationException $e){throw $e;}
+    }
+
+    private function worldRedirect(string $world): string {
+        return '/admin/visual-studio?'.http_build_query([
+            'tab'=>'worlds','world'=>$world,
+        ]).'#worlds';
     }
 
     private function levelRedirect(string $world,string $level,string $revision): string {
