@@ -68,7 +68,7 @@ final class VisualStudioTest extends TestCase {
         $this->post('/admin/visual-studio',[
             'action'=>'world_save','id'=>'magic_forest',
             'title_ar'=>'الغابة السحرية','title_en'=>'Magic Forest','position'=>8,
-        ])->assertRedirect('/admin/visual-studio');
+        ])->assertRedirect('/admin/visual-studio?tab=worlds&world=magic_forest#worlds');
         $this->assertDatabaseHas('worlds',['id'=>'magic_forest','published'=>0]);
         $this->post('/admin/visual-studio',[
             'action'=>'level_save','id'=>'magic_level_001',
@@ -86,6 +86,37 @@ final class VisualStudioTest extends TestCase {
         ])->assertSessionHasErrors('id');
         $this->assertSame('magic_forest',DB::table('levels')
             ->where('id','magic_level_001')->value('world_id'));
+    }
+
+    public function test_world_image_drafts_stay_isolated_and_keep_selected_world_after_save(): void {
+        $this->signIn();
+        $green=$this->mediaId();
+        $snow=$this->mediaId();
+
+        foreach (['green_valley'=>$green,'snow_land'=>$snow] as $world=>$asset) {
+            $this->post('/admin/visual-studio',[
+                'action'=>'document_save','kind'=>'world_art',
+                'slug'=>'world_'.$world,'world_id'=>$world,'position'=>1,
+                'title_ar'=>'صور العالم','title_en'=>'World artwork',
+                'cover_asset_id'=>$asset,'background_asset_id'=>'',
+            ])->assertRedirect('/admin/visual-studio?tab=worlds&world='.$world.'#worlds');
+        }
+
+        $greenDoc=DB::table('studio_documents')->where('kind','world_art')
+            ->where('world_id','green_valley')->first();
+        $snowDoc=DB::table('studio_documents')->where('kind','world_art')
+            ->where('world_id','snow_land')->first();
+        $this->assertNotNull($greenDoc);
+        $this->assertNotNull($snowDoc);
+        $this->assertNotSame($greenDoc->id,$snowDoc->id);
+        $this->assertSame($green,Json::read($greenDoc->draft_payload)['cover_asset_id']);
+        $this->assertSame($snow,Json::read($snowDoc->draft_payload)['cover_asset_id']);
+        $this->assertNull(Json::read($greenDoc->draft_payload)['background_asset_id']);
+        $this->assertNull($greenDoc->published_payload);
+        $this->get('/admin/visual-studio?tab=worlds&world=snow_land')
+            ->assertOk()->assertSee('vs-image-trigger')
+            ->assertSee('vs-cover-options')->assertSee('vs-bg-options')
+            ->assertSee($green)->assertSee($snow);
     }
 
     public function test_multiple_villages_keep_separate_coordinates_and_draft_publish_revisions(): void {
