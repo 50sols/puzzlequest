@@ -52,12 +52,12 @@ final class Content {
                 $r=DB::table('content_revisions')->where('id',$id)->lockForUpdate()->first();
                 abort_unless($r,404);
                 if($r->state!=='ready'||$r->published_at!==null)
-                    throw \\Illuminate\\Validation\\ValidationException::withMessages([
+                    throw \Illuminate\Validation\ValidationException::withMessages([
                         'id'=>'لا يمكن حذف إصدار منشور أو إصدار لم يعد جاهزًا.',
                     ]);
                 if(DB::table('levels')->where('active_revision_id',$id)->exists()
                     ||DB::table('attempts')->where('revision_id',$id)->exists())
-                    throw \\Illuminate\\Validation\\ValidationException::withMessages([
+                    throw \Illuminate\Validation\ValidationException::withMessages([
                         'id'=>'الإصدار مرتبط بمرحلة نشطة أو محاولة لعب؛ تم منع حذفه.',
                     ]);
                 $v=Json::read($r->payload);
@@ -65,7 +65,7 @@ final class Content {
                 if(!preg_match('/^[a-z0-9_]{3,100}$/D',$r->level_id)
                     ||!preg_match('/^[a-zA-Z0-9_-]{10,128}$/D',$r->revision)
                     ||($v['asset_prefix']??null)!==$expected)
-                    throw \\Illuminate\\Validation\\ValidationException::withMessages([
+                    throw \Illuminate\Validation\ValidationException::withMessages([
                         'id'=>'مسار ملفات الإصدار غير موثوق؛ لم يتم الحذف.',
                     ]);
                 $root=public_path('content');
@@ -79,9 +79,9 @@ final class Content {
                     $real=realpath($source);
                     if(!$parent||!$real||$real!==$parent.DIRECTORY_SEPARATOR.$r->revision)
                         abort(409,'Revision assets are outside their expected directory');
-                    $iterator=new \\RecursiveIteratorIterator(
-                        new \\RecursiveDirectoryIterator($source,\\FilesystemIterator::SKIP_DOTS),
-                        \\RecursiveIteratorIterator::SELF_FIRST
+                    $iterator=new \RecursiveIteratorIterator(
+                        new \RecursiveDirectoryIterator($source,\FilesystemIterator::SKIP_DOTS),
+                        \RecursiveIteratorIterator::SELF_FIRST
                     );
                     foreach($iterator as $entry){
                         if($entry->isLink())abort(409,'Symlinks in revision assets are not deletable');
@@ -99,20 +99,20 @@ final class Content {
                 DB::table('content_revisions')->where('id',$id)->delete();
                 return ['id'=>$id,'level_id'=>$r->level_id];
             });
-        }catch(\\Throwable $e){
+        }catch(\Throwable $e){
             // If the database transaction rolled back, restore the public
             // revision files rather than leaving a valid record without files.
             if($quarantine!==null&&is_dir($quarantine)&&$original!==null
                 &&!file_exists($original)&&!@rename($quarantine,$original)){
-                throw new \\RuntimeException('Revision database rollback succeeded but file restore failed',0,$e);
+                throw new \RuntimeException('Revision database rollback succeeded but file restore failed',0,$e);
             }
             throw $e;
         }
         // Failure to purge private quarantine does not re-expose assets or
         // invalidate the committed database deletion; log for maintenance.
         if($quarantine!==null&&is_dir($quarantine)
-            &&!\\Illuminate\\Support\\Facades\\File::deleteDirectory($quarantine)){
-            \\Illuminate\\Support\\Facades\\Log::warning('Revision quarantine needs cleanup',['id'=>$id]);
+            &&!\Illuminate\Support\Facades\File::deleteDirectory($quarantine)){
+            \Illuminate\Support\Facades\Log::warning('Revision quarantine needs cleanup',['id'=>$id]);
         }
         return $result;
     }
