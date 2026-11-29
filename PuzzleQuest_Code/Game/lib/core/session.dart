@@ -527,7 +527,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     else{await _pushService!.disable();}
   }
   @override
-  void dispose() { _recoveryTimer?.cancel();
+  void dispose() { _statusTimer?.cancel(); _recoveryTimer?.cancel();
     if(_watchingRecovery)WidgetsBinding.instance.removeObserver(this);
     _pushService?.dispose();api.dispose();super.dispose();}
 }
