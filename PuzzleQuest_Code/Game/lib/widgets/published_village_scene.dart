@@ -172,8 +172,8 @@ class _PublishedVillageSceneState extends State<PublishedVillageScene> {
     for(final point in coords){
       final pair=arr(point);
       if(pair.length!=2)return const SizedBox.shrink();
-      x+=number(pair[0]).toDouble()/coords.length;
-      y+=number(pair[1]).toDouble()/coords.length;
+      x+=_villagePoint(pair[0])/coords.length;
+      y+=_villagePoint(pair[1])/coords.length;
     }
     final id=(zone['id']??'').toString();
     final state=(widget.restoration[id]??'locked').toString();
@@ -261,8 +261,8 @@ class _VillagePolygonClipper extends CustomClipper<Path> {
     for(final value in points){
       final point=arr(value);
       if(point.length!=2)continue;
-      final x=number(point[0]).toDouble().clamp(0.0,1.0).toDouble()*size.width;
-      final y=number(point[1]).toDouble().clamp(0.0,1.0).toDouble()*size.height;
+      final x=_villagePoint(point[0])*size.width;
+      final y=_villagePoint(point[1])*size.height;
       if(first){path.moveTo(x,y);first=false;}else{path.lineTo(x,y);}
     }
     path.close();
@@ -272,3 +272,7 @@ class _VillagePolygonClipper extends CustomClipper<Path> {
   @override bool shouldReclip(covariant _VillagePolygonClipper oldClipper) =>
     !identical(oldClipper.points,points);
 }
+
+double _villagePoint(dynamic value) =>
+    (value is num ? value.toDouble() : double.tryParse(value.toString())??0.0)
+        .clamp(0.0,1.0).toDouble();
