@@ -25,6 +25,7 @@ import '../widgets/avatar_picker.dart';
 import '../widgets/published_village_scene.dart';
 import '../game/gameplay.dart';
 import '../core/content.dart';
+import '../core/studio_artwork.dart';
 import 'dart:typed_data';
 
 const _screenTitles=<int, List<String>>{
@@ -55,6 +56,8 @@ class ScreenPage extends StatefulWidget {
   @override State<ScreenPage> createState()=>_ScreenPageState();
 }
 class _ScreenPageState extends State<ScreenPage> {
+  final StudioArtworkStore _shopArtStore=StudioArtworkStore();
+  final Map<String,Future<File?>> _shopArtLoads={};
   bool _completionPending = false;
   LevelSpec? _pinnedGameplayLevel;
   bool? _pinnedPracticeMode;
@@ -1453,12 +1456,25 @@ class _ScreenPageState extends State<ScreenPage> {
       default: return 'assets/design/art/rewards/coins_stack.png';
     }
   }
+  Widget _shopImage(Map<String,dynamic> offer) {
+    final fallback=Image.asset(_offerArt('${offer['id']}'),
+      width:94,height:94,fit:BoxFit.contain,
+      errorBuilder:(_,__,___)=>const Icon(Icons.card_giftcard,size:64));
+    final art=obj(offer['art']);
+    final digest='${art['sha256']??''}';
+    if(digest.isEmpty)return fallback;
+    final future=_shopArtLoads.putIfAbsent(digest,()=>_shopArtStore.fileFor(art));
+    return FutureBuilder<File?>(future:future,builder:(context,snapshot){
+      final file=snapshot.data;
+      return file==null?fallback:Image.file(file,width:94,height:94,
+        fit:BoxFit.contain,errorBuilder:(_,__,___)=>fallback);
+    });
+  }
   Widget _shop()=>_data('shop',(data)=>_scroll(_stack([
     PQCard(child:Text('${s.tr('رصيدك','Balance')} 🪙 ${s.coins}  •  💡 ${s.hints}')),
     for(final item in arr(data['offers']))
       PQCard(child:Row(children:[
-        Image.asset(_offerArt('${obj(item)['id']}'),width:94,height:94,
-          fit:BoxFit.contain),
+        _shopImage(obj(item)),
         const SizedBox(width:12),
         Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,
           children:[
@@ -1685,7 +1701,8 @@ class _ScreenPageState extends State<ScreenPage> {
   @override void dispose(){
     widget.session.removeListener(_onRecoveredSession);
     _nameField.dispose();_emailField.dispose();_passwordField.dispose();_confirmPasswordField.dispose();
-    _otpTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();super.dispose();
+    _otpTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();
+    _shopArtStore.dispose();super.dispose();
   }
   Widget _field(String title,TextEditingController controller,{bool secret=false,int lines=1,
     TextInputType? keyboard}) => Padding(padding:const EdgeInsets.symmetric(vertical:7),child:TextField(
