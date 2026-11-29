@@ -67,6 +67,8 @@ void main() {
       find.byType(PublishedVillageScene));
     expect(widget.scene['id'],'snow-scene');
     expect(widget.scenes.map((e)=>e['id']),equals(['snow-scene']));
+    expect(widget.showSceneSelector,isFalse);
+    expect(find.byType(DropdownButton<String>),findsNothing);
     expect(find.text('رمّم عالمك'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });

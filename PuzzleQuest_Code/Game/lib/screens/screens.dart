@@ -435,6 +435,27 @@ class _ScreenPageState extends State<ScreenPage> {
         fontWeight:FontWeight.w700,color:PQColors.gold,
         shadows:const [Shadow(color:Color(0x66FFBB31),blurRadius:6)]))),
   ]);
+  Future<void> _chooseVillageOutsidePicture() async {
+    final scenes=s.villagesForWorld(s.selectedWorldId);
+    if(scenes.length<2)return;
+    final selection=await showModalBottomSheet<String>(
+      context:context,builder:(ctx)=>SafeArea(
+        child:ListView(shrinkWrap:true,children:[
+          for(final scene in scenes)
+            ListTile(
+              title:Text(localized(scene['title'],s.arabic)),
+              selected:scene['id']==s.selectedVillageId,
+              onTap:()=>Navigator.pop(ctx,scene['id'] as String),
+            ),
+        ]),
+      ),
+    );
+    if(selection!=null){
+      await s.chooseVillage(selection);
+      if(mounted)setState((){});
+    }
+  }
+
   Widget _villageScene(double height)=>FutureBuilder<Map<String,dynamic>>(
     future:s.authenticated&&!s.offline?_queries.putIfAbsent('village',()=>s.fetch('village','village')):null,
     builder:(context,snapshot){
@@ -451,6 +472,7 @@ class _ScreenPageState extends State<ScreenPage> {
         return SizedBox(height:height,width:double.infinity,
           child:PublishedVillageScene(
             scene:scene,scenes:scenes,assets:s.publishedStudioAssets,
+            showSceneSelector:false,
             buildings:buildings,
             worldBackgroundAssetId:(
               _publishedWorldArt(s.selectedWorldId)['background_asset_id']??
@@ -620,6 +642,12 @@ class _ScreenPageState extends State<ScreenPage> {
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14 * scale)),
             ]),
           ])),
+          if(s.villagesForWorld(s.selectedWorldId).length>1)
+            IconButton(
+              key:const ValueKey('choose-village-outside-picture'),
+              tooltip:s.tr('اختيار القرية','Choose village'),
+              onPressed:_chooseVillageOutsidePicture,
+              icon:const Icon(Icons.holiday_village_outlined,color:Colors.white)),
           SizedBox(width: 8 * scale),
           RewardShine(enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
             child:Image.asset('assets/design/art/rewards/treasure_chest.png',

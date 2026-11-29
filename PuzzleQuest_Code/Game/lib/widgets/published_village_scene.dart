@@ -20,6 +20,7 @@ class PublishedVillageScene extends StatefulWidget {
     this.onRestore,
     this.artworkStore,
     this.worldBackgroundAssetId,
+    this.showSceneSelector=true,
   });
 
   final Map<String,dynamic> scene;
@@ -34,6 +35,8 @@ class PublishedVillageScene extends StatefulWidget {
   final StudioArtworkStore? artworkStore;
   /// Published world backdrop used if a new village has no own picture.
   final String? worldBackgroundAssetId;
+  /// Home panorama stays free of navigation controls and text overlays.
+  final bool showSceneSelector;
 
   @override State<PublishedVillageScene> createState() => _PublishedVillageSceneState();
 }
@@ -159,7 +162,7 @@ class _PublishedVillageSceneState extends State<PublishedVillageScene> {
                 _landmarkButton(zone,sceneW,sceneH),
           ]),
         ),
-        if(widget.scenes.length>1)
+        if(widget.showSceneSelector && widget.scenes.length>1)
           Positioned(top:8,left:8,right:8,
             child:Align(alignment:Alignment.topCenter,
               child:DecoratedBox(
@@ -180,9 +183,15 @@ class _PublishedVillageSceneState extends State<PublishedVillageScene> {
     });
   }
 
+  /// Keep the published panorama clean: no level names or restoration labels.
+  /// Only a server-confirmed restored zone displays a gold star. Ready zones
+  /// still expose an invisible touch target to perform the manual restoration.
   Widget _landmarkButton(Map<String,dynamic> zone,double width,double height) {
     final coords=arr(zone['polygon']);
     if(coords.length<3)return const SizedBox.shrink();
+    final id=(zone['id']??'').toString();
+    final state=(widget.restoration[id]??'locked').toString();
+    if(state!='restored' && state!='ready')return const SizedBox.shrink();
     double x=0,y=0;
     for(final point in coords){
       final pair=arr(point);
@@ -190,31 +199,27 @@ class _PublishedVillageSceneState extends State<PublishedVillageScene> {
       x+=_villagePoint(pair[0])/coords.length;
       y+=_villagePoint(pair[1])/coords.length;
     }
-    final id=(zone['id']??'').toString();
-    final state=(widget.restoration[id]??'locked').toString();
+    final restored=state=='restored';
+    final size=restored?34.0:72.0;
     final label=(zone['label']??zone['level_id']??id).toString();
-    final text=state=='restored'?'✨ تم الترميم':
-      state=='ready'?'🔨 رمّم المبنى':'🔒 أكمل المرحلة';
     return Positioned(
-      left:(x*width-52).clamp(0.0,math.max(0.0,width-104)).toDouble(),
-      top:(y*height-26).clamp(0.0,math.max(0.0,height-52)).toDouble(),
-      width:104,height:52,
+      left:(x*width-size/2).clamp(0.0,math.max(0.0,width-size)).toDouble(),
+      top:(y*height-size/2).clamp(0.0,math.max(0.0,height-size)).toDouble(),
+      width:size,height:size,
       child:Semantics(
-        label:label+' / '+state,button:state=='ready',
-        child:Material(color:const Color(0xD91C1738),borderRadius:BorderRadius.circular(10),
-          child:InkWell(
-            key:ValueKey('restore-landmark-'+id),
-            borderRadius:BorderRadius.circular(10),
-            onTap:state=='ready'?()=>widget.onRestore?.call(id):null,
-            child:Padding(padding:const EdgeInsets.symmetric(horizontal:3),
-              child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
-                Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
-                  style:const TextStyle(fontSize:10,color:Colors.white)),
-                Text(text,maxLines:1,overflow:TextOverflow.ellipsis,
-                  style:TextStyle(fontSize:10,fontWeight:FontWeight.bold,
-                    color:state=='ready'?const Color(0xFF9EFC9E):Colors.white)),
-              ])),
-          )),
+        label:restored?'$label / restored':'$label / ready to restore',
+        button:!restored && widget.onRestore!=null,
+        child:restored
+          ?const IgnorePointer(child:Center(child:Icon(Icons.star_rounded,
+              key:ValueKey('restored-landmark-star'),
+              size:29,color:Color(0xFFFFD54F),
+              shadows:[Shadow(color:Color(0xFF673E0C),blurRadius:5,
+                offset:Offset(0,2))])))
+          :GestureDetector(
+              key:ValueKey('restore-landmark-$id'),
+              behavior:HitTestBehavior.opaque,
+              onTap:widget.onRestore==null?null:()=>widget.onRestore!(id),
+              child:const SizedBox.expand()),
       ),
     );
   }
@@ -237,7 +242,7 @@ class _PublishedVillageSceneState extends State<PublishedVillageScene> {
           for(final placement in objects)
             if(placement['asset_id'] is String)
               _placedObject(placement,width,height,levels),
-          if(widget.scenes.length>1)
+          if(widget.showSceneSelector && widget.scenes.length>1)
             Positioned(
               top:8,left:8,right:8,
               child:Align(

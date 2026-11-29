@@ -1,6 +1,6 @@
 {
-  "from_version": "1.0.6",
-  "version": "1.0.7",
+  "from_version": "1.0.7",
+  "version": "1.0.8",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
@@ -24,5 +24,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "PuzzleQuest v1.0.6→v1.0.7 signed UI hotfix: preserves typed Arabic/English first stage names, first-stage ID/code and in-page world publish readiness state. The browser now hydrates starter fields only when selecting/changing the world, not on each keystroke; prevents data loss while editing. Adds Node regression tests running in GitHub Actions. No database migrations or Composer changes. Preserves site, uploads, .env, APP_KEY, published revisions and player progress."
+  "notes": "PuzzleQuest v1.0.7→v1.0.8: server catalog caching protection for live dashboard-published worlds and village restoration scenes; compatible Flutter UI presents clean home panorama with a small star only after a server-confirmed restoration. No Composer dependency or database schema changes. Preservation of .env, uploads, user progress, wallet, signed puzzle content and immutable revisions. The Flutter UI change requires a separately tested one-time mobile APK build; additional worlds and photos thereafter are dashboard content publications."
 }
