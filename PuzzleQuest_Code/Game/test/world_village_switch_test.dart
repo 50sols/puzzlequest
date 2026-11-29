@@ -103,8 +103,14 @@ void main() {
       home:ScreenPage(session:s,id:2)));
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('home-open-world-green_valley')));
-    await tester.pump(const Duration(milliseconds:400));
-    expect(find.textContaining('World is open for preview'),findsOneWidget);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:450));
+    // Assert route + world argument, not the placeholder text shown only when
+    // the mock catalogue has zero published stage artwork.
+    final stageRoutes=tester.widgetList<ScreenPage>(find.byType(ScreenPage))
+        .where((page)=>page.id==4).toList();
+    expect(stageRoutes,hasLength(1));
+    expect(stageRoutes.single.extra['world'],'green_valley');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
