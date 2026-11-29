@@ -15,6 +15,7 @@ dependencies:
   crypto: ^3.0.6
   uuid: ^4.5.1
   image_picker: ^1.2.1
+  flutter_svg: ^2.2.3
   share_plus: ^13.3.1
   intl: ^0.20.2
   google_sign_in: ^7.2.0
@@ -40,6 +41,7 @@ flutter:
     - assets/design/art/characters/
     - assets/design/art/characters/avatars/
     - assets/design/art/rewards/
+    - assets/design/art/shop/
     - assets/design/art/worlds/
     - assets/design/ui/icons/
     - assets/design/ui/progress/
