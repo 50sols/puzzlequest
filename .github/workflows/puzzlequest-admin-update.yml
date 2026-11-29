@@ -310,7 +310,7 @@ jobs:
               assert archive.testzip() is None
               signed=archive.read('release.json')
               signature=base64.b64decode(archive.read('release.sig').strip(),validate=True)
-              key=base64.b64decode(os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64'],validate=True)
+              key=base64.b64decode(os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64'].strip(),validate=True)
               VerifyKey(key).verify(signed,signature)
               m=json.loads(signed)
               assert m['product']=='PuzzleQuest'
