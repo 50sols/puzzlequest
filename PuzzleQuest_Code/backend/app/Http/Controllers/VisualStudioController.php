@@ -291,6 +291,8 @@ final class VisualStudioController extends Controller {
                         'cover_asset_id'=>'nullable|string|max:180',
                         'image_asset_id'=>'nullable|string|max:180',
                         'objects_json'=>'nullable|string|max:100000',
+                        'scene_mode'=>'nullable|in:legacy,restoration_map',
+                        'restoration_json'=>'nullable|string|max:100000',
                     ]);
                     $objects=[];
                     if($d['kind']==='village_scene'){
@@ -300,12 +302,20 @@ final class VisualStudioController extends Controller {
                             throw ValidationException::withMessages(['objects_json'=>'يجب إرسال قائمة مبانٍ صالحة.']);
                         }
                     }
+                    $restoration=[];
+                    if($d['kind']==='village_scene'&&($d['scene_mode']??'legacy')==='restoration_map'){
+                        try{$restoration=Json::read($d['restoration_json']??'{}');}
+                        catch(\Throwable $e){throw ValidationException::withMessages(['restoration_json'=>'بيانات الترميم غير صالحة.']);}
+                        if(!is_array($restoration)||($restoration['mode']??null)!=='restoration_map'){
+                            throw ValidationException::withMessages(['restoration_json'=>'لا يمكن حفظ ترميم بدون خريطة صحيحة.']);
+                        }
+                    }
                     $payload=match($d['kind']){
                         'world_art'=>['background_asset_id'=>$d['background_asset_id']??null,
                             'cover_asset_id'=>$d['cover_asset_id']??null],
                         'village_item'=>['image_asset_id'=>$d['image_asset_id']??null],
                         default=>['background_asset_id'=>$d['background_asset_id']??null,
-                            'objects'=>$objects],
+                            'objects'=>$objects]+$restoration,
                     };
                     $input=['kind'=>$d['kind'],'slug'=>$d['slug'],
                         'world_id'=>$d['world_id']??null,
@@ -329,6 +339,11 @@ final class VisualStudioController extends Controller {
                     $subject=$saved['id'];
                     if($d['kind']==='world_art'&&!empty($d['world_id'])){
                         $redirect=$this->worldRedirect($d['world_id']);
+                    }elseif($d['kind']==='village_scene'){
+                        $redirect='/admin/visual-studio?'.http_build_query([
+                            'tab'=>'villages','world'=>$d['world_id']??'',
+                            'village'=>$saved['id'],
+                        ]).'#villages';
                     }
                     break;
                 case 'document_publish':
