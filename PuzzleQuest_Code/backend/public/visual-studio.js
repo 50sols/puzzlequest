@@ -142,12 +142,30 @@
     b.addEventListener('click',onClick);return b;
   };
   let chosenWorld=null,chosenLevel=null,selectedRevision=null;
+  const selectWorldImage=(field,id)=>{
+    const select=E(field);
+    // Keep a previously saved asset ID even if its release file is missing.
+    // The backend will reject publishing an unavailable asset, not erase it.
+    if(id&&!Array.from(select.options).some(o=>o.value===id)){
+      select.append(option(id,'⚠️ صورة مرتبطة غير متاحة · '+id));
+    }
+    select.value=id||'';
+  };
   const paintArt=()=>{
     for(const [field,picture] of [['art-cover','world-cover-preview'],['art-background','world-bg-preview']]){
       const src=image(E(field).value);
-      if(src)E(picture).src=src;else E(picture).removeAttribute('src');
-      E(picture).style.opacity=src?'1':'.35';
-      E(picture).nextElementSibling.hidden=Boolean(src);
+      const preview=E(picture),empty=preview.nextElementSibling;
+      preview.onerror=()=>{
+        preview.removeAttribute('src');
+        empty.textContent='تعذر تحميل الصورة من الخادم';
+        empty.hidden=false;
+      };
+      if(src)preview.src=src;else preview.removeAttribute('src');
+      preview.style.opacity=src?'1':'.35';
+      empty.textContent=E(field).value
+        ?'الصورة المرتبطة غير متاحة حاليًا'
+        :'لم تُحدد صورة لهذا العالم بعد';
+      empty.hidden=Boolean(src);
       imagePickers.get(field)?.refresh();
     }
   };
@@ -171,10 +189,17 @@
     E('art-en').value=w.title?.en||w.id;E('art-position').value=art?.position||w.position;
     // Use only this world's saved draft. When none exists, offer its exact
     // original bundled world illustration as a draft suggestion, never publish it.
-    const originalCover='bundled/design/art/worlds/'+w.id+'.png';
+    const worldCovers={
+      green_valley:'green_valley.png',
+      snow_land:'snow_land.png',
+      desert_ruins:'desert_city.png',
+    };
+    const originalCover=worldCovers[w.id]
+      ?'bundled/design/art/worlds/'+worldCovers[w.id]
+      :'bundled/design/art/worlds/'+w.id+'.png';
     const suggestion=!art&&image(originalCover)?originalCover:'';
-    E('art-cover').value=art?.draft_payload?.cover_asset_id||suggestion;
-    E('art-background').value=art?.draft_payload?.background_asset_id||'';
+    selectWorldImage('art-cover',art?.draft_payload?.cover_asset_id||suggestion);
+    selectWorldImage('art-background',art?.draft_payload?.background_asset_id||'');
     E('world-art-hint').textContent=art
       ?'صور هذا العالم · مسودة '+art.draft_revision+' / منشور '+art.live_revision
       :suggestion
