@@ -39,7 +39,7 @@
   selectOptions('level-world-filter',stageWorldOptions,null);
   if(stageWorldOptions.some(w=>w.value===deepLink.get('world')))
     E('level-world-filter').value=deepLink.get('world');
-  for(const id of ['scene-bg','scene-locked','scene-restored','art-cover','art-background'])
+  for(const id of ['scene-bg','scene-locked','scene-restored','art-cover','art-background','level-image'])
     selectOptions(id,imageOptions,'بدون صورة');
 
   // Native SELECT remains the submitted field; the visual picker adds thumbnails
@@ -117,7 +117,7 @@
     host.classList.add('is-enhanced');
     refresh();
   };
-  for(const id of ['art-cover','art-background','scene-locked','scene-restored'])setupImagePicker(id);
+  for(const id of ['art-cover','art-background','scene-locked','scene-restored','level-image'])setupImagePicker(id);
   document.addEventListener('click',event=>{
     for(const picker of imagePickers.values()){
       if(!picker.host.contains(event.target))picker.close();
@@ -336,7 +336,7 @@
         if(!body.id)throw new Error('استجابة رفع الصورة لم تتضمن المعرف.');
         media.unshift(body);
         imageOptions.unshift({value:body.id,label:(body.label_ar||file.name)+' · '+body.mime.replace('image/','')});
-        for(const id of ['art-cover','art-background','scene-locked','scene-restored'])
+        for(const id of ['art-cover','art-background','scene-locked','scene-restored','level-image'])
           selectOptions(id,imageOptions,'بدون صورة');
         E(field).value=body.id;
         imagePickers.get(field)?.refresh();
@@ -365,6 +365,66 @@
     selectOptions('level-previous',levels.filter(l=>l.world_id===E('level-world').value&&l.id!==E('level-id').value)
       .map(l=>({value:l.id,label:l.display_code+' · '+name(l)})),'بدون / المرحلة الأولى');
     E('level-previous').value=old;
+  };
+  let stageImageDirty=false;
+  const levelArtFor=levelId=>docs.find(d=>d.kind==='level_art'&&
+    d.draft_payload?.level_id===levelId);
+  const refreshLevelImage=()=>{
+    const stage=chosenLevel,doc=stage?levelArtFor(stage.id):null;
+    E('level-image-level-id').value=stage?.id||'';
+    E('level-image-doc-id').value=doc?.id||'';
+    E('level-image-doc-revision').value=doc?String(doc.draft_revision):'';
+    const selected=doc?.draft_payload?.image_asset_id||'';
+    if(selected&&!Array.from(E('level-image').options).some(x=>x.value===selected))
+      E('level-image').append(option(selected,'⚠️ الصورة المرتبطة غير متاحة'));
+    E('level-image').value=selected;
+    imagePickers.get('level-image')?.refresh();
+    const preview=E('level-image-preview'),src=image(selected);
+    if(src)preview.src=src;else preview.removeAttribute('src');
+    preview.style.display=src?'block':'none';
+    E('level-image-save-btn').disabled=!stage;
+    E('publish-level-image-id').value=doc?.id||'';
+    E('publish-level-image-revision').value=doc?String(doc.draft_revision):'';
+    stageImageDirty=false;
+    E('level-image-state').textContent=!stage
+      ?'احفظ المرحلة أولًا.'
+      :doc?'مسودة صورة المرحلة محفوظة (نسخة '+doc.draft_revision+
+        '، منشورة '+doc.live_revision+'). تُنشر مع اعتماد حزمة البازل.'
+        :'يمكنك اختيار ورفع صورة للمرحلة قبل اعتماد حزمة البازل.';
+  };
+  const onLevelImageEdit=()=>{
+    stageImageDirty=true;
+    E('level-image-state').textContent='الصورة تغيرت؛ احفظ المسودة قبل نشر حزمة البازل.';
+    E('publish-level-btn').disabled=true;
+  };
+  const uploadStageImage=async()=>{
+    const file=E('level-image-upload').files?.[0],button=E('level-image-upload-btn');
+    const status=E('level-image-state');
+    if(!chosenLevel){status.textContent='احفظ المرحلة أولًا.';return;}
+    if(!file){status.textContent='اختر صورة من جهازك أولًا.';return;}
+    if(file.size>8*1024*1024){status.textContent='الصورة أكبر من 8MB.';return;}
+    button.disabled=true;status.textContent='يتم فحص ورفع صورة المرحلة...';
+    try{
+      const form=new FormData();
+      form.append('_token',document.querySelector('meta[name="csrf-token"]').content);
+      form.append('action','media_upload');form.append('image',file);
+      const res=await fetch('/admin/visual-studio',{
+        method:'POST',body:form,credentials:'same-origin',headers:{'Accept':'application/json'},
+      });
+      const body=await res.json().catch(()=>({}));
+      if(!res.ok)throw new Error(Object.values(body.errors||{}).flat().join(' · ')||
+        body.message||('HTTP '+res.status));
+      if(!body.id)throw new Error('تعذر الحصول على معرف الصورة المرفوعة.');
+      media.unshift(body);
+      imageOptions.unshift({value:body.id,label:(body.label_ar||file.name)+' · '+body.mime.replace('image/','')});
+      for(const id of ['art-cover','art-background','scene-locked','scene-restored','level-image'])
+        selectOptions(id,imageOptions,'بدون صورة');
+      E('level-image').value=body.id;
+      E('level-image').dispatchEvent(new Event('change',{bubbles:true}));
+      E('level-image-upload').value='';
+      status.textContent='✓ تم رفع الصورة. اضغط حفظ مسودة صورة المرحلة قبل نشر البازل.';
+    }catch(e){status.textContent='تعذر رفع الصورة: '+e.message;}
+    finally{button.disabled=false;}
   };
   let pieceRequest=0;
   const resetRevision=()=>{
@@ -399,7 +459,7 @@
     E('publish-level-id').value=chosenLevel.id;
     E('publish-piece-count').value=revision.piece_count;
     E('publish-device-qa').checked=false;
-    E('publish-level-btn').disabled=revision.state!=='ready';
+    E('publish-level-btn').disabled=revision.state!=='ready'||stageImageDirty;
     const mayDelete=Boolean(data.can_delete_revisions)&&revision.state==='ready'
       &&revision.id!==chosenLevel.active_revision_id;
     E('level-delete-form').hidden=!mayDelete;
@@ -459,6 +519,7 @@
     E('upload-level-id').value=l.id;E('upload-world-id').value=l.world_id;
     E('upload-level-button').disabled=false;
     levelPredecessors();E('level-previous').value=l.previous_level_id||'';
+    refreshLevelImage();
     const selected=revisions.find(r=>r.id===revisionId&&r.level_id===l.id);
     E('level-piece-filter').value=selected?String(selected.piece_count):'';
     renderRevisions(revisionId);
@@ -471,6 +532,18 @@
   });
   E('level-piece-filter').addEventListener('change',()=>renderRevisions(null));
   E('level-world').addEventListener('change',levelPredecessors);
+  E('level-image').addEventListener('change',()=>{
+    imagePickers.get('level-image')?.refresh();
+    const src=image(E('level-image').value),preview=E('level-image-preview');
+    if(src)preview.src=src;else preview.removeAttribute('src');
+    preview.style.display=src?'block':'none';
+    onLevelImageEdit();
+  });
+  E('level-image-upload-btn').addEventListener('click',uploadStageImage);
+  E('level-image-form').addEventListener('submit',e=>{
+    if(!chosenLevel||!E('level-image').value){e.preventDefault();
+      E('level-image-state').textContent='اختر صورة لمرحلة محفوظة أولًا.';}
+  });
   E('new-level').addEventListener('click',()=>{
     chosenLevel=null;E('level-form').reset();E('level-id').readOnly=false;E('level-code').readOnly=false;
     E('level-world').value=E('level-world-filter').value||worlds[0]?.id||'';
@@ -480,12 +553,12 @@
     E('unpublish-level-id').value='';E('upload-level-id').value='';E('upload-world-id').value='';
     E('upload-level-button').disabled=true;
     E('level-hide-form').querySelector('button').disabled=true;
-    resetRevision();levelPredecessors();levelsList();E('level-id').focus();
+    resetRevision();refreshLevelImage();levelPredecessors();levelsList();E('level-id').focus();
   });
   const opening=levels.find(l=>l.id===deepLink.get('level'))||
     relevantLevels()[0]||levels[0];
   if(opening)openLevel(opening,deepLink.get('revision'));
-  else{resetRevision();levelsList();E('upload-level-button').disabled=true;}
+  else{resetRevision();refreshLevelImage();levelsList();E('upload-level-button').disabled=true;}
 
   // Preview metadata only, through an authenticated CSRF-protected request.
   // The full Content::validate quality gate still runs during actual import.
