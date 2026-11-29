@@ -126,7 +126,7 @@ final class VisualStudioTest extends TestCase {
             'cover_asset_id'=>$cover,'background_asset_id'=>$background,
         ])->assertRedirect('/admin/visual-studio?tab=worlds&world=island_world#worlds');
         $request['art_draft_revision']=2;
-        $this->post('/admin/visual-studio',$request+['content_qa_approved'=>0])
+        $this->post('/admin/visual-studio',array_merge($request,['content_qa_approved'=>0]))
             ->assertSessionHasErrors('content_qa_approved');
         $this->withSession(['admin_reauth_at'=>time()-1000])
             ->post('/admin/visual-studio',$request)->assertSessionHasErrors('reauth');
