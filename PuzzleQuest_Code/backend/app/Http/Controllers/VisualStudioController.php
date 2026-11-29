@@ -72,6 +72,7 @@ final class VisualStudioController extends Controller {
         $studioDataJson=json_encode([
             'worlds'=>$worlds,'levels'=>$levels,'revisions'=>$revisions,
             'media'=>$media,'documents'=>$documents,
+            'can_delete_revisions'=>$this->actor($request)->role==='owner',
         ],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|
           JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
         return response()->view('admin.visual-studio',compact(
