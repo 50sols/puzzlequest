@@ -18,7 +18,7 @@ final class GameController extends Controller {
     public function sync(Request $r,string $id){$events=$this->events($r,'journal');$d=$r->validate(['elapsed_ms'=>'required|integer|min:0','allocations'=>'present|array|max:30','allocations.*.allocation_id'=>'required|uuid','allocations.*.used'=>'required|integer|min:0']);return response()->json($this->game->sync($this->uid($r),$id,$events,$d['elapsed_ms'],$d['allocations']));}
     public function shop(){
         $offers=config('puzzlequest.rules.store.offers');
-        $art=app(\\App\\Services\\Settings::class)->get('shop_offer_art',[]);
+        $art=app(\App\Services\Settings::class)->get('shop_offer_art',[]);
         if(!is_array($art))$art=[];
         foreach($offers as &$offer){
             $id=$offer['id']??null;
