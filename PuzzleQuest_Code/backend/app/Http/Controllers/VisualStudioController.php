@@ -369,6 +369,32 @@ final class VisualStudioController extends Controller {
                     $redirect=$this->levelRedirect($summary['world_id'],$summary['level_id'],$saved['id']);
                     $success='تم فحص الحزمة وحفظ إصدار '.$summary['piece_count'].' قطعة كمسودة جاهزة. راجع الصور ثم اضغط اعتماد ونشر.';
                     break;
+                case 'content_delete':
+                    // Destructive revision cleanup is owner-only and requires
+                    // recent password confirmation plus an exact selected ID.
+                    abort_unless($actor->role==='owner',403);
+                    $d=$r->validate([
+                        'id'=>'required|uuid|exists:content_revisions,id',
+                        'expected_level_id'=>'required|exists:levels,id',
+                        'expected_piece_count'=>'required|in:16,36,64,100',
+                        'delete_confirmed'=>'required|accepted',
+                    ]);
+                    $rev=DB::table('content_revisions')->where('id',$d['id'])->first();
+                    abort_unless($rev,404);
+                    $payload=Json::read($rev->payload);
+                    if($rev->level_id!==$d['expected_level_id'] ||
+                        (int)($payload['piece_count']??0)!==(int)$d['expected_piece_count']){
+                        throw ValidationException::withMessages([
+                            'id'=>'الإصدار المختار لا يطابق المرحلة وعدد القطع؛ أعد فتحه قبل الحذف.',
+                        ]);
+                    }
+                    $this->requireReauth($r);
+                    $deleted=app(Content::class)->deleteReadyRevision($d['id']);
+                    $subject=$deleted['id'];
+                    $worldId=DB::table('levels')->where('id',$deleted['level_id'])->value('world_id');
+                    $redirect=$this->levelRedirect($worldId,$deleted['level_id']);
+                    $success='تم حذف الإصدار غير المنشور وإزالته من قائمة المرحلة دون المساس بالإصدارات المنشورة.';
+                    break;
                 case 'content_publish':
                     $d=$r->validate([
                         'id'=>'required|uuid|exists:content_revisions,id',
@@ -402,10 +428,10 @@ final class VisualStudioController extends Controller {
         ]).'#worlds';
     }
 
-    private function levelRedirect(string $world,string $level,string $revision): string {
-        return '/admin/visual-studio?'.http_build_query([
-            'tab'=>'levels','world'=>$world,'level'=>$level,'revision'=>$revision,
-        ]).'#levels';
+    private function levelRedirect(string $world,string $level,?string $revision=null): string {
+        $query=['tab'=>'levels','world'=>$world,'level'=>$level];
+        if($revision!==null)$query['revision']=$revision;
+        return '/admin/visual-studio?'.http_build_query($query).'#levels';
     }
 
     private function requireReauth(Request $r): void {
