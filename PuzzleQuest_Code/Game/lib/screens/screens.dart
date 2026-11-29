@@ -196,7 +196,7 @@ class _ScreenPageState extends State<ScreenPage> {
         }),
       ));
     }
-    final hasBottomNav=id == 11;
+    final hasBottomNav=id == 11 || id == 8;
     return Scaffold(
       body:PQBackdrop(bright:[2,3,4].contains(id),child:SafeArea(child:Column(children:[
         if (const [3, 4, 5, 8, 9, 10, 11, 33].contains(id))
@@ -258,11 +258,27 @@ class _ScreenPageState extends State<ScreenPage> {
       _nav(Icons.storefront,11,s.tr('المتجر','Shop')),
     ]),
   ));
-  Widget _nav(IconData icon,int target,String label)=>InkWell(
-    onTap:()=>target==id?null:_navigate(target),child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
-      Icon(icon,color:target==id?PQColors.gold:PQColors.white,size:24),
-      Text(label,style:TextStyle(fontSize:10,color:target==id?PQColors.gold:PQColors.white)),
-    ]));
+  /// Navigation art uses actual bundled imagery, including the shop footer.
+  Widget _nav(IconData icon,int target,String label){
+    final art=switch(target){
+      2=>'assets/design/art/worlds/green_valley.png',
+      3=>'assets/design/art/worlds/floating_island.png',
+      8=>'assets/design/art/rewards/puzzle_piece.png',
+      9=>'assets/design/art/worlds/green_valley_puzzle_thumb.png',
+      11=>'assets/design/art/rewards/coins_stack.png',
+      _=>'assets/design/art/rewards/treasure_chest.png',
+    };
+    return Expanded(child:InkWell(
+      onTap:target==id?null:()=>_navigate(target),
+      child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
+        Image.asset(art,width:33,height:33,fit:BoxFit.contain,
+          excludeFromSemantics:true),
+        FittedBox(fit:BoxFit.scaleDown,child:Text(label,maxLines:1,
+          style:TextStyle(fontSize:10,
+            color:target==id?PQColors.gold:PQColors.white))),
+      ]),
+    ));
+  }
   Widget _body(){switch(id){
     case 1:return _splash(); case 2:return _homeScreen();case 3:return _worlds();
     case 4:return _levels();case 5:return _levelPreview();case 6:return _play();case 7:return _complete();
@@ -1471,48 +1487,58 @@ class _ScreenPageState extends State<ScreenPage> {
       _queries.remove(path);
     });
   }
-  Widget _missions() => _data('missions', (data) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        child: _designTabs(s.tr('المهام', 'Missions'), s.tr('الأحداث', 'Events'),
-          _showEvents, (value) => setState(() => _showEvents = value)),
-      ),
-      // Daily rewards belong inside the same scrollable list; otherwise on
-      // shorter devices the fixed bottom panel can squeeze mission rows away.
-      Expanded(child: ListView(
-        key: PageStorageKey(_showEvents ? 'events-list' : 'missions-list'),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-        children: [
-          if (_showEvents)
-            _previewPanel(minHeight:96,child:Text(s.tr(
-              'لا توجد فعاليات متاحة حاليًا','No events are available right now.')))
-          else if(arr(data['missions']).isEmpty)
-            _previewPanel(minHeight:96,child:Text(
-              s.tr('لا توجد مهام منشورة حاليًا. يمكنك التحديث عند توفر مهام جديدة.',
-                'No missions are published right now. Refresh to check again.'),
-              textAlign:TextAlign.center))
-          else
-            for (final raw in arr(data['missions'])) _missionCard(obj(raw)),
-          const SizedBox(height:12),
-          Material(color:Colors.transparent,borderRadius:BorderRadius.circular(16),
-            clipBehavior:Clip.antiAlias,
-            child:InkWell(onTap:()=>_navigate(33),
-              child:_previewPanel(minHeight:96,child:Row(children:[
-                _previewArt('treasure_chest',64),
-                const SizedBox(width:14),
-                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+  Widget _missions()=>_data('missions',(data){
+    final missions=arr(data['missions']).map(obj).toList();
+    final entries=_showEvents?const <Map<String,dynamic>>[]:missions;
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Padding(padding:const EdgeInsets.fromLTRB(14,7,14,7),
+        child:_designTabs(s.tr('المهام','Missions'),s.tr('الأحداث','Events'),
+          _showEvents,(value)=>setState((){
+            _showEvents=value;
+            _missionPage=0;
+          }))),
+      Expanded(child:entries.isEmpty
+        ?Center(child:Padding(padding:const EdgeInsets.all(16),
+          child:_previewPanel(minHeight:96,child:Text(
+            _showEvents?s.tr('لا توجد فعاليات متاحة حاليًا',
+              'No events are available right now.')
+            :s.tr('لا توجد مهام منشورة حاليًا. يمكنك التحديث عند توفر مهام جديدة.',
+              'No missions are published right now. Refresh to check again.'),
+            textAlign:TextAlign.center))))
+        :Column(children:[
+          Expanded(child:PageView.builder(
+            key:ValueKey('mission-carousel-\$_showEvents-${s.recoveryEpoch}'),
+            itemCount:entries.length,
+            onPageChanged:(index)=>setState(()=>_missionPage=index),
+            itemBuilder:(context,index)=>Align(
+              alignment:Alignment.topCenter,
+              child:Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:12),
+                child:_missionCard(entries[index]))),
+          )),
+          Padding(padding:const EdgeInsets.only(bottom:5),
+            child:Text('${math.min(_missionPage+1,entries.length)} / ${entries.length}',
+              textDirection:TextDirection.ltr,
+              style:const TextStyle(color:PQColors.muted))),
+        ])),
+      // This stays pinned immediately above the missions footer.
+      Padding(padding:const EdgeInsets.fromLTRB(12,4,12,8),
+        child:Material(color:Colors.transparent,
+          borderRadius:BorderRadius.circular(16),clipBehavior:Clip.antiAlias,
+          child:InkWell(onTap:()=>_navigate(33),
+            child:_previewPanel(minHeight:78,child:Row(children:[
+              _previewArt('treasure_chest',52),
+              const SizedBox(width:10),
+              Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+                mainAxisSize:MainAxisSize.min,children:[
                   Text(s.tr('المكافأة اليومية','Daily Reward'),
-                    style:Theme.of(context).textTheme.titleLarge),
-                  Text(s.tr('اعرض تقويم المكافآت','View the reward calendar')),
+                    style:Theme.of(context).textTheme.titleMedium),
+                  Text(s.tr('اعرض تقويم المكافآت','View the reward calendar'),
+                    style:const TextStyle(fontSize:12)),
                 ])),
-              ]))),
-          ),
-        ],
-      )),
-    ],
-  ));
+            ]))),
+        )),
+    ]);
+  });
 
   Widget _missionCard(Map<String, dynamic> mission) {
     final progress = number(mission['progress']);
@@ -1569,46 +1595,92 @@ class _ScreenPageState extends State<ScreenPage> {
     child: LinearProgressIndicator(value: total <= 0 ? 0 : (current / total).clamp(0.0, 1.0),
       color: PQColors.actionGreen, backgroundColor: PQColors.background, minHeight: 10));
 
-  Widget _collections() => _data('collections', (data) {
-    final levels = s.levels.where((level) => level.worldId == 'green_valley' && level.published).toList();
-    final confirmed = _completedLevelsFor(data);
-    final collected = levels.where((level) => confirmed.contains(level.id)).length;
-    return _scroll(_stack([
-      _designTabs(s.tr('الصور', 'Pictures'), s.tr('الشارات', 'Badges'),
-        _showBadges, (value) => setState(() => _showBadges = value)),
-      const SizedBox(height: 16),
-      if (_showBadges) ...[
-        for (final entry in const [
-          ['first_steps','First Steps'], ['green_valley_explorer','Green Valley Explorer'],
-          ['perfect_solver','Perfect Solver'], ['star_collector','Star Collector'], ['puzzle_master','Puzzle Master'],
-        ])
-          PQCard(child: PQTrophyBadge(title: entry[1], criterion: entry[0],
-            earned: arr(data['achievements']).contains(entry[0]))),
-      ] else ...[
-        GridView.count(crossAxisCount: 3, shrinkWrap: true, primary: false,
-          physics: const NeverScrollableScrollPhysics(), mainAxisSpacing: 10, crossAxisSpacing: 10,
-          children: [
-            for (final level in levels) _collectionTile(level, confirmed.contains(level.id)),
-          ]),
-        const SizedBox(height: 20),
-        _previewPanel(minHeight: 110, child: Row(children: [
-          ClipRRect(borderRadius:BorderRadius.circular(12),
-            child:SizedBox(width:108,height:90,child:Image.asset(
-              'assets/design/art/backgrounds/village_clean.png',fit:BoxFit.cover))),
-          const SizedBox(width:12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(s.tr('مجموعة الوادي الأخضر', 'Green Valley Collection'),
-              style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            _designProgress(collected, levels.length),
-            const SizedBox(height: 6),
-            Text('$collected / ${levels.length}', textDirection: TextDirection.ltr),
-          ])),
-          IconButton(tooltip: s.tr('صندوق المكافأة', 'Reward Chest'), onPressed: () => _navigate(16),
-            icon: _previewArt('treasure_chest', 48)),
-        ])),
-      ],
-    ]));
+  Widget _collections()=>_data('collections',(data){
+    final worlds=_homeWorldIds();
+    final confirmed=_completedLevelsFor(data);
+    return Column(children:[
+      Padding(padding:const EdgeInsets.fromLTRB(12,8,12,8),
+        child:_designTabs(s.tr('الصور','Pictures'),s.tr('الشارات','Badges'),
+          _showBadges,(value)=>setState(()=>_showBadges=value))),
+      if(_showBadges)
+        Expanded(child:ListView(padding:const EdgeInsets.all(12),children:[
+          for(final entry in const [
+            ['first_steps','First Steps'],
+            ['green_valley_explorer','Green Valley Explorer'],
+            ['perfect_solver','Perfect Solver'],
+            ['star_collector','Star Collector'],
+            ['puzzle_master','Puzzle Master'],
+          ])PQCard(child:PQTrophyBadge(title:entry[1],criterion:entry[0],
+              earned:arr(data['achievements']).contains(entry[0]))),
+        ]))
+      else
+        Expanded(child:PageView.builder(
+          key:const ValueKey('collection-world-carousel'),
+          controller:_collectionWorldPages,
+          itemCount:worlds.length,
+          onPageChanged:(index)=>unawaited(s.chooseWorld(worlds[index])),
+          itemBuilder:(context,index){
+            final worldId=worlds[index];
+            final levels=s.levels.where((l)=>l.worldId==worldId&&l.published).toList();
+            final progress=_progressFor(worldId,data);
+            final artwork=_publishedWorldArt(worldId);
+            final local= switch(worldId){
+              'green_valley'=>'green_valley',
+              'snow_land'=>'snow_land',
+              'desert_ruins'=>'desert_city',
+              _=>'floating_island',
+            };
+            return Padding(padding:const EdgeInsets.symmetric(horizontal:12),
+              child:Column(children:[
+                SizedBox(height:80,child:_previewPanel(minHeight:72,
+                  child:Row(children:[
+                    SizedBox(width:60,height:56,child:ClipRRect(
+                      borderRadius:BorderRadius.circular(8),
+                      child:_verifiedStudioArtwork(
+                        (artwork['cover_asset_id']??
+                          artwork['background_asset_id']??'').toString(),
+                        fallback:Image.asset('assets/design/art/worlds/$local.png',
+                          fit:BoxFit.cover),fit:BoxFit.cover))),
+                    const SizedBox(width:10),
+                    Expanded(child:Text(_homeWorldTitle(worldId),
+                      maxLines:1,overflow:TextOverflow.ellipsis,
+                      style:Theme.of(context).textTheme.titleMedium)),
+                    Text('${progress.percent}%',textDirection:TextDirection.ltr,
+                      key:ValueKey('collection-percent-$worldId'),
+                      style:const TextStyle(color:PQColors.gold,fontWeight:FontWeight.bold)),
+                    const SizedBox(width:8),
+                    Text('${index+1}/${worlds.length}',textDirection:TextDirection.ltr),
+                  ]))),
+                const SizedBox(height:8),
+                Expanded(child:levels.isEmpty
+                  ?Center(child:PQEmpty(text:s.tr('لا توجد مراحل منشورة في هذا العالم',
+                    'No published levels in this world')))
+                  :GridView.builder(
+                    padding:const EdgeInsets.symmetric(vertical:8),
+                    itemCount:levels.length,
+                    gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount:3,mainAxisSpacing:10,crossAxisSpacing:10),
+                    itemBuilder:(context,i)=>_collectionTile(levels[i],
+                      confirmed.contains(levels[i].id)))),
+                const SizedBox(height:5),
+                _previewPanel(minHeight:70,child:Row(children:[
+                  Expanded(child:Column(
+                    crossAxisAlignment:CrossAxisAlignment.stretch,
+                    mainAxisSize:MainAxisSize.min,children:[
+                      Text('${progress.completed} / ${progress.total}',
+                        textDirection:TextDirection.ltr),
+                      _designProgress(progress.completed,progress.total),
+                    ])),
+                  IconButton(tooltip:s.tr('صندوق المكافأة','Reward Chest'),
+                    onPressed:()=>_navigate(16),
+                    icon:_previewArt('treasure_chest',40)),
+                ])),
+                const SizedBox(height:7),
+              ]),
+            );
+          },
+        )),
+    ]);
   });
 
   Future<void> _setCompletedWallpaper(LevelSpec level,String target) async {
@@ -1721,28 +1793,23 @@ class _ScreenPageState extends State<ScreenPage> {
       default: return id.replaceAll('_',' ');
     }
   }
-  String _offerArt(String id) {
-    switch(id) {
-      case 'hint_pack':
-      case 'shuffle_pack':
-      case 'full_image':
-      case 'starter_pack':
-        return 'assets/design/art/shop/$id.svg';
-      default: return 'assets/design/art/rewards/coins_stack.png';
-    }
-  }
+  // Dashboard-provided signed shop artwork has priority. Bundled fallbacks
+  // are real illustrations and never placeholder Material glyph icons.
+  String _offerArt(String id)=>switch(id){
+    'hint_pack'=>'assets/design/art/rewards/hint_bulb.png',
+    'shuffle_pack'=>'assets/design/art/rewards/puzzle_piece.png',
+    'full_image'=>'assets/design/art/worlds/green_valley_puzzle_thumb.png',
+    'starter_pack'=>'assets/design/art/rewards/treasure_chest.png',
+    _=>'assets/design/art/rewards/coins_stack.png',
+  };
   Widget _shopImage(Map<String,dynamic> offer) {
-    final asset=_offerArt('${offer['id']}');
-    final fallback=asset.endsWith('.svg')
-      ? SvgPicture.asset(asset,width:94,height:94,fit:BoxFit.contain,
-          placeholderBuilder:(_)=>const Icon(Icons.card_giftcard,size:64))
-      : Image.asset(asset,width:94,height:94,fit:BoxFit.contain,
-          errorBuilder:(_,__,___)=>const Icon(Icons.card_giftcard,size:64));
+    final fallback=Image.asset(_offerArt('${offer['id']}'),
+      width:94,height:94,fit:BoxFit.contain);
     final art=obj(offer['art']);
     final digest='${art['sha256']??''}';
     if(digest.isEmpty)return fallback;
     final future=_shopArtLoads.putIfAbsent(digest,()=>_shopArtStore.fileFor(art));
-    return FutureBuilder<File?>(future:future,builder:(context,snapshot){
+    return FutureBuilder<File?>(future:future,builder:(context,snapshot) {
       final file=snapshot.data;
       return file==null?fallback:Image.file(file,width:94,height:94,
         fit:BoxFit.contain,errorBuilder:(_,__,___)=>fallback);
