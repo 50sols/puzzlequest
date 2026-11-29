@@ -27,6 +27,54 @@ final class BackendTest extends TestCase {
     public function test_hint_only_counts_when_consumed_and_caps_rating(): void {$u=$this->guest();$a=$this->start($u);$this->postJson('/api/v1/attempts/'.$a['id'].'/assistance',['type'=>'hint'],$this->headers($u))->assertOk();$result=$this->complete($u,$a['id']);$this->assertSame(2,$result['rating']);$this->assertSame(1,$result['wallet']['hints']);}
     public function test_shuffle_purchase_is_atomic_and_requires_paused_attempt(): void {$u=$this->guest();$a=$this->start($u);$this->postJson('/api/v1/attempts/'.$a['id'].'/assistance',['type'=>'shuffle','confirm_purchase'=>true],$this->headers($u))->assertConflict();$this->postJson('/api/v1/attempts/'.$a['id'].'/clock',['action'=>'pause'],$this->headers($u))->assertOk();$this->postJson('/api/v1/attempts/'.$a['id'].'/assistance',['type'=>'shuffle','confirm_purchase'=>true],$this->headers($u))->assertOk()->assertJsonPath('wallet.coins',150);$this->assertSame(1,DB::table('attempts')->where('id',$a['id'])->value('shuffles_used'));}
     public function test_daily_rewards_are_single_claim_utc_and_missing_days_do_not_reset(): void {$u=$this->guest();$this->postJson('/api/v1/rewards/daily/claim',[],$this->headers($u))->assertOk()->assertJsonPath('wallet.coins',350);$this->postJson('/api/v1/rewards/daily/claim',[],$this->headers($u))->assertConflict();$this->travel(3)->days();$this->postJson('/api/v1/rewards/daily/claim',[],$this->headers($u))->assertOk()->assertJsonPath('wallet.coins',425);}
+    public function test_village_landmark_requires_puzzle_completion_then_explicit_restoration(): void {
+        $dark=(string)Str::uuid();$bright=(string)Str::uuid();
+        foreach([$dark,$bright] as $id)DB::table('studio_media')->insert([
+            'id'=>$id,'relative_path'=>'studio-media/'.$id.'.png',
+            'mime'=>'image/png','width'=>1448,'height'=>1086,'bytes'=>2048,
+            'sha256'=>hash('sha256',$id),'created_by'=>1,'created_at'=>now(),
+        ]);
+        $zone=['id'=>'house_1','level_id'=>'green_valley_house_001','min_stars'=>1,
+            'label'=>'البيت','polygon'=>[[.1,.4],[.32,.4],[.32,.7],[.1,.7]]];
+        $scene=app(\App\Services\StudioDocuments::class)->create([
+            'kind'=>'village_scene','slug'=>'server_restoration_test',
+            'world_id'=>'green_valley','position'=>1,
+            'title'=>['ar'=>'قرية','en'=>'Village'],
+            'payload'=>['mode'=>'restoration_map','background_asset_id'=>null,
+                'objects'=>[],'locked_asset_id'=>$dark,'restored_asset_id'=>$bright,
+                'zones'=>[$zone]],
+        ],1);
+        app(\App\Services\StudioDocuments::class)->publish($scene['id'],1,1);
+        $u=$this->guest();$other=$this->guest();$uid=$u['player']['id'];
+        $url='/api/v1/village/scenes/'.$scene['id'].'/restore';
+        $this->getJson('/api/v1/village',$this->headers($u))->assertOk()
+            ->assertJsonPath('restoration.'.$scene['id'].'.house_1','locked');
+        $this->postJson($url,['zone_id'=>'house_1'],$this->headers($u))
+            ->assertUnprocessable();
+        $this->postJson($url,['zone_id'=>'missing_zone'],$this->headers($u))
+            ->assertUnprocessable();
+        $this->assertDatabaseMissing('claims',['user_id'=>$uid,'type'=>'village_restoration']);
+
+        $a=$this->start($u);$this->complete($u,$a['id']);
+        $this->getJson('/api/v1/village',$this->headers($u))->assertOk()
+            ->assertJsonPath('restoration.'.$scene['id'].'.house_1','ready');
+        $before=(int)DB::table('wallets')->where('user_id',$uid)->value('coins');
+        $this->postJson($url,['zone_id'=>'house_1'],$this->headers($u))
+            ->assertOk()->assertJsonPath('state','restored')
+            ->assertJsonPath('already_restored',false);
+        $this->postJson($url,['zone_id'=>'house_1'],$this->headers($u))
+            ->assertOk()->assertJsonPath('already_restored',true);
+        $this->getJson('/api/v1/village',$this->headers($u))->assertOk()
+            ->assertJsonPath('restoration.'.$scene['id'].'.house_1','restored');
+        $this->getJson('/api/v1/village',$this->headers($other))->assertOk()
+            ->assertJsonPath('restoration.'.$scene['id'].'.house_1','locked');
+        $this->assertSame($before,(int)DB::table('wallets')
+            ->where('user_id',$uid)->value('coins'));
+        $this->assertSame(1,DB::table('claims')->where('user_id',$uid)
+            ->where('type','village_restoration')->count());
+        $this->postJson($url,['zone_id'=>'house_1'])->assertUnauthorized();
+    }
+
     public function test_village_upgrade_uses_confirmed_goal_and_expected_stage(): void {$u=$this->guest();$this->postJson('/api/v1/village/cottage/upgrade',['expected_stage'=>0],$this->headers($u))->assertConflict();$a=$this->start($u);$this->complete($u,$a['id']);$this->postJson('/api/v1/village/cottage/upgrade',['expected_stage'=>0],$this->headers($u))->assertOk()->assertJsonPath('stage',1)->assertJsonPath('wallet.coins',700);$this->postJson('/api/v1/village/cottage/upgrade',['expected_stage'=>0],$this->headers($u))->assertConflict();}
     public function test_paid_preview_does_not_consume_on_open_and_resumes_same_attempt(): void {$u=$this->guest();$a=$this->start($u);$this->postJson('/api/v1/shop/purchases',['offer_id'=>'full_image'],$this->headers($u))->assertOk();$result=$this->postJson('/api/v1/attempts/'.$a['id'].'/preview/activate',[],$this->headers($u))->assertOk()->json();$this->assertSame(30000,$result['remaining_ms']);$this->travel(5)->seconds();$paused=$this->postJson('/api/v1/previews/'.$result['id'].'/lifecycle',['visible_elapsed_ms'=>5000,'action'=>'pause'],$this->headers($u))->assertOk()->json();$this->assertSame(25000,$paused['remaining_ms']);$this->travel(10)->seconds();$this->postJson('/api/v1/attempts/'.$a['id'].'/preview/activate',['entitlement_id'=>$result['id']],$this->headers($u))->assertOk()->assertJsonPath('remaining_ms',25000);$this->assertSame(1,DB::table('attempts')->where('id',$a['id'])->value('full_images_used'));}
     public function test_offline_journal_is_bounded_and_never_enters_weekly_rank(): void {$u=$this->guest();$a=$this->start($u,'green_valley_house_001',true);$this->travel(120)->seconds();$this->postJson('/api/v1/attempts/'.$a['id'].'/offline/sync',['journal'=>$this->events($a['id']),'elapsed_ms'=>100000,'allocations'=>[]],$this->headers($u))->assertOk()->assertJsonPath('rank_verified',false)->assertJsonPath('wallet.coins',800);}
