@@ -119,6 +119,52 @@ final class VisualStudioTest extends TestCase {
             ->assertSee($green)->assertSee($snow);
     }
 
+    public function test_village_editor_shows_stage_thumbnails_beside_preview_and_publish_here(): void {
+        $this->signIn();
+        $html=$this->get('/admin/visual-studio?tab=villages')->assertOk()->getContent();
+        $workspace=strpos($html,'class="vs-village-workspace"');
+        $gallery=strpos($html,'id="stage-gallery"');
+        $preview=strpos($html,'class="vs-full-preview-section"');
+        $approval=strpos($html,'id="village-publish-form"');
+        $this->assertNotFalse($workspace);
+        $this->assertNotFalse($gallery);
+        $this->assertNotFalse($preview);
+        $this->assertNotFalse($approval);
+        $this->assertTrue($workspace<$gallery && $gallery<$preview,
+            'Stage thumbnails and preview must share one workspace, in adjacent columns.');
+        $this->assertSame(1,substr_count($html,'id="stage-gallery"'));
+        $this->assertTrue($approval<$preview,'Village approval must stay alongside the preview.');
+        $this->assertStringContainsString('id="village-publish-qa"',$html);
+        $this->assertStringContainsString('name="action" value="document_publish"',$html);
+        $this->assertStringContainsString('action="/admin/reauth"',$html);
+        $this->assertStringContainsString('.vs-village-workspace{display:grid',
+            file_get_contents(public_path('visual-studio.css')));
+    }
+
+    public function test_village_in_page_publish_requires_qa_reauth_and_returns_to_same_village(): void {
+        $this->signIn();
+        $image=$this->mediaId();
+        $this->post('/admin/visual-studio',$this->village('same_page_publishing',$image))
+            ->assertRedirect();
+        $row=DB::table('studio_documents')->where('slug','same_page_publishing')->first();
+        $this->assertNotNull($row);
+        $submit=['action'=>'document_publish','id'=>$row->id,'draft_revision'=>1];
+        $this->post('/admin/visual-studio',$submit)->assertSessionHasErrors('content_qa_approved');
+        $this->withSession(['admin_reauth_at'=>time()-1800])
+            ->post('/admin/visual-studio',$submit+['content_qa_approved'=>1])
+            ->assertSessionHasErrors('reauth');
+        $this->assertDatabaseHas('studio_documents',['id'=>$row->id,'state'=>'draft']);
+        $this->withSession(['admin_reauth_at'=>time()])
+            ->post('/admin/visual-studio',$submit+['content_qa_approved'=>1])
+            ->assertRedirect('/admin/visual-studio?tab=villages&world=green_valley&village='.
+                $row->id.'#villages');
+        $this->assertDatabaseHas('studio_documents',[
+            'id'=>$row->id,'state'=>'published','live_revision'=>1,
+        ]);
+        $this->get('/admin/visual-studio?tab=villages&village='.$row->id)
+            ->assertOk()->assertSee('id="village-publish-form"',false);
+    }
+
     public function test_panorama_draft_requires_exact_pair_and_stage_regions_from_same_world(): void {
         $this->signIn();
         $dark=$this->mediaId();$bright=$this->mediaId();
@@ -178,7 +224,8 @@ final class VisualStudioTest extends TestCase {
         $this->post('/admin/visual-studio',[
             'action'=>'document_publish','id'=>$row->id,'draft_revision'=>1,
             'content_qa_approved'=>1,
-        ])->assertRedirect('/admin/visual-studio');
+        ])->assertRedirect('/admin/visual-studio?tab=villages&world=green_valley&village='.
+            $row->id.'#villages');
         $this->assertSame('restoration_map',Json::read(DB::table('studio_documents')
             ->where('id',$row->id)->value('published_payload'))['payload']['mode']);
     }
