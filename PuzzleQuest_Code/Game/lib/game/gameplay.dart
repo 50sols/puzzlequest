@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import 'package:crypto/crypto.dart';
 import '../core/ads_service.dart';
 import '../core/content.dart';
+import '../widgets/flying_puzzle_loader.dart';
 import '../core/models.dart';
 import '../core/offline_journal.dart';
 import '../core/session.dart';
@@ -600,7 +601,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       constraints:const BoxConstraints(maxWidth:340),
       child:Padding(padding:const EdgeInsets.symmetric(horizontal:24),child:Column(
         mainAxisSize:MainAxisSize.min,children:[
-          const Icon(Icons.extension_rounded,size:56,color:PQColors.gold),
+          FlyingPuzzleLoader(
+            reduceMotion:s.reduceMotion),
+
           const SizedBox(height:20),
           Text(s.tr('بنجهّز البازل ليك…','Preparing your puzzle…'),
             textAlign:TextAlign.center,style:Theme.of(context).textTheme.titleMedium),
