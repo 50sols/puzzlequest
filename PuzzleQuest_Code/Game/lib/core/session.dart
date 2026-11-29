@@ -17,6 +17,20 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   final _secure = const FlutterSecureStorage();
   static const String tokenKey = 'puzzlequest.v1.token';
   bool ready = false, busy = false, offline = false, offlineGuest = false, arabic = true;
+  /// Null: checking, true: API reachable, false: unreachable. Never used for rewards.
+  bool? serverReachable;
+  Timer? _statusTimer;
+  bool _statusChecking=false;
+  Future<void> checkServerStatus() async {
+    if(_statusChecking)return;
+    _statusChecking=true;
+    try {
+      final result=await api.get('status').timeout(const Duration(seconds:6));
+      serverReachable=result['service']=='PuzzleQuest';
+    } catch (_) { serverReachable=false; }
+    finally { _statusChecking=false; notifyListeners(); }
+  }
+
   bool reduceMotion = false, soundEnabled = true, hapticsEnabled = true;
   String? status;
   Map<String,dynamic> player = {}, daily = {}, catalogData = {};
@@ -61,6 +75,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     if(_watchingRecovery)return;
     _watchingRecovery=true;
     WidgetsBinding.instance.addObserver(this);
+    unawaited(checkServerStatus());
+    _statusTimer=Timer.periodic(const Duration(seconds:12),(_){
+      if(_foreground)unawaited(checkServerStatus());
+    });
     _recoveryTimer=Timer.periodic(const Duration(seconds:10),(_){
       if(_foreground && authenticated && !reauthenticationRequired &&
           (offline || _staleResponses.isNotEmpty)){
@@ -74,6 +92,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
     _foreground=state==AppLifecycleState.resumed;
+    if(_foreground)unawaited(checkServerStatus());
     if(_foreground && authenticated && !reauthenticationRequired)unawaited(recoverOnline());
   }
 
