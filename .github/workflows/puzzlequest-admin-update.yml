@@ -229,3 +229,114 @@ jobs:
             echo 'This is not a production deployment or staging upgrade certification.'
             echo 'Install only through PuzzleQuest Admin → System Updates after staging verification.'
           } >> "$GITHUB_STEP_SUMMARY"
+
+
+  publish-signed-backfill-v1-0-12:
+    name: Backfill trusted 1.0.11 to 1.0.12 update from tested source
+    # Owner-authorized one-time missing-release repair. Does not deploy.
+    if: >-
+      ${{ github.event_name == 'push' && github.ref == 'refs/heads/fix/level-content-download-cpanel-20261126' && github.event.head_commit.message == 'release(puzzlequest): one-time signed v1.0.12 backfill' }}
+    needs: validate-update
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: release-signing
+    permissions:
+      contents: read
+    env:
+      SOURCE_SHA: 9adaf78bad1e3a5b96676092e62f4528d838df69
+      PUZZLEQUEST_UPDATE_SIGNING_KEY_B64: ${{ secrets.PUZZLEQUEST_UPDATE_SIGNING_KEY_B64 }}
+      PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64: ${{ secrets.PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64 }}
+    defaults:
+      run:
+        working-directory: PuzzleQuest_Code/backend
+    steps:
+      - name: Check out exact tested v1.0.12 source
+        uses: actions/checkout@v4
+        with:
+          ref: 9adaf78bad1e3a5b96676092e62f4528d838df69
+          persist-credentials: false
+
+      - name: Assert original commit and version contract
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          s=json.loads(Path('release/update-files.json').read_text())
+          assert s['from_version']=='1.0.11' and s['version']=='1.0.12'
+          assert s['deployment_layout']=='cpanel_fixed_subdomain_v1'
+          assert 'app/Services/Game.php' in s['files']
+          assert 'database/seeders/DatabaseSeeder.php' not in s['files']
+          assert Path('release/RELEASE_NOTES_1.0.12.md').is_file()
+          print('Original tested v1.0.12 release contract verified')
+          PY
+
+      - name: Fetch historical Flutter game art from Git LFS
+        working-directory: .
+        run: |
+          set -euo pipefail
+          git lfs install --local
+          git lfs pull --include="PuzzleQuest_Code/Game/assets/**" --exclude=""
+          python3 - <<'PY'
+          from pathlib import Path
+          pictures=list(Path('PuzzleQuest_Code/Game/assets').rglob('*.png'))
+          assert pictures
+          assert all(p.open('rb').read(8)==b'\x89PNG\r\n\x1a\n' for p in pictures), 'Git LFS pointer detected'
+          print('Historical artwork verified:',len(pictures))
+          PY
+
+      - name: Require persistent trusted signing keys
+        run: |
+          set -euo pipefail
+          test -n "$PUZZLEQUEST_UPDATE_SIGNING_KEY_B64" || { echo "::error::Missing trusted Ed25519 signing key"; exit 1; }
+          test -n "$PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64" || { echo "::error::Missing matching trusted public key"; exit 1; }
+
+      - name: Install Ed25519 verifier
+        run: python3 -m pip install --disable-pip-version-check pynacl==1.5.0
+
+      - name: Build and verify v1.0.12 against exact source SHA
+        run: |
+          set -euo pipefail
+          # Only the builder child process receives the HISTORICAL tested SHA.
+          GITHUB_SHA="$SOURCE_SHA" python3 tools_build_cpanel_update.py --out dist
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          python3 - <<'PY'
+          import base64,hashlib,json,os,pathlib,zipfile
+          from nacl.signing import VerifyKey
+          package=pathlib.Path('dist/PuzzleQuest-Update-v1.0.12.zip')
+          assert package.is_file()
+          with zipfile.ZipFile(package) as archive:
+              assert archive.testzip() is None
+              signed=archive.read('release.json')
+              signature=base64.b64decode(archive.read('release.sig').strip(),validate=True)
+              key=base64.b64decode(os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64'],validate=True)
+              VerifyKey(key).verify(signed,signature)
+              m=json.loads(signed)
+              assert m['product']=='PuzzleQuest'
+              assert m['version']=='1.0.12' and m['from_version']=='1.0.11'
+              assert m['min_supported_version']=='1.0.11'
+              assert m['git_sha']==os.environ['SOURCE_SHA']
+              assert m['deployment_layout']=='cpanel_fixed_subdomain_v1'
+              assert 'app/Services/Game.php' in m['files']
+              assert not any(x.startswith('database/seeders/') for x in m['files'])
+              for path,sha in m['files'].items():
+                  assert hashlib.sha256(archive.read('payload/'+path)).hexdigest()==sha,path
+          print('Trusted Ed25519 signature, historical SHA, payload hashes: VERIFIED')
+          PY
+
+      - name: Upload trusted v1.0.12 release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PuzzleQuest-Admin-Update-v1.0.12
+          path: PuzzleQuest_Code/backend/dist/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Record upgrade and staging boundary
+        run: |
+          {
+            echo '### Trusted v1.0.12 from tested 9adaf78 source'
+            echo 'Upgrade ONLY from installed v1.0.11; run Backup and Verify Package.'
+            echo 'Production deployment and cPanel staging acceptance have NOT been performed.'
+          } >> "$GITHUB_STEP_SUMMARY"
