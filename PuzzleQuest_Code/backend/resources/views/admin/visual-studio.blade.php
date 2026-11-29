@@ -265,7 +265,7 @@
         <select name="media_id">
           <option value="">الصورة الافتراضية</option>
           @foreach($media as $asset)
-            @if(\\Illuminate\\Support\\Str::isUuid($asset->id))
+            @if(\Illuminate\Support\Str::isUuid($asset->id))
               <option value="{{ $asset->id }}" @selected(($shopArt[$offer['id']]??'')===$asset->id)>
                 {{ $asset->label_ar ?: $asset->label_en ?: $asset->id }}
               </option>
