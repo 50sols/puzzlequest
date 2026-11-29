@@ -226,7 +226,7 @@ final class WorldBulkImport {
         }
         return $world;
     }
-    private function art(array $data,int $actor): array {
+    private function art(array $data,int $actor,bool $replacePendingDraft=false): array {
         $old=DB::table('studio_documents')->where('kind',$data['kind'])
             ->where('slug',$data['slug'])->lockForUpdate()->first();
         if(!$old)return $this->docs->create($data,$actor);
@@ -236,6 +236,11 @@ final class WorldBulkImport {
         // Do NOT overwrite unrelated drafts edited by another administrator.
         $snapshot=$this->docs->serialize($old);
         if($old->state==='published' && $snapshot['has_pending_changes']){
+            // Existing-world owner approved an explicit ZIP update; this may
+            // replace only an unpublished draft, never its live snapshot.
+            // Draft versions remain traceable via Studio revision counters.
+            if($replacePendingDraft)
+                return $this->docs->edit($old->id,$data,(int)$old->draft_revision);
             if($snapshot['title']!==$data['title'] || $snapshot['position']!==$data['position'])
                 $this->invalid('هناك تعديل غير منشور على الصور. راجعه قبل استيراد ZIP آخر.');
             $draft=$snapshot['draft_payload'];
@@ -325,14 +330,14 @@ final class WorldBulkImport {
                     $worldArt=$this->art(['kind'=>'world_art','slug'=>'world_'.$w['id'],
                         'world_id'=>$w['id'],'title'=>$w['title'],'position'=>$w['position'],
                         'payload'=>['cover_asset_id'=>$media[$w['cover_path']],
-                            'background_asset_id'=>$media[$w['background_path']]]],$actor);
+                            'background_asset_id'=>$media[$w['background_path']]]],$actor,$allowUpdate);
                     $revisions=[];$levelArt=[];$active=[];
                     foreach($p['levels'] as $l){
                         $levelArt[]=$this->art(['kind'=>'level_art',
                             'slug'=>'stage_image_'.substr(hash('sha256',$l['id']),0,32),
                             'world_id'=>$w['id'],'title'=>$l['title'],'position'=>$l['position'],
                             'payload'=>['level_id'=>$l['id'],
-                                'image_asset_id'=>$media[$l['image_path']]]],$actor);
+                                'image_asset_id'=>$media[$l['image_path']]]],$actor,$allowUpdate);
                         foreach($l['puzzles'] as $a){
                             $rev=hash_file('sha256',$a['dir'].'/manifest.json').'-'.
                                 substr(hash_file('sha256',$a['dir'].'/level.json'),0,12);
