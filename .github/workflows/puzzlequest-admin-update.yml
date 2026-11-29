@@ -51,6 +51,9 @@ jobs:
           composer validate --no-check-publish
           composer install --prefer-dist --no-interaction --no-progress
 
+      - name: Audit production Composer dependencies
+        run: composer audit --locked --no-interaction
+
       - name: Lint changed PHP files
         run: |
           php -l app/Http/Controllers/ContentAssetController.php
@@ -166,6 +169,21 @@ jobs:
         run: |
           python3 tools_build_cpanel_update.py --out dist
           (cd dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Verify release manifest matches exact commit and version
+        run: |
+          python3 - <<'PY'
+          import json,os,pathlib,zipfile
+          packages=list(pathlib.Path('dist').glob('PuzzleQuest-Update-v*.zip'))
+          assert len(packages)==1, f'Expected one update ZIP, got {len(packages)}'
+          with zipfile.ZipFile(packages[0]) as archive:
+              assert archive.testzip() is None
+              manifest=json.loads(archive.read('release.json'))
+              assert manifest['git_sha']==os.environ['GITHUB_SHA']
+              assert manifest['version']=='1.0.3'
+              assert manifest['from_version']=='1.0.2'
+              assert manifest['deployment_layout']=='cpanel_fixed_subdomain_v1'
+          PY
 
       - name: Publish verified signed update artifact
         uses: actions/upload-artifact@v4
