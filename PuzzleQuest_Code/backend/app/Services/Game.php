@@ -10,16 +10,24 @@ final class Game {
     public function unlocked(int $uid,object $level): bool {
         $world=DB::table('worlds')->where('id',$level->world_id)->first();
         if(!$level->published||!$level->active_revision_id||!$world?->published)return false;
-        $earlier=DB::table('worlds')->where('position','<',$world->position)->orderBy('position')->get();
-        foreach($earlier as$w){$required=DB::table('levels')->where('world_id',$w->id)->where('published',true)->pluck('id');if(!$w->published||$required->isEmpty()||DB::table('progress')->where('user_id',$uid)->whereIn('level_id',$required)->count()!==$required->count())return false;}
-        return !$level->previous_level_id||DB::table('progress')->where('user_id',$uid)->where('level_id',$level->previous_level_id)->where('best_stars','>=',1)->exists();
+        // Published worlds are independent choices, not a single linear
+        // campaign. World position is display ordering only.
+        if(!$level->previous_level_id)return true;
+        $previous=DB::table('levels')->where('id',$level->previous_level_id)->first();
+        if(!$previous)return false; // Do not silently unlock broken stage links.
+        // Legacy imports may point the FIRST stage at a level in a different
+        // world. That must never create a cross-world unlock requirement.
+        if($previous->world_id!==$level->world_id)return (int)$level->position===1;
+        // Within the selected world, keep existing one-star stage progression.
+        return DB::table('progress')->where('user_id',$uid)
+            ->where('level_id',$previous->id)->where('best_stars','>=',1)->exists();
     }
     public function catalog(?int $uid): array {
         $worlds=DB::table('worlds')->orderBy('position')->get()->map(function($w){
             // World metadata can launch before its first puzzle ZIP. Public
             // metadata is informative only: never implies a playable stage.
             $first=DB::table('levels')->where('world_id',$w->id)
-                ->where('position',1)->whereNull('previous_level_id')->first();
+                ->where('position',1)->first();
             $playableCount=DB::table('levels')->where('world_id',$w->id)
                 ->where('published',true)->whereNotNull('active_revision_id')->count();
             return [

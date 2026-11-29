@@ -23,6 +23,66 @@ final class BackendTest extends TestCase {
             $response->headers->get('Cache-Control',''));
     }
     public function test_launch_catalog_uses_only_approved_content(): void {$u=$this->guest();$data=$this->getJson('/api/v1/catalog',$this->headers($u))->assertOk()->json('catalog');$this->assertCount(5,$data['levels']);$this->assertSame([16,16,36,64,100],array_column($data['levels'],'piece_count'));$this->assertSame([360,360,600,1080,1800],array_column($data['levels'],'level_time_limit_seconds'));$this->assertFalse($data['worlds'][1]['published']);$this->assertFalse($data['levels'][1]['unlocked']);}
+    public function test_each_published_world_is_playable_without_progress_in_earlier_worlds(): void {
+        $u=$this->guest();$uid=$u['player']['id'];
+        // Reuse a *published* test fixture snapshot without changing its files
+        // or creating any new content access rule. Each new stage gets its own
+        // immutable revision row and the world is explicitly published.
+        $source=DB::table('content_revisions')
+            ->where('level_id','green_valley_house_001')->first();
+        $this->assertNotNull($source);
+        $stage=function(string $id,string $world,int $pos,?string $previous)
+            use($source): void {
+            $revision=(string)Str::uuid();
+            DB::table('levels')->insert([
+                'id'=>$id,'world_id'=>$world,
+                'display_code'=>($world==='snow_land'?'2-':'3-').$pos,
+                'position'=>$pos,'title'=>Json::encode(['ar'=>'مرحلة جديدة','en'=>'New Stage']),
+                'previous_level_id'=>$previous,'active_revision_id'=>$revision,
+                'published'=>true,'created_at'=>now(),'updated_at'=>now(),
+            ]);
+            DB::table('content_revisions')->insert([
+                'id'=>$revision,'level_id'=>$id,'revision'=>'test-'.Str::uuid(),
+                'state'=>'published','payload'=>$source->payload,
+                'validation'=>Json::encode(['test_fixture'=>true]),
+                'published_at'=>now(),'created_at'=>now(),'updated_at'=>now(),
+            ]);
+        };
+        // First stages of Snow and Desert are accessible independently of
+        // Green Valley, including an old cross-world pointer on Snow's stage 1.
+        $stage('snow_freedom_1','snow_land',1,'green_valley_house_001');
+        $stage('snow_freedom_2','snow_land',2,'snow_freedom_1');
+        $stage('desert_freedom_1','desert_ruins',1,null);
+        DB::table('worlds')->where('id','snow_land')->update(['published'=>true]);
+        DB::table('worlds')->where('id','desert_ruins')->update(['published'=>true]);
+        DB::table('worlds')->where('id','green_valley')->update(['published'=>false]);
+        $catalog=$this->getJson('/api/v1/catalog',$this->headers($u))
+            ->assertOk()->json('catalog');
+        $byId=collect($catalog['levels'])->keyBy('id');
+        $this->assertTrue($byId['snow_freedom_1']['unlocked']);
+        $this->assertTrue($byId['desert_freedom_1']['unlocked']);
+        $this->assertFalse($byId['snow_freedom_2']['unlocked']);
+        $snow=collect($catalog['worlds'])->firstWhere('id','snow_land');
+        $this->assertSame('snow_freedom_1',$snow['first_level']['id']);
+        $this->postJson('/api/v1/attempts',['level_id'=>'green_valley_house_001'],
+            $this->headers($u))->assertForbidden();
+        $this->start($u,'snow_freedom_1');
+        $this->start($u,'desert_freedom_1');
+        $this->postJson('/api/v1/attempts',['level_id'=>'snow_freedom_2'],
+            $this->headers($u))->assertForbidden();
+        DB::table('progress')->insert([
+            'user_id'=>$uid,'level_id'=>'snow_freedom_1','best_stars'=>1,
+            'best_elapsed_ms'=>32000,'first_completed_at'=>now(),
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $this->start($u,'snow_freedom_2');
+        // Unpublishing a world still closes its own content, regardless of
+        // cached stage readiness or achievements in other worlds.
+        DB::table('worlds')->where('id','snow_land')->update(['published'=>false]);
+        $this->postJson('/api/v1/attempts',['level_id'=>'snow_freedom_1'],
+            $this->headers($u))->assertForbidden();
+    }
+
     public function test_guest_starting_grant_is_recorded_once(): void {$u=$this->guest();$this->assertSame(300,$u['player']['wallet']['coins']);app(Wallet::class)->initial($u['player']['id']);$this->assertSame(300,app(Wallet::class)->balance($u['player']['id'])['coins']);$this->assertDatabaseCount('ledger',1);}
     public function test_purchase_retries_are_idempotent_and_payload_reuse_conflicts(): void {$u=$this->guest();$key=(string)Str::uuid();$headers=$this->headers($u,$key);$this->postJson('/api/v1/shop/purchases',['offer_id'=>'hint_pack'],$headers)->assertOk()->assertJsonPath('wallet.coins',200);$this->postJson('/api/v1/shop/purchases',['offer_id'=>'hint_pack'],$headers)->assertOk()->assertHeader('Idempotency-Replayed','true')->assertJsonPath('wallet.hints',3);$this->postJson('/api/v1/shop/purchases',['offer_id'=>'shuffle_pack'],$headers)->assertConflict();$this->assertSame(200,app(Wallet::class)->balance($u['player']['id'])['coins']);}
     public function test_insufficient_purchase_rolls_back_every_financial_change(): void {$u=$this->guest();$this->postJson('/api/v1/shop/purchases',['offer_id'=>'starter_pack'],$this->headers($u))->assertConflict();$this->assertSame(300,app(Wallet::class)->balance($u['player']['id'])['coins']);$this->assertDatabaseCount('claims',0);$this->assertDatabaseCount('ledger',1);}

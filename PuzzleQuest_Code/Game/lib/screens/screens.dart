@@ -951,9 +951,9 @@ class _ScreenPageState extends State<ScreenPage> {
     final levels = s.levels.where((level) => level.worldId == worldId && level.published).toList();
     final published = world == null ? worldId == 'green_valley' : world['published'] == true;
     final available = published && levels.any((level) => level.unlocked);
-    // An approved metadata-only world is open for browsing, not for play.
-    final previewOnly=published&&levels.isEmpty;
-    final visibleOpen=available||previewOnly;
+    // A published world is always browseable; only the server may unlock
+    // individual playable stages. Never gate on another world's completion.
+    final visibleOpen=published;
     final title = world == null ? fallback : localized(world['title'], s.arabic);
     final first=obj(world?['first_level']);
     final firstTitle=first.isEmpty?'':localized(first['title'],s.arabic);
@@ -961,9 +961,8 @@ class _ScreenPageState extends State<ScreenPage> {
       ?s.tr('المراحل قيد التجهيز · ${first['display_code']??'—'} · $firstTitle',
             'Stages coming soon · ${first['display_code']??'—'} · $firstTitle')
       :published
-        ?s.tr('أكمل جميع مراحل العالم السابق', 'Complete all levels in the previous world')
-        :s.tr('يفتح بعد نشر المحتوى وإكمال العالم السابق',
-            'Unlocks when published and after completing the previous world');
+        ?s.tr('اختر مرحلة من هذا العالم', 'Choose a stage from this world')
+        :s.tr('بانتظار نشر العالم ومراحله', 'Awaiting published world content');
     return Container(
       decoration: PQWorldCardLighting.outer(accent, available: visibleOpen),
       child: Material(

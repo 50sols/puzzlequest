@@ -32,6 +32,42 @@ void main() {
       'studio_assets':{},
     };
 
+  testWidgets('published world can be browsed when an earlier world is unpublished',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final s=makeSession()..arabic=false;
+    s.worlds=[
+      {'id':'green_valley','published':false,'position':1,
+        'title':{'ar':'الوادي الأخضر','en':'Green Valley'}},
+      {'id':'snow_land','published':true,'position':2,
+        'title':{'ar':'أرض الثلج','en':'Snow Land'}},
+    ];
+    // All stages temporarily locked: the *world* must still open, but the
+    // server-authoritative stage UI must keep their Play buttons disabled.
+    s.levels=[
+      const LevelSpec(id:'snow_level_1',code:'2-1',worldId:'snow_land',
+        pieceCount:16,limit:360,three:150,two:270,
+        assetFolder:'',published:true,unlocked:false),
+    ];
+    addTearDown(s.dispose);
+    await tester.pumpWidget(MaterialApp(theme:puzzleTheme(false),
+      home:ScreenPage(session:s,id:3)));
+    await tester.pump();
+    expect(find.text('Complete all levels in the previous world'),findsNothing);
+    expect(find.text('Snow Land'),findsOneWidget);
+    final snow=find.text('Snow Land');
+    await tester.ensureVisible(snow);
+    await tester.tap(snow);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:450));
+    expect(s.selectedWorldId,'snow_land');
+    final opened=tester.widgetList<ScreenPage>(find.byType(ScreenPage))
+        .where((page)=>page.id==4).toList();
+    expect(opened,hasLength(1));
+    expect(opened.single.extra['world'],'snow_land');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('Published village scenes are strictly scoped to a world', () async {
     SharedPreferences.setMockInitialValues({});
     final s=makeSession();

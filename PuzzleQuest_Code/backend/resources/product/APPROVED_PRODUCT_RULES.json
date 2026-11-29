@@ -25,7 +25,7 @@
         "name": "Snow Land",
         "order": 2,
         "launch_status": "locked_until_complete_content_published",
-        "unlock": "previous_world_all_levels_completed_and_this_world_published",
+        "unlock": "independent_when_published_with_playable_stages",
         "level_ids": []
       },
       {
@@ -33,7 +33,7 @@
         "name": "Desert Ruins",
         "order": 3,
         "launch_status": "locked_until_complete_content_published",
-        "unlock": "previous_world_all_levels_completed_and_this_world_published",
+        "unlock": "independent_when_published_with_playable_stages",
         "level_ids": []
       }
     ],
@@ -48,7 +48,13 @@
     ],
     "future_levels": "published validated content metadata only; no additional product screen",
     "no_cumulative_star_unlock": true,
-    "min_star_to_unlock_next_level": 1
+    "min_star_to_unlock_next_level": 1,
+    "world_access_policy": {
+      "owner_override_date": "2026-11-29",
+      "rule": "Each published world is independently selectable and playable once its own puzzle content is published. World position is visual order only; no preceding-world completion prerequisite. Sequential stage prerequisites, where configured, apply only within the same world.",
+      "stage_unlock": "first published stage is immediately playable; later stages can require >=1 verified star on previous stage from SAME world",
+      "metadata_only": "published worlds without active puzzle revisions are browsable but do not start games"
+    }
   },
   "rating": {
     "max_rating_per_level": 3,
