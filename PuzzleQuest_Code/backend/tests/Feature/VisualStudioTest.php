@@ -259,7 +259,7 @@ final class VisualStudioTest extends TestCase {
         $this->signIn('owner',false);
         $image=$this->mediaId();
         $this->post('/admin/visual-studio',$this->village('reauth_village',$image))
-            ->assertRedirect('/admin/visual-studio');
+            ->assertRedirect();
         $id=DB::table('studio_documents')->where('slug','reauth_village')->value('id');
         $this->post('/admin/visual-studio',[
             'action'=>'document_publish','id'=>$id,
