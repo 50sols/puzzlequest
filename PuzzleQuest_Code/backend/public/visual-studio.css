@@ -201,3 +201,6 @@
   .vs-stage-gallery{grid-template-columns:repeat(3,minmax(0,1fr))}
   .vs-stage-marker img{width:34px;height:34px}
   .vs-stage-marker span{font-size:9px}}
+
+.vs-mini-scene .vs-mini-panorama-img{position:absolute;inset:0;width:100%;height:100%;
+  max-height:none;object-fit:fill;pointer-events:none}
