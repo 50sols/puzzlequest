@@ -90,3 +90,36 @@
 @media(max-width:760px){.vs-level-world-toolbar{align-items:stretch;flex-direction:column}
   .vs-level-world-toolbar select{width:100%;max-width:none}
   .vs-revision-head label{width:100%}}
+
+
+/* Thumbnails in image selectors: native selects stay authoritative form fields. */
+.vs-image-field{position:relative;min-width:0}
+.vs-image-field>label{display:block;margin-bottom:7px}
+.vs-image-picker{display:none;position:relative}
+.vs-image-field.is-enhanced>select{display:none}
+.vs-image-field.is-enhanced .vs-image-picker{display:block}
+.vs-image-trigger{display:flex;align-items:center;gap:10px;width:100%;min-height:54px;text-align:right;
+  background:#181335;border:1px solid #67528a;color:#fff;border-radius:10px;padding:6px 10px;margin:0}
+.vs-image-trigger:hover,.vs-image-trigger:focus-visible{border-color:#d7b469}
+.vs-image-trigger-thumb,.vs-image-option-thumb{display:grid;place-items:center;flex:none;width:44px;height:42px;
+  overflow:hidden;border-radius:8px;background:#322650;color:#c7bee0}
+.vs-image-trigger-thumb img,.vs-image-option-thumb img{width:100%;height:100%;object-fit:cover}
+.vs-image-trigger-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vs-image-popover{position:absolute;inset-inline:0;top:calc(100% + 5px);z-index:31;background:#21183e;
+  border:1px solid #8165a5;box-shadow:0 12px 30px #0009;border-radius:12px;padding:10px}
+.vs-image-popover[hidden]{display:none}
+.vs-image-search{width:100%;margin:0 0 8px;min-height:38px}
+.vs-image-results{max-height:310px;overflow:auto;display:grid;gap:5px;overscroll-behavior:contain}
+.vs-image-option{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;text-align:right;
+  margin:0;padding:5px 8px;border:1px solid #40335f;background:#2c2250;color:#f4efff;
+  font-size:13px;overflow-wrap:anywhere;border-radius:8px}
+.vs-image-option span:last-child{min-width:0}
+.vs-image-option:hover,.vs-image-option:focus-visible{border-color:#e1c17a;background:#443261}
+.vs-image-option.is-selected{border-color:#46df66;background:#284d44}
+.vs-image-count,.vs-image-no-match{font-size:12px;color:#c9bedf;margin:8px}
+.vs-duo-preview figure{position:relative;min-height:166px}
+.vs-duo-preview img:not([src]){display:none}
+.vs-duo-preview .vs-preview-empty{height:130px;display:grid;place-items:center;text-align:center;
+  padding:12px;color:#a99aca;font-size:12px}
+.vs-duo-preview .vs-preview-empty[hidden]{display:none}
+@media(max-width:650px){.vs-image-popover{position:relative;top:5px}.vs-image-results{max-height:240px}}
