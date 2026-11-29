@@ -251,7 +251,6 @@
       <button>حفظ اسم الصورة</button>
     </form>
   </section>
-</div>
 
 <section aria-label="صور منتجات المتجر">
   <h2>صور المتجر — Shop Product Artwork</h2>
@@ -286,6 +285,7 @@
     <p>يتطلب إعادة مصادقة المسؤول وفق سياسة النشر الحالية.</p>
   </form>
 </section>
+</div>
 
 <div class="vs-pane" id="pane-villages">
   <div class="vs-split vs-village-top">
