@@ -37,6 +37,20 @@ jobs:
           assert images and all(p.open('rb').read(8)==b'\x89PNG\r\n\x1a\n' for p in images), "Git LFS pointer found instead of PNG"
           print('Verified original Flutter PNG assets:', len(images))
           PY
+      
+      - name: Fetch real 16-piece puzzle fixture for bulk integration tests
+        working-directory: .
+        run: |
+          set -euo pipefail
+          git lfs pull --include="PuzzleQuest_Code/backend/public/content/green_valley_house_001/14b7da7ba829cffc58b2/**" --exclude=""
+          python3 - <<'PY'
+          from pathlib import Path
+          folder=Path("PuzzleQuest_Code/backend/public/content/green_valley_house_001/14b7da7ba829cffc58b2")
+          files=[folder/"master.png",*(folder/"16_pieces").glob("piece_*.png")]
+          assert len(files)==17, "Bulk puzzle fixture must include a master and 16 pieces"
+          assert all(p.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n' for p in files), "Bulk puzzle fixture still contains LFS pointers"
+          print("Real bulk puzzle PNGs verified:", len(files))
+          PY
 
       - name: Setup PHP 8.3 for testing
         uses: shivammathur/setup-php@v2

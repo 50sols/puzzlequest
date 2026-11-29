@@ -74,6 +74,7 @@ final class WorldBulkImportTest extends TestCase {
         $puzzle=tempnam(sys_get_temp_dir(),'pq-inner-');
         $outer=tempnam(sys_get_temp_dir(),'pq-outer-');
         $created=[];
+        $oldMedia=DB::table('studio_media')->pluck('id')->all();
         try {
             $title=['ar'=>'قلعة الاختبار','en'=>'Test Castle'];
             $meta=['level_id'=>$levelId,'world_id'=>$worldId,'display_code'=>'97-1',
@@ -129,8 +130,8 @@ final class WorldBulkImportTest extends TestCase {
             $this->assertSame(2,DB::table('studio_documents')
                 ->where('world_id',$worldId)->where('state','draft')->count());
             $created=DB::table('studio_media')
-                ->where('created_at','>=',now()->subMinutes(5))
-                ->get(['relative_path'])->pluck('relative_path')->all();
+                ->when($oldMedia!==[],fn($q)=>$q->whereNotIn('id',$oldMedia))
+                ->pluck('relative_path')->all();
         } finally {
             @unlink($puzzle);@unlink($outer);
             foreach($created as $relative) {
