@@ -1334,6 +1334,26 @@ class _ScreenPageState extends State<ScreenPage> {
     ]));
   });
 
+  Future<void> _setCompletedWallpaper(LevelSpec level,String target) async {
+    if(!Platform.isAndroid)return;
+    try {
+      final store=ContentStore();
+      late final Uint8List bytes;
+      try { bytes=await store.master(level); }
+      finally { store.dispose(); }
+      if(bytes.length>20*1024*1024)throw const FormatException('Wallpaper is too large');
+      await const MethodChannel('puzzlequest/wallpaper').invokeMethod<bool>(
+        'setWallpaper',{'png':bytes,'target':target});
+      if(!mounted)return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:Text(s.tr('تم تعيين الخلفية','Wallpaper updated'))));
+    } catch (_) {
+      if(!mounted)return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:Text(s.tr('تعذر تعيين الخلفية','Could not set wallpaper'))));
+    }
+  }
+
   Future<void> _shareCompletedWallpaper(LevelSpec level) async {
     try {
       final store=ContentStore();
@@ -1371,6 +1391,17 @@ class _ScreenPageState extends State<ScreenPage> {
             unawaited(_shareCompletedWallpaper(level));
           },icon:const Icon(Icons.wallpaper),
             label:Text(s.tr('حفظ أو تعيين كخلفية','Save or set as wallpaper'))),
+          if(Platform.isAndroid) ...[
+            const SizedBox(height:8),
+            Wrap(spacing:8,runSpacing:8,alignment:WrapAlignment.center,children:[
+              for(final target in ['home','lock','both'])
+                OutlinedButton(onPressed:(){
+                  Navigator.pop(ctx);
+                  unawaited(_setCompletedWallpaper(level,target));
+                },child:Text(target=='home'?s.tr('الرئيسية','Home'):
+                  target=='lock'?s.tr('القفل','Lock'):s.tr('الاثنتان','Both'))),
+            ]),
+          ],
           TextButton(onPressed:()=>Navigator.pop(ctx),
             child:Text(s.tr('إغلاق','Close'))),
         ])),
