@@ -65,6 +65,7 @@ jobs:
           php -l app/Http/Controllers/GameController.php
           php -l routes/web.php
           node --check public/visual-studio.js
+          node --test tests/js/world_first_stage_inputs.test.cjs
           php -l app/Services/Identity.php
           php -l app/Services/Game.php
           php -l routes/api.php
