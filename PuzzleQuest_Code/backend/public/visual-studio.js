@@ -149,6 +149,15 @@
   const worldStarter=worldId=>levels.find(l=>l.world_id===worldId&&
     Number(l.position)===1&&!l.previous_level_id);
   const worldArtwork=worldId=>docs.find(d=>d.kind==='world_art'&&d.world_id===worldId);
+  // Fill world-stage inputs only after choosing a different world or resetting.
+  // Live publish-state updates MUST NOT discard input being typed.
+  const hydrateWorldStarter=()=>{
+    const w=chosenWorld,first=w?worldStarter(w.id):null;
+    E('starter-level-id').value=first?.id||(w?'level_001_'+w.id:'');
+    E('starter-level-code').value=first?.display_code||(w?String(w.position)+'-1':'');
+    E('starter-level-ar').value=first?.title?.ar||'';
+    E('starter-level-en').value=first?.title?.en||'';
+  };
   const setWorldWorkflow=()=>{
     const w=chosenWorld,first=w?worldStarter(w.id):null;
     const art=w?worldArtwork(w.id):null;
@@ -158,12 +167,9 @@
       ?'/admin/visual-studio?tab=levels&world='+encodeURIComponent(w.id)+'#levels'
       :'/admin/visual-studio?tab=levels#levels';
     const id=E('starter-level-id'),code=E('starter-level-code');
-    id.value=first?.id||(w?'level_001_'+w.id:'');
-    code.value=first?.display_code||(w?String(w.position)+'-1':'');
+    // Refresh readiness only; do not assign input.value on keypress.
     id.readOnly=Boolean(first);
     code.readOnly=Boolean(first);
-    E('starter-level-ar').value=first?.title?.ar||'';
-    E('starter-level-en').value=first?.title?.en||'';
     E('world-starter-state').textContent=first
       ?'✓ المرحلة الأولى مسجلة: '+first.display_code+
         (first.published?' · حزمة البازل منشورة':' · حزمة البازل لم تُنشر بعد')
@@ -280,6 +286,7 @@
     url.searchParams.set('world',w.id);
     history.replaceState(null,'',url.pathname+url.search+url.hash);
     worldInfoDirty=false;worldArtDirty=false;starterDirty=false;
+    hydrateWorldStarter();
     setWorldWorkflow();
     paintArt();worldsList();
   };
@@ -297,6 +304,7 @@
     const url=new URL(location.href);url.searchParams.delete('world');
     history.replaceState(null,'',url.pathname+url.search+url.hash);
     worldInfoDirty=false;worldArtDirty=false;starterDirty=false;
+    hydrateWorldStarter();
     setWorldWorkflow();
     paintArt();worldsList();E('world-id').focus();
   });
