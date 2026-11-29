@@ -32,7 +32,7 @@ puzzles/level-001-36.zip</pre>
 <label for="bulk-world-confirm">اكتب ID العالم كما ظهر في نتيجة الفحص</label>
 <input id="bulk-world-confirm" autocomplete="off" spellcheck="false">
 <div id="bulk-existing-approval" hidden>
-<p class="bulk-update-notice">⚠️ هذا العالم موجود بالفعل. يتم إضافة مراحل جديدة وتحديث الإصدارات والصور المطابقة دون حذف المراحل الأخرى أو تغيير تقدم اللاعبين.</p>
+<p class="bulk-update-notice">⚠️ هذا العالم موجود بالفعل. سيتم استخدام World ID الثابت، والاحتفاظ بترتيب السيرفر إن اختلف عن ZIP، وتكييف أكواد مراحل البازل تلقائيًا. يتم تحديث الصور والمراحل وإضافة الناقص دون حذف المراحل القديمة أو تغيير تقدم اللاعبين.</p>
 <label class="consent"><input type="checkbox" id="bulk-update-confirm"> أوافق على تحديث العالم الموجود بالـZIP المحددة، مع الاحتفاظ بالإصدارات القديمة.</label>
 </div>
 <label class="consent"><input type="checkbox" id="bulk-draft-confirm"> أوافق على استيراد الحزم كمسودات دون نشرها أو منح مكافآت؛ سأجري QA قبل الاعتماد.</label>
@@ -43,7 +43,7 @@ puzzles/level-001-36.zip</pre>
 <p>استيراد ونشر غلاف وخلفية العالم وصور مراحله، وتفعيل حزمة بازل واحدة من كل مرحلة. الحزم البديلة تبقى مسودات لأن التطبيق يدعم إصدار لعب نشطًا واحدًا للمرحلة.</p>
 <label class="consent"><input type="checkbox" id="bulk-publish-qa"> أؤكد أنني اختبرت جميع المراحل والقطع والأقنعة والصور على جهاز فعلي وأوافق على نشرها.</label>
 <label class="consent"><input type="checkbox" id="bulk-publish-confirm"> أوافق على نشر العالم الجديد ومراحله مباشرة للاعبين بعد نجاح الفحص.</label>
-<p class="muted">للمالك فقط، مع تأكيد كلمة المرور خلال آخر 10 دقائق. يفحص السيرفر SHA-256 والقطع، ويحدّث فقط العالم المطابق تمامًا في ID والترتيب؛ دون استبدال أي ملفات منشورة.</p>
+<p class="muted">للمالك فقط، مع تأكيد كلمة المرور خلال آخر 10 دقائق. يفحص السيرفر SHA-256 والقطع، ويحدّث فقط العالم المطابق في World ID، ويطابق كود كل مرحلة تلقائيًا مع ترتيب السيرفر؛ دون استبدال ملفات منشورة.</p>
 <button type="button" id="bulk-publish" disabled>✅ استيراد واعتماد وتفعيل ونشر الكل بضغطة واحدة</button>
 </div>
 @endif

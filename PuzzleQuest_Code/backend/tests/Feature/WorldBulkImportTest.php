@@ -301,6 +301,51 @@ final class WorldBulkImportTest extends TestCase {
                 'bundle'=>new UploadedFile($outer,'bulk-world.zip','application/zip',null,true),
             ])->assertOk()->assertJsonPath('updated_existing',true);
             $this->assertSame(2,DB::table('content_revisions')->where('level_id',$levelId)->count());
+
+            // Existing world retained its position 97. A content creator can
+            // submit a ZIP generated for position 98; its stage code is mapped
+            // to the server's 97-1 without mutating the original package.
+            $world['world']['position']=98;
+            $world['levels'][0]['display_code']='98-1';
+            $meta['display_code']='98-1';
+            $meta['title']=['ar'=>'قلعة جديدة','en'=>'Updated Castle'];
+            $world['levels'][0]['title']=$meta['title'];
+            $innerZip=new \ZipArchive();
+            $this->assertTrue($innerZip->open($puzzle));
+            $this->assertTrue($innerZip->addFromString('level.json',json_encode($meta,JSON_UNESCAPED_UNICODE)));
+            $this->assertTrue($innerZip->close());
+            $outerZip=new \ZipArchive();
+            $this->assertTrue($outerZip->open($outer));
+            $this->assertTrue($outerZip->addFromString('world.json',json_encode($world,JSON_UNESCAPED_UNICODE)));
+            $this->assertTrue($outerZip->deleteName('puzzles/level-001-16.zip'));
+            $this->assertTrue($outerZip->addFile($puzzle,'puzzles/level-001-16.zip'));
+            $this->assertTrue($outerZip->close());
+            $reconcilePreview=$this->postJson('/admin/visual-studio/bulk',[
+                'mode'=>'preview','bundle'=>new UploadedFile($outer,'bulk-world.zip','application/zip',null,true),
+            ])->assertOk()->assertJsonPath('existing_world',true)
+                ->assertJsonPath('position_reconciled',true)
+                ->assertJsonPath('requested_world_position',98)
+                ->assertJsonPath('effective_world_position',97)
+                ->assertJsonPath('levels.0.display_code','97-1');
+            $this->postJson('/admin/visual-studio/bulk',[
+                'mode'=>'import','expected_sha256'=>$reconcilePreview->json('sha256'),
+                'confirm_world_id'=>$worldId,'draft_only'=>'1','update_existing'=>'1',
+                'bundle'=>new UploadedFile($outer,'bulk-world.zip','application/zip',null,true),
+            ])->assertOk()->assertJsonPath('position_reconciled',true)->assertJsonPath('published',false);
+            $this->assertDatabaseHas('worlds',['id'=>$worldId,'position'=>97]);
+            $this->assertDatabaseHas('levels',['id'=>$levelId,'display_code'=>'97-1']);
+            $oldStillActive=DB::table('levels')->where('id',$levelId)->value('active_revision_id');
+            $this->postJson('/admin/visual-studio/bulk',[
+                'mode'=>'import_publish','expected_sha256'=>$reconcilePreview->json('sha256'),
+                'confirm_world_id'=>$worldId,'publish_qa'=>'1','publish_confirm'=>'1','update_existing'=>'1',
+                'bundle'=>new UploadedFile($outer,'bulk-world.zip','application/zip',null,true),
+            ])->assertOk()->assertJsonPath('updated_existing',true);
+            $this->assertDatabaseHas('levels',['id'=>$levelId,'display_code'=>'97-1',
+                'title'=>json_encode($meta['title'],JSON_UNESCAPED_UNICODE)]);
+            $this->assertNotSame($oldStillActive,DB::table('levels')->where('id',$levelId)->value('active_revision_id'));
+            $this->assertDatabaseHas('content_revisions',['id'=>$oldStillActive,'state'=>'published']);
+            $this->assertFileExists($oldAsset);
+            $this->assertSame(3,DB::table('content_revisions')->where('level_id',$levelId)->count());
             $created=DB::table('studio_media')
                 ->when($oldMedia!==[],fn($q)=>$q->whereNotIn('id',$oldMedia))
                 ->pluck('relative_path')->all();

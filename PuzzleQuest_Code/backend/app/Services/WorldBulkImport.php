@@ -120,11 +120,58 @@ final class WorldBulkImport {
                 $this->invalid('ملف غير مستخدم/مجهول في ZIP: '.$name);
         return ['world'=>$w,'levels'=>$levels,'images'=>$images,'puzzles'=>$puzzles];
     }
+    /**
+     * The ZIP must validate against its own declared position and metadata
+     * first. For an already-existing world, its database position is canonical.
+     * Rebind STAGED level.json/ZIP metadata only; never mutate uploaded bytes,
+     * live revisions, other worlds or existing stage IDs.
+     */
+    private function normalizeExistingPosition(array $p): array {
+        $world=DB::table('worlds')->where('id',$p['world']['id'])->first();
+        $requested=$p['world']['position'];
+        $effective=$world?(int)$world->position:$requested;
+        $p['world']['requested_position']=$requested;
+        $p['world']['position']=$effective;
+        $p['position_reconciled']=$world!==null && $requested!==$effective;
+        if(!$p['position_reconciled'])return $p;
+
+        foreach($p['levels'] as &$level){
+            $stored=DB::table('levels')->where('id',$level['id'])->first();
+            $code=$stored && $stored->world_id===$p['world']['id']
+                ?$stored->display_code:($effective.'-'.$level['position']);
+            $level['display_code']=$code;
+            foreach($level['puzzles'] as &$part){
+                if($part['meta']['display_code']===$code)continue;
+                $part['meta']['display_code']=$code;
+                $meta=Json::encode($part['meta']);
+                // First record original ZIP hash; original extracted inner ZIP is
+                // only repacked as a new temporary file under safe staging.
+                $normalized=$part['dir'].'.normalized.zip';
+                if(!copy($part['full'],$normalized))
+                    $this->invalid('تعذر تجهيز الحزمة للترتيب الفعلي للعالم.');
+                $zip=new \ZipArchive();
+                if($zip->open($normalized)!==true)
+                    $this->invalid('تعذر قراءة ZIP المؤقتة لتكييف ترتيب المرحلة.');
+                if(!$zip->addFromString('level.json',$meta) || !$zip->close())
+                    $this->invalid('تعذر تكييف بيانات المرحلة في ZIP المؤقتة.');
+                if(file_put_contents($part['dir'].'/level.json',$meta,LOCK_EX)!==strlen($meta))
+                    $this->invalid('تعذر تثبيت بيانات المرحلة المؤقتة.');
+                $part['full']=$normalized;
+            }
+            unset($part);
+        }
+        unset($level);
+        $p['puzzles']=[];
+        foreach($p['levels'] as $level)
+            foreach($level['puzzles'] as $part)$p['puzzles'][]=$part;
+        return $p;
+    }
     private function withArchive(string $archive,callable $callback): mixed {
         $stage=Storage::disk('local')->path('world-bulk-staging/'.Str::uuid());
         try{
             $entries=$this->zip->extract($archive,$stage,250,629145600);
-            return $callback($this->read($stage,$entries),hash_file('sha256',$archive));
+            $p=$this->normalizeExistingPosition($this->read($stage,$entries));
+            return $callback($p,hash_file('sha256',$archive));
         }finally{if(is_dir($stage))File::deleteDirectory($stage);}
     }
     public function preview(string $archive): array {
@@ -137,6 +184,9 @@ final class WorldBulkImport {
                 'sha256'=>$sha,'world'=>['id'=>$p['world']['id'],
                     'title'=>$p['world']['title'],'position'=>$p['world']['position']],
                 'existing_world'=>$world!==null,'existing_levels'=>$existing,
+                'requested_world_position'=>$p['world']['requested_position'],
+                'effective_world_position'=>$p['world']['position'],
+                'position_reconciled'=>$p['position_reconciled'],
                 'new_levels'=>count($p['levels'])-$existing,
                 'levels'=>array_map(fn($l)=>['id'=>$l['id'],'title'=>$l['title'],
                     'display_code'=>$l['display_code'],'image'=>$l['image_path'],
@@ -144,22 +194,25 @@ final class WorldBulkImport {
                 'images'=>array_map(fn($a)=>['path'=>$a['path'],'sha256'=>$a['sha256'],
                     'bytes'=>$a['bytes']],array_values($p['images'])),
                 'notice'=>$world
-                    ?'العالم موجود: سيتم تحديث المراحل المطابقة وإضافة الناقصة دون حذف القديمة. النسخ المنشورة تظل محفوظة. فحص هندسة القطع الكامل يتم قبل الاستيراد.'
+                    ?($p['position_reconciled']
+                        ?'تم التعرف على العالم باستخدام ID؛ ترتيب السيرفر هو المعتمد. تمت مواءمة أكواد البازل داخليًا مع الترتيب الحالي دون تعديل ZIP الأصلية. سيجري تحديث المراحل والملفات المعتمدة بعد QA.'
+                        :'العالم موجود: سيتم تحديث المراحل المطابقة وإضافة الناقصة دون حذف القديمة. النسخ المنشورة تظل محفوظة. فحص هندسة القطع الكامل يتم قبل الاستيراد.')
                     :'عالم جديد: فحص SHA والهوية ناجح. فحص هندسة القطع الكامل يتم قبل الاستيراد.',
             ];
         });
     }
 
     /**
-     * Match solely by canonical world ID and position. A collision with a
-     * different world/level is never an upsert. Uploaded stages are additive;
+     * Match solely by canonical world ID; server ordering wins for existing
+     * worlds. A collision with a different world/level is never an upsert.
+     * Uploaded stages are additive;
      * stages not present in the ZIP are deliberately left unchanged.
      */
     private function existingWorld(array $w,array $levels): ?object {
         $world=DB::table('worlds')->where('id',$w['id'])->first();
         if($world && (int)$world->position !== $w['position'])
-            $this->invalid('العالم موجود بالفعل لكن ترتيبه مختلف. لا يمكن تغيير هوية العالم عبر ZIP.');
-        if(DB::table('worlds')->where('position',$w['position'])->where('id','!=',$w['id'])->exists())
+            $this->invalid('تعارض داخل العالم: ترتيب المعاينة غير متطابق مع ترتيب السيرفر.');
+        if(!$world && DB::table('worlds')->where('position',$w['position'])->where('id','!=',$w['id'])->exists())
             $this->invalid('ترتيب العالم مستخدم من عالم آخر. لا يمكن الكتابة فوقه.');
         foreach($levels as $l){
             $level=DB::table('levels')->where('id',$l['id'])
@@ -322,7 +375,10 @@ final class WorldBulkImport {
                     $this->settings->audit($actor,$existing?($publish?'visual.world_bulk_update_publish':'visual.world_bulk_update_draft'):($publish?'visual.world_bulk_publish':'visual.world_bulk_import'),$w['id'],
                         ['levels'=>count($p['levels']),'revisions'=>count($revisions),'published'=>$publish,'updated_existing'=>$existing!==null]);
                     return ['world_id'=>$w['id'],'levels'=>count($p['levels']),
-                        'revisions'=>$revisions,'published'=>$publish,'updated_existing'=>$existing!==null,
+                        'revisions'=>$revisions,'published'=>$publish,
+                        'effective_world_position'=>$w['position'],
+                        'position_reconciled'=>$p['position_reconciled'],
+                        'updated_existing'=>$existing!==null,
                         'url'=>'/admin/visual-studio?tab=worlds&world='.$w['id'].'#worlds'];
                 });
             }catch(\Throwable $e){
