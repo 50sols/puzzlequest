@@ -64,6 +64,14 @@ jobs:
       - name: Install Flutter packages
         run: flutter pub get
 
+      - name: Record resolved dependencies for QA traceability
+        run: |
+          flutter pub deps --style=compact > resolved-dependencies.txt
+          sha256sum pubspec.lock > PUBSPEC_LOCK_SHA256.txt
+          if ! git diff --quiet -- pubspec.lock; then
+            echo "::warning::Flutter dependency lockfile was refreshed by pub get; resolved lockfile is retained in the QA artifact."
+          fi
+
       - name: Upload generated dependency lockfile for review
         uses: actions/upload-artifact@v4
         with:
@@ -74,14 +82,6 @@ jobs:
             PuzzleQuest_Code/Game/PUBSPEC_LOCK_SHA256.txt
           retention-days: 14
           if-no-files-found: error
-
-      - name: Record resolved dependencies for QA traceability
-        run: |
-          flutter pub deps --style=compact > resolved-dependencies.txt
-          sha256sum pubspec.lock > PUBSPEC_LOCK_SHA256.txt
-          if ! git diff --quiet -- pubspec.lock; then
-            echo "::warning::Flutter dependency lockfile was refreshed by pub get; resolved lockfile is retained in the QA artifact."
-          fi
 
       - name: Analyze Flutter
         run: flutter analyze --no-fatal-infos
