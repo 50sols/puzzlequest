@@ -6,7 +6,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:image_picker/image_picker.dart' as picker;
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter/services.dart';
 import '../core/api.dart';
 import '../core/ads_service.dart';
@@ -501,6 +500,14 @@ class _ScreenPageState extends State<ScreenPage> {
                 s.tr('الترتيب','Rank'),0,()=>_navigate(10))),
             ]),
           ))),
+        // Keep the pre-existing developer-only rewarded-ad preview reachable
+        // without introducing any scroll or changing the production UI.
+        if(RewardedAdsService.canPreviewTestAd)
+          SizedBox(height:32*scale,child:TextButton.icon(
+            onPressed:()=>_perform(RewardedAdsService.previewTestAd),
+            icon:const Icon(Icons.ondemand_video,size:16),
+            label:Text(s.tr('إعلان تجريبي','Test ad')),
+          )),
         SizedBox(height:72*scale,child:Padding(
           padding:EdgeInsets.symmetric(horizontal:32*scale),
           child:_HomePlayShine(
