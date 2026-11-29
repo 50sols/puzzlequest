@@ -505,27 +505,16 @@ class _ScreenPageState extends State<ScreenPage> {
         return ClipRRect(
           key:ValueKey('village-world-map-$worldId'),
           borderRadius:BorderRadius.circular(18),
-          child:Stack(fit:StackFit.expand,children:[
-            _verifiedStudioArtwork(background,
-              fallback:bundledWorld.isEmpty
-                ?const ColoredBox(color:Color(0xFF263C62))
-                :Image.asset('assets/design/art/worlds/$bundledWorld.png',
-                  fit:BoxFit.cover,
-                  errorBuilder:(_,__,___)=>const ColoredBox(
-                    color:Color(0xFF263C62))),
-              fit:BoxFit.cover),
-            Positioned(bottom:12,left:12,right:12,
-              child:DecoratedBox(
-                decoration:BoxDecoration(color:const Color(0xDD211B47),
-                  borderRadius:BorderRadius.circular(12)),
-                child:Padding(padding:const EdgeInsets.all(10),
-                  child:Text(s.tr(
-                    'خريطة ترميم هذا العالم لم تُنشر بعد',
-                    'This world’s restoration map is not published yet'),
-                    textAlign:TextAlign.center,
-                    style:const TextStyle(color:Colors.white,fontSize:12)))),
-            ),
-          ]),
+          // Never paint labels across a world image, even before its
+          // restoration_map is published. Status remains in the dashboard.
+          child:_verifiedStudioArtwork(background,
+            fallback:bundledWorld.isEmpty
+              ?const ColoredBox(color:Color(0xFF263C62))
+              :Image.asset('assets/design/art/worlds/$bundledWorld.png',
+                fit:BoxFit.cover,
+                errorBuilder:(_,__,___)=>const ColoredBox(
+                  color:Color(0xFF263C62))),
+            fit:BoxFit.cover),
         );
       }
       final cottage=_buildingStage(buildings,'cottage'),windmill=_buildingStage(buildings,'windmill');

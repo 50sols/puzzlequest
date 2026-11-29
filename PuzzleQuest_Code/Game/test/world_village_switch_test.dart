@@ -89,7 +89,8 @@ void main() {
     await tester.pump();
     expect(find.byType(PublishedVillageScene),findsNothing);
     expect(find.byKey(const ValueKey('village-world-map-snow_land')),findsOneWidget);
-    expect(find.text('خريطة ترميم هذا العالم لم تُنشر بعد'),findsOneWidget);
+    expect(find.text('خريطة ترميم هذا العالم لم تُنشر بعد'),findsNothing);
+    expect(find.byType(PublishedVillageScene),findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   test('A new world from a freshly published API catalog needs no bundled asset',
