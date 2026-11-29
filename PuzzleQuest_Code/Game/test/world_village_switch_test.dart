@@ -94,6 +94,20 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('tapping a published world picture opens that world stages',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final s=makeSession()..arabic=false;
+    addTearDown(s.dispose);
+    await tester.pumpWidget(MaterialApp(theme:puzzleTheme(false),
+      home:ScreenPage(session:s,id:2)));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('home-open-world-green_valley')));
+    await tester.pump(const Duration(milliseconds:400));
+    expect(find.textContaining('World is open for preview'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Missing Snow Land scene shows its map, never the Green Valley village',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
