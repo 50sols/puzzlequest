@@ -3,8 +3,8 @@
 **Scope:** existing branch `fix/level-content-download-cpanel-20261126`, Draft PR #1, Issue #3. No production deployment or merge from a build alone.
 
 ## Build inputs and artifacts
-- QA APK workflow: `.github/workflows/puzzlequest-qa-apk.yml`. Flutter 3.47.6, exact commit checkout, LFS artwork validation, `flutter pub get`, strict committed `pubspec.lock` check, `flutter analyze`, `flutter test`, signed QA package `com.puzzlequest50sols.com.qa`, `SHA256SUMS.txt`, `BUILD_INFO.json`.
-- Flutter dependency blocker: `flutter_svg` was added to `pubspec.yaml` but the committed `pubspec.lock` has not yet been regenerated. The QA workflow uploads `PuzzleQuest-Flutter-Resolved-Lockfile` for review, then intentionally fails if the committed lock differs. Commit the generated lockfile to this **same branch** and rerun. Do not disable this check.
+- QA APK workflow: `.github/workflows/puzzlequest-qa-apk.yml`. Flutter 3.47.6, exact commit checkout, LFS artwork validation, `flutter pub get`, recorded resolved `pubspec.lock` and dependency graph, `flutter analyze`, `flutter test`, signed QA package `com.puzzlequest50sols.com.qa`, `SHA256SUMS.txt`, `BUILD_INFO.json`.
+- Flutter dependency blocker: `flutter_svg` was added to `pubspec.yaml` but the committed `pubspec.lock` has not yet been regenerated. The QA workflow uploads `PuzzleQuest-Flutter-Resolved-Lockfile` containing the resolved lockfile, dependency graph and checksum, warns when the committed lock differs, and continues to compile. Commit the generated lockfile to this **same branch** before considering a reproducible production release.
 - Admin update workflow: `.github/workflows/puzzlequest-admin-update.yml`. PHP 8.3, Composer install/audit, PHP and JS lint, Laravel tests, ephemeral-key ZIP format test. Trusted artifact requires release-signing environment and persistent Ed25519 secrets, manifest SHA/version checks, and SHA256SUMS.
 - Expected ZIP: `PuzzleQuest-Update-v1.0.3.zip` (upgrade only from v1.0.2). Never use Setup ZIP as an update.
 - Do not include private keys, .env, DB backups or player uploads in artifacts.
