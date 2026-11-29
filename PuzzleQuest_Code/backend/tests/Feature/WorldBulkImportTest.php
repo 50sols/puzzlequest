@@ -34,7 +34,7 @@ final class WorldBulkImportTest extends TestCase {
         $this->login('support');$this->get('/admin/visual-studio/bulk')->assertForbidden();
         $this->postJson('/admin/visual-studio/bulk',[])->assertForbidden();
         $this->login('content');$this->get('/admin/visual-studio/bulk')
-            ->assertOk()->assertSee('إنشاء عالم كامل');
+            ->assertOk()->assertSee('إنشاء أو تحديث عالم كامل');
         $this->get('/admin/visual-studio/bulk/template')->assertOk();
         $this->get('/admin/visual-studio/bulk/prompt')->assertOk();
     }
