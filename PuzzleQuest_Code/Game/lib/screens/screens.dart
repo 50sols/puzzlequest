@@ -1341,7 +1341,8 @@ class _ScreenPageState extends State<ScreenPage> {
         subject:s.tr('خلفية من PuzzleQuest','PuzzleQuest wallpaper'),
       ));
     } catch(e) {
-      if(mounted)_showError(e);
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:Text(s.tr('تعذر مشاركة الصورة. حاول مجددًا.','Could not share picture. Please retry.'))));
     }
   }
 
