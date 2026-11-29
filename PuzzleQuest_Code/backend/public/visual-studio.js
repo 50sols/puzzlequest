@@ -41,6 +41,88 @@
     E('level-world-filter').value=deepLink.get('world');
   for(const id of ['scene-bg','art-cover','art-background'])
     selectOptions(id,imageOptions,'بدون صورة');
+
+  // Native SELECT remains the submitted field; the visual picker adds thumbnails
+  // without depending on browser-specific <option> image rendering.
+  const imagePickers=new Map();
+  const setupImagePicker=id=>{
+    const select=E(id),host=select.closest('.vs-image-field');
+    const trigger=host.querySelector('.vs-image-trigger');
+    const popover=host.querySelector('.vs-image-popover');
+    const search=host.querySelector('.vs-image-search');
+    const results=host.querySelector('.vs-image-results');
+    const thumb=host.querySelector('.vs-image-trigger-thumb');
+    const title=host.querySelector('.vs-image-trigger-title');
+    const close=()=>{popover.hidden=true;trigger.setAttribute('aria-expanded','false');};
+    const refresh=()=>{
+      const chosen=imageOptions.find(a=>a.value===select.value);
+      const src=image(select.value);
+      thumb.replaceChildren();
+      if(src){
+        const img=document.createElement('img');img.src=src;img.alt='';
+        thumb.append(img);
+      }else thumb.textContent='🖼️';
+      title.textContent=chosen?.label||(select.value?'الصورة غير متاحة':'بدون صورة');
+      trigger.title=title.textContent;
+    };
+    const render=()=>{
+      results.replaceChildren();
+      const query=search.value.trim().toLocaleLowerCase();
+      const matches=imageOptions.filter(a=>!query||
+        a.label.toLocaleLowerCase().includes(query)||
+        a.value.toLocaleLowerCase().includes(query));
+      const visible=matches.slice(0,72);
+      if(!query)visible.unshift({value:'',label:'بدون صورة'});
+      if(select.value&&!visible.some(a=>a.value===select.value)&&!query){
+        const chosen=imageOptions.find(a=>a.value===select.value);
+        if(chosen)visible.unshift(chosen);
+      }
+      for(const row of visible){
+        const button=document.createElement('button');button.type='button';
+        button.className='vs-image-option'+(row.value===select.value?' is-selected':'');
+        button.setAttribute('aria-pressed',String(row.value===select.value));
+        const preview=document.createElement('span');preview.className='vs-image-option-thumb';
+        const src=image(row.value);
+        if(src){const img=document.createElement('img');img.loading='lazy';img.alt='';img.src=src;preview.append(img);}
+        else preview.textContent='🖼️';
+        const label=document.createElement('span');label.textContent=row.label;
+        button.append(preview,label);
+        button.addEventListener('click',()=>{
+          select.value=row.value;
+          select.dispatchEvent(new Event('change',{bubbles:true}));
+          close();trigger.focus();
+        });
+        results.append(button);
+      }
+      if(!visible.length){
+        const empty=document.createElement('p');empty.className='vs-image-no-match';
+        empty.textContent='لا توجد صور مطابقة للبحث';results.append(empty);
+      }
+      const remaining=matches.length-72;
+      const count=host.querySelector('.vs-image-count');
+      count.textContent=remaining>0?'نتائج أخرى: اكتب اسم الصورة لتضييق البحث':'';
+    };
+    trigger.addEventListener('click',()=>{
+      if(!popover.hidden){close();return;}
+      for(const other of imagePickers.values())other.close();
+      popover.hidden=false;trigger.setAttribute('aria-expanded','true');
+      search.value='';render();search.focus();
+    });
+    search.addEventListener('input',render);
+    host.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&!popover.hidden){event.preventDefault();close();trigger.focus();}
+    });
+    select.addEventListener('change',refresh);
+    imagePickers.set(id,{close,refresh,host});
+    host.classList.add('is-enhanced');
+    refresh();
+  };
+  for(const id of ['art-cover','art-background'])setupImagePicker(id);
+  document.addEventListener('click',event=>{
+    for(const picker of imagePickers.values()){
+      if(!picker.host.contains(event.target))picker.close();
+    }
+  });
   const panes=Array.from(document.querySelectorAll('.vs-pane'));
   const tabs=Array.from(document.querySelectorAll('.vs-tab'));
   const tab=which=>{
@@ -65,6 +147,8 @@
       const src=image(E(field).value);
       if(src)E(picture).src=src;else E(picture).removeAttribute('src');
       E(picture).style.opacity=src?'1':'.35';
+      E(picture).nextElementSibling.hidden=Boolean(src);
+      imagePickers.get(field)?.refresh();
     }
   };
   const worldsList=()=>{
@@ -85,10 +169,21 @@
     E('art-slug').value=art?.slug||('world_'+w.id).slice(0,80);
     E('art-world').value=w.id;E('art-ar').value=w.title?.ar||w.id;
     E('art-en').value=w.title?.en||w.id;E('art-position').value=art?.position||w.position;
-    E('art-cover').value=art?.draft_payload?.cover_asset_id||'';
+    // Use only this world's saved draft. When none exists, offer its exact
+    // original bundled world illustration as a draft suggestion, never publish it.
+    const originalCover='bundled/design/art/worlds/'+w.id+'.png';
+    const suggestion=!art&&image(originalCover)?originalCover:'';
+    E('art-cover').value=art?.draft_payload?.cover_asset_id||suggestion;
     E('art-background').value=art?.draft_payload?.background_asset_id||'';
-    E('world-art-hint').textContent=art?'مسودة '+art.draft_revision+' / منشور '+art.live_revision:'ابدأ بإضافة صور للعالم';
+    E('world-art-hint').textContent=art
+      ?'صور هذا العالم · مسودة '+art.draft_revision+' / منشور '+art.live_revision
+      :suggestion
+        ?'الغلاف المقترح من أصول هذا العالم؛ اضغط حفظ مسودة الصور لاعتماد الاختيار في المسودة فقط.'
+        :'لم تُحدد صور لهذا العالم بعد؛ اخترها من المكتبة واحفظ المسودة.';
     E('world-art-form').querySelector('button[type="submit"],button:not([type])').disabled=false;
+    const url=new URL(location.href);
+    url.searchParams.set('world',w.id);
+    history.replaceState(null,'',url.pathname+url.search+url.hash);
     paintArt();worldsList();
   };
   E('new-world').addEventListener('click',()=>{
@@ -102,11 +197,14 @@
     E('visibility-world-id').value='';
     E('world-visibility-form').querySelector('button').disabled=true;
     E('world-art-form').querySelector('button[type="submit"],button:not([type])').disabled=true;
+    const url=new URL(location.href);url.searchParams.delete('world');
+    history.replaceState(null,'',url.pathname+url.search+url.hash);
     paintArt();worldsList();E('world-id').focus();
   });
   E('art-cover').addEventListener('change',paintArt);
   E('art-background').addEventListener('change',paintArt);
-  if(worlds.length)openWorld(worlds[0]);else worldsList();
+  const initialWorld=worlds.find(w=>w.id===deepLink.get('world'))||worlds[0];
+  if(initialWorld)openWorld(initialWorld);else worldsList();
 
   const relevantLevels=()=>levels.filter(l=>l.world_id===E('level-world-filter').value);
   const levelsList=()=>{
