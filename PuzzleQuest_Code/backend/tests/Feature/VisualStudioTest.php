@@ -386,6 +386,89 @@ final class VisualStudioTest extends TestCase {
         }
     }
 
+    public function test_unpublished_revision_can_be_deleted_without_touching_published_revision(): void {
+        $this->signIn();
+        $levelId='green_valley_house_001';
+        $published=DB::table('levels')->where('id',$levelId)->value('active_revision_id');
+        $revisionId=(string)Str::uuid();
+        $revision='ready_delete_20261129';
+        $prefix='content/'.$levelId.'/'.$revision;
+        $directory=public_path($prefix);
+        if(!is_dir($directory))mkdir($directory,0755,true);
+        $bytes='unpublished-only-image';
+        file_put_contents($directory.'/master.png',$bytes);
+        DB::table('content_revisions')->insert([
+            'id'=>$revisionId,'level_id'=>$levelId,'revision'=>$revision,'state'=>'ready',
+            'payload'=>Json::encode(['asset_prefix'=>$prefix,'piece_count'=>36,
+                'hashes'=>['master.png'=>hash('sha256',$bytes)]]),
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $input=[
+            'action'=>'content_delete','id'=>$revisionId,
+            'expected_level_id'=>$levelId,'expected_piece_count'=>'36',
+            'delete_confirmed'=>1,
+        ];
+        try {
+            $this->post('/admin/visual-studio',array_merge($input,
+                ['delete_confirmed'=>0]))->assertSessionHasErrors('delete_confirmed');
+            $this->post('/admin/visual-studio',array_merge($input,
+                ['expected_piece_count'=>'64']))->assertSessionHasErrors('id');
+            $this->assertFileExists($directory.'/master.png');
+
+            // A content editor may upload/preview, but only the owner can delete.
+            $this->signIn('content');
+            $this->post('/admin/visual-studio',$input)->assertForbidden();
+            $this->signIn('owner',false);
+            $this->post('/admin/visual-studio',$input)->assertSessionHasErrors('reauth');
+            $this->signIn();
+            $this->post('/admin/visual-studio',$input)
+                ->assertRedirect('/admin/visual-studio?tab=levels&world=green_valley&level='.
+                    $levelId.'#levels');
+            $this->assertDatabaseMissing('content_revisions',['id'=>$revisionId]);
+            $this->assertFileDoesNotExist($directory.'/master.png');
+            $this->assertSame($published,DB::table('levels')
+                ->where('id',$levelId)->value('active_revision_id'));
+            $this->assertDatabaseHas('content_revisions',['id'=>$published,'state'=>'published']);
+        } finally {
+            @unlink($directory.'/master.png');
+            @rmdir($directory);
+        }
+    }
+
+    public function test_ready_revision_delete_refuses_active_or_published_versions(): void {
+        $this->signIn();
+        $levelId='green_valley_house_001';
+        $published=DB::table('levels')->where('id',$levelId)->value('active_revision_id');
+        $publishedRow=DB::table('content_revisions')->find($published);
+        $publishedCount=(int)(Json::read($publishedRow->payload)['piece_count']??16);
+        $this->post('/admin/visual-studio',[
+            'action'=>'content_delete','id'=>$published,'expected_level_id'=>$levelId,
+            'expected_piece_count'=>(string)$publishedCount,'delete_confirmed'=>1,
+        ])->assertSessionHasErrors('id');
+        $this->assertDatabaseHas('content_revisions',['id'=>$published,'state'=>'published']);
+
+        $id=(string)Str::uuid();
+        $revision='active_ready_test_20261129';
+        DB::table('content_revisions')->insert([
+            'id'=>$id,'level_id'=>$levelId,'revision'=>$revision,'state'=>'ready',
+            'payload'=>Json::encode([
+                'asset_prefix'=>'content/'.$levelId.'/'.$revision,'piece_count'=>16,
+            ]),'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        DB::table('levels')->where('id',$levelId)->update(['active_revision_id'=>$id]);
+        try {
+            $this->post('/admin/visual-studio',[
+                'action'=>'content_delete','id'=>$id,
+                'expected_level_id'=>$levelId,'expected_piece_count'=>'16',
+                'delete_confirmed'=>1,
+            ])->assertSessionHasErrors('id');
+            $this->assertDatabaseHas('content_revisions',['id'=>$id,'state'=>'ready']);
+        } finally {
+            DB::table('levels')->where('id',$levelId)->update(['active_revision_id'=>$published]);
+            DB::table('content_revisions')->where('id',$id)->delete();
+        }
+    }
+
     public function test_content_probe_rejects_invalid_json_and_unknown_world(): void {
         $this->signIn();
         $bad=UploadedFile::fake()->createWithContent('bad.zip','not really a ZIP');
