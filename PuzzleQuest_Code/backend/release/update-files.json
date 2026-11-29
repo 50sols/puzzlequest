@@ -1,6 +1,6 @@
 {
-  "from_version": "1.0.13",
-  "version": "1.0.14",
+  "from_version": "1.0.14",
+  "version": "1.0.15",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
@@ -34,5 +34,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "v1.0.13→v1.0.14: safe existing-world Bulk Import, matching ID and position only; update stage images and add immutable puzzle revisions or missing stages, preserve old stages, history, attempts and player progress. Draft-only and explicit owner QA one-click publish supported. No migrations or Composer changes; signed release, backup and staging required."
+  "notes": "v1.0.14→v1.0.15: reconcile uploaded world ZIP position differences for an existing world by immutable world ID. Preserve server ordering and stage IDs; safely normalize staged level.json and puzzle ZIPs to the live stage codes without touching the original ZIP or player revisions. Owner-authorized existing-world imports may replace unpublished artwork drafts; published snapshots and progress remain protected. Requires signed release and staging QA."
 }
