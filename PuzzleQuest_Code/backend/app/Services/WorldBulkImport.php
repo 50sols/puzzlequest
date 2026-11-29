@@ -157,12 +157,12 @@ final class WorldBulkImport {
             'sha256'=>hash('sha256',$bytes),'created_by'=>$actor,'created_at'=>now()]);
         return $id;
     }
-    public function import(string $archive,string $expectedSha,int $actor): array {
-        return $this->withArchive($archive,function(array $p,string $actual)use($expectedSha,$actor){
+    public function import(string $archive,string $expectedSha,int $actor,bool $publish=false): array {
+        return $this->withArchive($archive,function(array $p,string $actual)use($expectedSha,$actor,$publish){
             if(!hash_equals($expectedSha,$actual))$this->invalid('تغيّر ZIP بعد المعاينة.');
             $w=$p['world'];$created=[];
             try{
-                return DB::transaction(function()use($p,$w,$actor,&$created){
+                return DB::transaction(function()use($p,$w,$actor,$publish,&$created){
                     if(DB::table('worlds')->where('id',$w['id'])
                         ->orWhere('position',$w['position'])->exists())
                         $this->invalid('هذا العالم أو ترتيبه مستخدم بالفعل. أنشئ عالمًا جديدًا فقط.');
@@ -183,13 +183,13 @@ final class WorldBulkImport {
                         $this->content->validate($a['dir'],$a['meta'],$a['manifest']);
                     $media=[];
                     foreach($p['images'] as $a)$media[$a['path']]=$this->saveImage($a,$actor,$created);
-                    $this->docs->create(['kind'=>'world_art','slug'=>'world_'.$w['id'],
+                    $worldArt=$this->docs->create(['kind'=>'world_art','slug'=>'world_'.$w['id'],
                         'world_id'=>$w['id'],'title'=>$w['title'],'position'=>$w['position'],
                         'payload'=>['cover_asset_id'=>$media[$w['cover_path']],
                             'background_asset_id'=>$media[$w['background_path']]]],$actor);
-                    $revisions=[];
+                    $revisions=[];$levelArt=[];$active=[];
                     foreach($p['levels'] as $l){
-                        $this->docs->create(['kind'=>'level_art',
+                        $levelArt[]=$this->docs->create(['kind'=>'level_art',
                             'slug'=>'stage_image_'.substr(hash('sha256',$l['id']),0,32),
                             'world_id'=>$w['id'],'title'=>$l['title'],'position'=>$l['position'],
                             'payload'=>['level_id'=>$l['id'],
@@ -203,12 +203,27 @@ final class WorldBulkImport {
                             $result=$this->content->import($a['full']);
                             $revisions[]=['level_id'=>$l['id'],'piece_count'=>$a['piece_count'],
                                 'revision_id'=>$result['id'],'state'=>$result['state']];
+                            if(!isset($active[$l['id']]))$active[$l['id']]=$result['id'];
                         }
                     }
-                    $this->settings->audit($actor,'visual.world_bulk_import',$w['id'],
-                        ['levels'=>count($p['levels']),'revisions'=>count($revisions)]);
+                    if($publish){
+                        // Every nested image, piece, mask and SHA was verified already.
+                        // Owner consent + real-device QA attestation + recent reauth
+                        // are required by the authenticated controller.
+                        // A single DB transaction prevents partially visible worlds.
+                        foreach($active as $revId)$this->content->publish($revId,true);
+                        foreach($levelArt as $doc)$this->docs->publish($doc['id'],$actor,(int)$doc['draft_revision']);
+                        $this->docs->publish($worldArt['id'],$actor,(int)$worldArt['draft_revision']);
+                        DB::table('worlds')->where('id',$w['id'])
+                            ->update(['published'=>true,'updated_at'=>now()]);
+                        foreach($revisions as &$rev)
+                            if($active[$rev['level_id']]===$rev['revision_id'])$rev['state']='published';
+                        unset($rev);
+                    }
+                    $this->settings->audit($actor,$publish?'visual.world_bulk_publish':'visual.world_bulk_import',$w['id'],
+                        ['levels'=>count($p['levels']),'revisions'=>count($revisions),'published'=>$publish]);
                     return ['world_id'=>$w['id'],'levels'=>count($p['levels']),
-                        'revisions'=>$revisions,'published'=>false,
+                        'revisions'=>$revisions,'published'=>$publish,
                         'url'=>'/admin/visual-studio?tab=worlds&world='.$w['id'].'#worlds'];
                 });
             }catch(\Throwable $e){

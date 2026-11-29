@@ -2,6 +2,7 @@
 (() => {
   const el = id => document.getElementById(id);
   const file = el('bulk-file'), check = el('bulk-preview'), install = el('bulk-import');
+  const publish=el('bulk-publish'), publishQa=el('bulk-publish-qa'), publishConfirm=el('bulk-publish-confirm');
   const output = el('bulk-result'), approval = el('bulk-approval');
   const typed = el('bulk-world-confirm'), consent = el('bulk-draft-confirm');
   let verified = null;
@@ -15,29 +16,39 @@
     if(rateLimitTimer!==null)clearTimeout(rateLimitTimer);
     check.disabled=true;
     install.disabled=true;
+    if(publish)publish.disabled=true;
     rateLimitTimer=setTimeout(() => {
       rateLimitTimer=null;
       check.disabled=false;
       ready();
     },seconds*1000+250);
   }
-  function reset() { verified = null; approval.hidden = true; install.disabled = true; output.replaceChildren(); }
+  function reset() { verified = null; approval.hidden = true; install.disabled = true; if(publish)publish.disabled=true; output.replaceChildren(); }
   function message(s, error = false) {
     const p = document.createElement('p'); p.className = error ? 'error' : 'notice';
     p.textContent = s; output.append(p);
   }
-  function ready() { install.disabled = secondsRemaining()>0 || !verified || typed.value.trim() !== verified.world.id || !consent.checked; }
+  function ready() {
+    const common=secondsRemaining()>0||!verified||typed.value.trim()!==verified.world.id;
+    install.disabled=common||!consent.checked;
+    if(publish)publish.disabled=common||!publishQa.checked||!publishConfirm.checked;
+  }
   file.addEventListener('change', reset);
   typed.addEventListener('input', ready); consent.addEventListener('change', ready);
+  publishQa?.addEventListener('change',ready); publishConfirm?.addEventListener('change',ready);
   async function request(mode) {
     if(secondsRemaining()>0)throw new Error('تم إيقاف الطلبات مؤقتًا لحماية السيرفر. حاول مجددًا بعد '+secondsRemaining()+' ثانية.');
     if (!file.files.length) throw new Error('اختر ملف ZIP أولًا.');
     const data = new FormData();
     data.append('mode', mode); data.append('bundle', file.files[0]);
-    if (mode === 'import') {
-      data.append('expected_sha256', verified.sha256);
-      data.append('confirm_world_id', typed.value.trim());
-      data.append('draft_only', consent.checked ? '1' : '0');
+    if(mode!=='preview'){
+      data.append('expected_sha256',verified.sha256);
+      data.append('confirm_world_id',typed.value.trim());
+      if(mode==='import')data.append('draft_only',consent.checked?'1':'0');
+      if(mode==='import_publish'){
+        data.append('publish_qa',publishQa?.checked?'1':'0');
+        data.append('publish_confirm',publishConfirm?.checked?'1':'0');
+      }
     }
     const response = await fetch('/admin/visual-studio/bulk', {
       method: 'POST', credentials: 'same-origin', headers: {
@@ -80,7 +91,8 @@
   install.addEventListener('click', async () => {
     if (install.disabled || !verified ||
       !confirm('تأكيد: استيراد كل المراحل كمسودات فقط، دون نشر؟')) return;
-    check.disabled = install.disabled = true; message('جارٍ فحص كل قطع البازل واستيراد المسودات…');
+    check.disabled = install.disabled = true; if(publish)publish.disabled=true;
+    message('جارٍ فحص كل قطع البازل واستيراد المسودات…');
     try {
       const done = await request('import');
       verified = null; approval.hidden = true; output.replaceChildren();
@@ -91,5 +103,21 @@
       output.append(link);
     } catch (err) { message(err.message, true); ready(); }
     finally { check.disabled = secondsRemaining()>0; }
+  });
+  if(publish)publish.addEventListener('click',async()=>{
+    if(publish.disabled||!verified||
+       !confirm('تأكيد النشر الفوري: هل تم اختبار كافة المراحل على جهاز فعلي وتوافق على إتاحتها للاعبين؟'))return;
+    check.disabled=install.disabled=publish.disabled=true;
+    message('جارٍ فحص واستيراد جميع الحزم ونشر المراحل والعالم…');
+    try{
+      const done=await request('import_publish');
+      verified=null;approval.hidden=true;output.replaceChildren();
+      message('✓ تم نشر العالم '+done.world_id+' وتفعيل '+done.levels+' مرحلة بنجاح.');
+      const remaining=done.revisions.filter(r=>r.state!=='published').length;
+      if(remaining)message('حزم الصعوبة البديلة الجاهزة للمراجعة: '+remaining);
+      const link=document.createElement('a');link.href=done.url;
+      link.textContent='افتح العالم المنشور';output.append(link);
+    }catch(err){message(err.message,true);ready();}
+    finally{check.disabled=secondsRemaining()>0;}
   });
 })();

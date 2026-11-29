@@ -14,7 +14,7 @@ final class WorldBulkController extends Controller {
     }
     public function index(Request $r){
         $this->actor($r);
-        return response()->view('admin.world-bulk')->header('Cache-Control','no-store');
+        return response()->view('admin.world-bulk',['canPublish'=>$this->actor($r)->role==='owner'])->header('Cache-Control','no-store');
     }
     public function template(Request $r){
         $this->actor($r);
@@ -28,20 +28,28 @@ final class WorldBulkController extends Controller {
     }
     public function upload(Request $r,WorldBulkImport $bulk){
         $actor=$this->actor($r);
-        $d=$r->validate(['mode'=>'required|in:preview,import','bundle'=>'required|file|max:524288',
-            'expected_sha256'=>'required_if:mode,import|nullable|regex:/^[a-f0-9]{64}$/D',
-            'confirm_world_id'=>'required_if:mode,import|nullable|regex:/^[a-z0-9_]{3,70}$/D',
-            'draft_only'=>'exclude_unless:mode,import|required|accepted']);
+        $d=$r->validate(['mode'=>'required|in:preview,import,import_publish','bundle'=>'required|file|max:524288',
+            'expected_sha256'=>'required_unless:mode,preview|nullable|regex:/^[a-f0-9]{64}$/D',
+            'confirm_world_id'=>'required_unless:mode,preview|nullable|regex:/^[a-z0-9_]{3,70}$/D',
+            'draft_only'=>'exclude_unless:mode,import|required_if:mode,import|accepted',
+            'publish_qa'=>'exclude_unless:mode,import_publish|required_if:mode,import_publish|accepted',
+            'publish_confirm'=>'exclude_unless:mode,import_publish|required_if:mode,import_publish|accepted']);
         $path=$r->file('bundle')->getRealPath();
         try{
             if($d['mode']==='preview')
                 return response()->json($bulk->preview($path))->header('Cache-Control','no-store');
+            $publish=$d['mode']==='import_publish';
+            if($publish){
+                abort_unless($actor->role==='owner',403);
+                if(time()-(int)$r->session()->get('admin_reauth_at',0)>600)
+                    throw ValidationException::withMessages(['reauth'=>'أكد كلمة مرور المالك مجددًا قبل النشر الكامل.']);
+            }
             $info=$bulk->preview($path);
             if(($d['confirm_world_id']??'')!==$info['world']['id'])
                 throw ValidationException::withMessages(['confirm_world_id'=>'اكتب معرف العالم المعروض بالضبط.']);
             $lock=Cache::lock('puzzlequest-bulk-'.$info['world']['id'],900);
             if(!$lock->get())abort(409,'هناك استيراد آخر لنفس العالم.');
-            try{return response()->json($bulk->import($path,$d['expected_sha256'],(int)$actor->id),201)
+            try{return response()->json($bulk->import($path,$d['expected_sha256'],(int)$actor->id,$publish),201)
                     ->header('Cache-Control','no-store');}
             finally{$lock->release();}
         }catch(\RuntimeException $e){

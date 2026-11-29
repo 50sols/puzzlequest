@@ -7,7 +7,7 @@
 </head><body class="world-bulk"><main>
 <header><a href="/admin/visual-studio?tab=worlds#worlds">← إدارة اللعبة المرئية</a>
 <h1>📦 إنشاء عالم كامل من ChatGPT — Bulk Import</h1>
-<p>ZIP واحدة تضم world.json وصورتين للعالم، وصورة لكل مرحلة، وكل حزم البازل الجاهزة. لن ننشر شيئًا تلقائيًا.</p></header>
+<p>ZIP واحدة تضم world.json وصورتين للعالم، وصورة لكل مرحلة، وكل حزم البازل الجاهزة. الاستيراد كمسودات هو الافتراضي. يمكن للمالك استيراد العالم ومراحله ونشرها دفعة واحدة بعد اعتماد QA وتأكيد الهوية.</p></header>
 <section><h2>1. حمّل قالب ChatGPT المحفوظ</h2>
 <p>زوّد ChatGPT بصور العالم والمراحل وحزم البازل الفعلية. الأسئلة والقالب محفوظان في الباك إند ويمكن تنزيلهما هنا.</p>
 <p class="links"><a href="/admin/visual-studio/bulk/prompt">تعليمات وأسئلة ChatGPT</a>
@@ -28,12 +28,22 @@ puzzles/level-001-36.zip</pre>
 <button type="button" id="bulk-preview">🔎 فحص ومعاينة</button>
 <div id="bulk-result" role="status" aria-live="polite"></div>
 <div id="bulk-approval" hidden>
-<h2>3. استيراد المسودات</h2>
+<h2>3. استيراد العالم</h2>
 <label for="bulk-world-confirm">اكتب ID العالم كما ظهر في نتيجة الفحص</label>
 <input id="bulk-world-confirm" autocomplete="off" spellcheck="false">
 <label class="consent"><input type="checkbox" id="bulk-draft-confirm"> أؤكد أن العالم جديد وأن الاستيراد لا ينشر أو يمنح أي مكافآت، وسأجري QA ثم الاعتماد يدويًا.</label>
 <button type="button" id="bulk-import" disabled>📥 Import All as Drafts</button>
+@if($canPublish)
+<div class="bulk-live-publish">
+<h3>🚀 استيراد + تفعيل + نشر العالم بالكامل</h3>
+<p>استيراد ونشر غلاف وخلفية العالم وصور مراحله، وتفعيل حزمة بازل واحدة من كل مرحلة. الحزم البديلة تبقى مسودات لأن التطبيق يدعم إصدار لعب نشطًا واحدًا للمرحلة.</p>
+<label class="consent"><input type="checkbox" id="bulk-publish-qa"> أؤكد أنني اختبرت جميع المراحل والقطع والأقنعة والصور على جهاز فعلي وأوافق على نشرها.</label>
+<label class="consent"><input type="checkbox" id="bulk-publish-confirm"> أوافق على نشر العالم الجديد ومراحله مباشرة للاعبين بعد نجاح الفحص.</label>
+<p class="muted">للمالك فقط، مع تأكيد كلمة المرور خلال آخر 10 دقائق. يتحقق السيرفر من SHA-256 والهندسة ولا يستبدل أي عالم موجود.</p>
+<button type="button" id="bulk-publish" disabled>✅ استيراد واعتماد وتفعيل ونشر الكل بضغطة واحدة</button>
+</div>
+@endif
 </div></form></section>
-<footer>Draft → Preview → QA → Explicit Publish. لا تغيير للعوالم المنشورة أو أرصدة اللاعبين.</footer>
+<footer>ZIP → Preview → QA → Import + Publish. لا تغيير للعوالم المنشورة أو أرصدة اللاعبين.</footer>
 </main><script src="{{ asset('world-bulk.js') }}?v={{ filemtime(public_path('world-bulk.js')) }}" defer></script>
 </body></html>

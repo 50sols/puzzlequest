@@ -12,7 +12,7 @@ final class WorldBulkImportTest extends TestCase {
     private function login(string $role='owner'): void {
         $id=DB::table('admins')->insertGetId(['name'=>'Test','email'=>Str::uuid().'@example.test',
             'password'=>Hash::make('TestOnly1234'),'role'=>$role,'created_at'=>now(),'updated_at'=>now()]);
-        $this->withSession(['admin_id'=>$id]);
+        $this->withSession(['admin_id'=>$id,'admin_reauth_at'=>time()]);
     }
     private function makeZip(array $json): string {
         $path=tempnam(sys_get_temp_dir(),'pqbulk-');$zip=new \ZipArchive();
@@ -71,6 +71,28 @@ final class WorldBulkImportTest extends TestCase {
         // attempt a guarded import, subject to import-specific validation.
         $this->postJson('/admin/visual-studio/bulk',['mode'=>'import'])
             ->assertUnprocessable()->assertJsonValidationErrors(['bundle']);
+    }
+
+    public function test_one_click_publish_is_owner_only_and_requires_qa_and_reauth(): void {
+        $this->login('content');$path=$this->makeZip($this->sample());
+        try{
+            $payload=['mode'=>'import_publish',
+                'expected_sha256'=>str_repeat('a',64),'confirm_world_id'=>'snow_world',
+                'publish_qa'=>1,'publish_confirm'=>1];
+            $this->postJson('/admin/visual-studio/bulk',$payload+[
+                'bundle'=>new UploadedFile($path,'world.zip','application/zip',null,true)
+            ])->assertForbidden();
+            $this->login('owner');
+            $this->postJson('/admin/visual-studio/bulk',[
+                'mode'=>'import_publish','bundle'=>new UploadedFile($path,'world.zip','application/zip',null,true),
+                'expected_sha256'=>str_repeat('a',64),'confirm_world_id'=>'snow_world',
+            ])->assertUnprocessable()->assertJsonValidationErrors(['publish_qa','publish_confirm']);
+            $this->withSession(['admin_reauth_at'=>time()-700]);
+            $this->postJson('/admin/visual-studio/bulk',$payload+[
+                'bundle'=>new UploadedFile($path,'world.zip','application/zip',null,true)
+            ])->assertUnprocessable()->assertJsonValidationErrors('reauth');
+            $this->assertDatabaseMissing('worlds',['id'=>'snow_world']);
+        }finally{@unlink($path);}
     }
 
     public function test_template_contract_is_versioned_and_contains_two_real_stage_descriptors(): void {
@@ -158,4 +180,82 @@ final class WorldBulkImportTest extends TestCase {
         }
     }
 
+    public function test_owner_bulk_publish_imports_all_stage_assets_and_sets_live_world(): void {
+        $this->login();
+        $source=base_path('public/content/green_valley_house_001/14b7da7ba829cffc58b2');
+        $this->assertFileExists($source.'/master.png');
+        $this->assertFileExists($source.'/manifest.json');
+        $worldId='bulk_'.strtolower(Str::random(10));
+        $levelId='level_001_'.$worldId;
+        $puzzle=tempnam(sys_get_temp_dir(),'pq-inner-');
+        $outer=tempnam(sys_get_temp_dir(),'pq-outer-');
+        $created=[];
+        $oldMedia=DB::table('studio_media')->pluck('id')->all();
+        try {
+            $title=['ar'=>'قلعة الاختبار','en'=>'Test Castle'];
+            $meta=['level_id'=>$levelId,'world_id'=>$worldId,'display_code'=>'97-1',
+                'position'=>1,'title'=>$title,'piece_count'=>16,
+                'level_time_limit_seconds'=>1200,'three_star_seconds'=>360,
+                'two_star_seconds'=>720,'previous_level_id'=>null];
+            $manifest=json_decode(file_get_contents($source.'/manifest.json'),true);
+            $manifest['level_id']=$levelId;
+            $manifest['padding_px']=$manifest['padding_px']??65;
+            $zip=new \ZipArchive();
+            $this->assertTrue($zip->open($puzzle,\ZipArchive::OVERWRITE|\ZipArchive::CREATE));
+            $iterator=new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($source,\FilesystemIterator::SKIP_DOTS));
+            foreach($iterator as $item){
+                if(!$item->isFile())continue;
+                $name=str_replace(DIRECTORY_SEPARATOR,'/',substr($item->getPathname(),strlen($source)+1));
+                if($name==='manifest.json')continue;
+                $this->assertTrue($zip->addFile($item->getPathname(),$name));
+            }
+            $zip->addFromString('level.json',json_encode($meta,JSON_UNESCAPED_UNICODE));
+            $zip->addFromString('manifest.json',json_encode($manifest,JSON_UNESCAPED_UNICODE));
+            $this->assertTrue($zip->close());
+            $world=[
+                'schema_version'=>'puzzlequest.world_bulk.v1',
+                'world'=>['id'=>$worldId,'position'=>97,'title'=>['ar'=>'عالم الاختبار','en'=>'Bulk World'],
+                    'cover'=>['path'=>'images/cover.png'],'background'=>['path'=>'images/background.png']],
+                'levels'=>[['id'=>$levelId,'position'=>1,'display_code'=>'97-1','title'=>$title,
+                    'image'=>['path'=>'images/level-001.png'],
+                    'puzzles'=>[['piece_count'=>16,'path'=>'puzzles/level-001-16.zip']]]],
+            ];
+            $zip=new \ZipArchive();
+            $this->assertTrue($zip->open($outer,\ZipArchive::CREATE|\ZipArchive::OVERWRITE));
+            $zip->addFromString('world.json',json_encode($world,JSON_UNESCAPED_UNICODE));
+            foreach(['cover','background','level-001'] as $image)
+                $this->assertTrue($zip->addFile($source.'/master.png','images/'.$image.'.png'));
+            $this->assertTrue($zip->addFile($puzzle,'puzzles/level-001-16.zip'));
+            $this->assertTrue($zip->close());
+            $preview=$this->postJson('/admin/visual-studio/bulk',[
+                'mode'=>'preview',
+                'bundle'=>new UploadedFile($outer,'bulk-world.zip','application/zip',null,true),
+            ])->assertOk()->assertJsonPath('world.id',$worldId)
+                ->assertJsonPath('levels.0.piece_counts.0',16);
+            $this->assertDatabaseMissing('worlds',['id'=>$worldId]);
+            $this->postJson('/admin/visual-studio/bulk',[
+                'mode'=>'import_publish','expected_sha256'=>$preview->json('sha256'),
+                'confirm_world_id'=>$worldId,'publish_qa'=>'1','publish_confirm'=>'1',
+                'bundle'=>new UploadedFile($outer,'bulk-world.zip','application/zip',null,true),
+            ])->assertCreated()->assertJsonPath('world_id',$worldId)
+                ->assertJsonPath('published',true)->assertJsonCount(1,'revisions')->assertJsonPath('revisions.0.state','published');
+            $this->assertDatabaseHas('worlds',['id'=>$worldId,'published'=>1]);
+            $this->assertDatabaseHas('levels',['id'=>$levelId,'published'=>1]);
+            $this->assertDatabaseHas('content_revisions',['level_id'=>$levelId,'state'=>'published']);
+            $this->assertSame(2,DB::table('studio_documents')
+                ->where('world_id',$worldId)->where('state','published')->count());
+            $created=DB::table('studio_media')
+                ->when($oldMedia!==[],fn($q)=>$q->whereNotIn('id',$oldMedia))
+                ->pluck('relative_path')->all();
+        } finally {
+            @unlink($puzzle);@unlink($outer);
+            foreach($created as $relative) {
+                if(str_starts_with($relative,'studio-media/') &&
+                    is_file(public_path($relative)))@unlink(public_path($relative));
+            }
+            $dest=public_path('content/'.$levelId);
+            if(is_dir($dest))\Illuminate\Support\Facades\File::deleteDirectory($dest);
+        }
+    }
 }
