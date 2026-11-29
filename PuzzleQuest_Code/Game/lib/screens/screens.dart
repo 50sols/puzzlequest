@@ -683,9 +683,10 @@ class _ScreenPageState extends State<ScreenPage> {
     final available = published && levels.any((level) => level.unlocked);
     final title = world == null ? fallback : localized(world['title'], s.arabic);
     final first=obj(world?['first_level']);
+    final firstTitle=first.isEmpty?'':localized(first['title'],s.arabic);
     final requirement=published && levels.isEmpty
-      ?s.tr('المراحل قيد التجهيز · أول مرحلة: ${first['display_code']??'—'}',
-            'Stages coming soon · First stage: ${first['display_code']??'—'}')
+      ?s.tr('المراحل قيد التجهيز · ${first['display_code']??'—'} · $firstTitle',
+            'Stages coming soon · ${first['display_code']??'—'} · $firstTitle')
       :published
         ?s.tr('أكمل جميع مراحل العالم السابق', 'Complete all levels in the previous world')
         :s.tr('يفتح بعد نشر المحتوى وإكمال العالم السابق',
