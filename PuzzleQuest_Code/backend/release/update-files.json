@@ -6,6 +6,7 @@
   "files": [
     "app/Http/Controllers/AuthController.php",
     "app/Http/Controllers/ContentAssetController.php",
+    "app/Http/Controllers/GameController.php",
     "app/Http/Controllers/VisualStudioController.php",
     "app/Services/BundledArt.php",
     "app/Services/Content.php",
@@ -13,6 +14,7 @@
     "app/Services/Identity.php",
     "app/Services/StudioDocuments.php",
     "app/Services/Updates.php",
+    "app/Services/VillageRestoration.php",
     "config/puzzlequest.php",
     "public/visual-studio.css",
     "public/visual-studio.js",
@@ -22,5 +24,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "v1.0.4 signed in-place Admin update: 1.0.3 -> 1.0.4. Includes Arabic-first visual world artwork thumbnail search, world-scoped cover/background preview and preserved selection, and owner-only guarded deletion of never-published ready level revisions with reauthentication, safe quarantine and rollback handling. Includes all previously maintained visual studio and game content gateway components, 349 immutable original bundled images and public JS/CSS. No DB migrations, version reset, Composer changes, player reward/progress changes or secret replacement; validates host PHP 8.3+, deployment layout and trusted Ed25519 signature."
+  "notes": "v1.0.4 trusted in-place Laravel Admin update from v1.0.3: full native-ratio village editor, locked/restored panorama pairs and polygon stage drag/drop, draft/published previews, server-confirmed explicit restoration after puzzle completion, Flutter API compatibility; retain earlier image picker and safe revision deletion. Existing database schema and Composer dependencies are unchanged; live .env, uploaded images, player progress and settings are preserved. Includes both GameController and VillageRestoration service plus API route."
 }
