@@ -1,6 +1,6 @@
 {
-  "from_version": "1.0.7",
-  "version": "1.0.8",
+  "from_version": "1.0.8",
+  "version": "1.0.9",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
@@ -8,6 +8,7 @@
     "app/Http/Controllers/ContentAssetController.php",
     "app/Http/Controllers/GameController.php",
     "app/Http/Controllers/VisualStudioController.php",
+    "app/Http/Controllers/WorldBulkController.php",
     "app/Services/BundledArt.php",
     "app/Services/Content.php",
     "app/Services/Game.php",
@@ -15,14 +16,20 @@
     "app/Services/StudioDocuments.php",
     "app/Services/Updates.php",
     "app/Services/VillageRestoration.php",
+    "app/Services/WorldBulkImport.php",
     "config/puzzlequest.php",
     "public/visual-studio.css",
     "public/visual-studio.js",
+    "public/world-bulk.css",
+    "public/world-bulk.js",
     "resources/product/bundled_art_index.json",
+    "resources/product/world-bulk-chatgpt-prompt.md",
+    "resources/product/world-bulk-template.json",
     "resources/views/admin/module.blade.php",
     "resources/views/admin/visual-studio.blade.php",
+    "resources/views/admin/world-bulk.blade.php",
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "PuzzleQuest v1.0.7→v1.0.8: server catalog caching protection for live dashboard-published worlds and village restoration scenes; compatible Flutter UI presents clean home panorama with a small star only after a server-confirmed restoration. No Composer dependency or database schema changes. Preservation of .env, uploads, user progress, wallet, signed puzzle content and immutable revisions. The Flutter UI change requires a separately tested one-time mobile APK build; additional worlds and photos thereafter are dashboard content publications."
+  "notes": "v1.0.8→v1.0.9 ChatGPT-guided world bulk ZIP importer: secure checksum-pinned JSON/images/nested puzzle ZIPs; preview and all-or-nothing draft creation; manual QA and explicit publish required. No schema or Composer changes. Keep .env, storage, uploads, player progress and published art. Requires validated CI and trusted Ed25519 signing before distribution."
 }

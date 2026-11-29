@@ -1,0 +1,71 @@
+'use strict';
+(() => {
+  const el = id => document.getElementById(id);
+  const file = el('bulk-file'), check = el('bulk-preview'), install = el('bulk-import');
+  const output = el('bulk-result'), approval = el('bulk-approval');
+  const typed = el('bulk-world-confirm'), consent = el('bulk-draft-confirm');
+  let verified = null;
+  function reset() { verified = null; approval.hidden = true; install.disabled = true; output.replaceChildren(); }
+  function message(s, error = false) {
+    const p = document.createElement('p'); p.className = error ? 'error' : 'notice';
+    p.textContent = s; output.append(p);
+  }
+  function ready() { install.disabled = !verified || typed.value.trim() !== verified.world.id || !consent.checked; }
+  file.addEventListener('change', reset);
+  typed.addEventListener('input', ready); consent.addEventListener('change', ready);
+  async function request(mode) {
+    if (!file.files.length) throw new Error('اختر ملف ZIP أولًا.');
+    const data = new FormData();
+    data.append('mode', mode); data.append('bundle', file.files[0]);
+    if (mode === 'import') {
+      data.append('expected_sha256', verified.sha256);
+      data.append('confirm_world_id', typed.value.trim());
+      data.append('draft_only', consent.checked ? '1' : '0');
+    }
+    const response = await fetch('/admin/visual-studio/bulk', {
+      method: 'POST', credentials: 'same-origin', headers: {
+        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+        'Accept': 'application/json'
+      }, body: data
+    });
+    let body;
+    try { body = await response.json(); }
+    catch (_) { throw new Error('رد غير متوقع من السيرفر. راجع حدود PHP وحجم الملف.'); }
+    if (!response.ok) throw new Error(body.errors ?
+      Object.values(body.errors).flat().join(' — ') : (body.message || 'فشل الفحص.'));
+    return body;
+  }
+  check.addEventListener('click', async () => {
+    reset(); check.disabled = true; message('جارٍ فحص ZIP والـSHA-256 والبيانات…');
+    try {
+      const data = await request('preview'); output.replaceChildren(); verified = data;
+      message('✓ ' + data.world.title.ar + ' / ' + data.world.title.en +
+        ' — ' + data.levels.length + ' مرحلة — ' + data.images.length + ' صورة.');
+      const list = document.createElement('ol');
+      for (const level of data.levels) {
+        const li = document.createElement('li');
+        li.textContent = level.display_code + ' — ' + level.title.ar +
+          ' / ' + level.title.en + ' — ' + level.piece_counts.join('/') + ' قطعة — ' + level.image;
+        list.append(li);
+      }
+      output.append(list); message('SHA-256: ' + data.sha256); message(data.notice);
+      approval.hidden = false; ready();
+    } catch (err) { reset(); message(err.message, true); }
+    finally { check.disabled = false; }
+  });
+  install.addEventListener('click', async () => {
+    if (install.disabled || !verified ||
+      !confirm('تأكيد: استيراد كل المراحل كمسودات فقط، دون نشر؟')) return;
+    check.disabled = install.disabled = true; message('جارٍ فحص كل قطع البازل واستيراد المسودات…');
+    try {
+      const done = await request('import');
+      verified = null; approval.hidden = true; output.replaceChildren();
+      message('✓ تم استيراد العالم ' + done.world_id + ' و' + done.levels +
+        ' مرحلة و' + done.revisions.length + ' حزمة بازل.');
+      const link = document.createElement('a');
+      link.href = done.url; link.textContent = 'افتح العالم لمراجعة الصور ونشر المراحل بعد QA';
+      output.append(link);
+    } catch (err) { message(err.message, true); ready(); }
+    finally { check.disabled = false; }
+  });
+})();

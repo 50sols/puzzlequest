@@ -1,0 +1,59 @@
+{
+  "schema_version": "puzzlequest.world_bulk.v1",
+  "world": {
+    "id": "snow_world",
+    "position": 7,
+    "title": {
+      "ar": "عالم الثلج",
+      "en": "Snow World"
+    },
+    "cover": {
+      "path": "images/cover.png"
+    },
+    "background": {
+      "path": "images/background.png"
+    }
+  },
+  "levels": [
+    {
+      "id": "level_001_snow_world",
+      "position": 1,
+      "display_code": "7-1",
+      "title": {
+        "ar": "قلعة الثلج",
+        "en": "Snow Castle"
+      },
+      "image": {
+        "path": "images/level-001.png"
+      },
+      "puzzles": [
+        {
+          "piece_count": 16,
+          "path": "puzzles/level-001-16.zip"
+        },
+        {
+          "piece_count": 36,
+          "path": "puzzles/level-001-36.zip"
+        }
+      ]
+    },
+    {
+      "id": "level_002_snow_world",
+      "position": 2,
+      "display_code": "7-2",
+      "title": {
+        "ar": "قرية الجليد",
+        "en": "Ice Village"
+      },
+      "image": {
+        "path": "images/level-002.png"
+      },
+      "puzzles": [
+        {
+          "piece_count": 36,
+          "path": "puzzles/level-002-36.zip"
+        }
+      ]
+    }
+  ]
+}

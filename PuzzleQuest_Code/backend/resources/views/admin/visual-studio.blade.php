@@ -13,6 +13,7 @@
   <nav>
     <a href="/admin">نظرة عامة</a>
     <a class="active" href="/admin/visual-studio">🎨 إدارة اللعبة المرئية</a>
+    <a href="/admin/visual-studio/bulk">📦 Bulk Import — ChatGPT</a>
     <a href="/admin/module/2">العوالم والمراحل القديمة</a>
     <a href="/admin/module/3">حزم المراحل</a>
     <a href="/admin/module/7">اقتصاد المباني</a>
@@ -23,7 +24,7 @@
 </aside>
 <main class="workspace">
 <header class="vs-header"><div><div class="eyebrow">PUZZLEQUEST / VISUAL CONTENT STUDIO</div>
-<h1>إدارة اللعبة المرئية</h1><p>نظّم العوالم والمراحل والأصول ومشاهد القرى بدون كتابة JSON.</p></div>
+<h1>إدارة اللعبة المرئية</h1><p><a class="pill" href="/admin/visual-studio/bulk">📦 استيراد عالم كامل من ChatGPT</a></p><p>نظّم العوالم والمراحل والأصول ومشاهد القرى بدون كتابة JSON.</p></div>
 <a class="pill" href="/admin">رجوع للوحة</a></header>
 @if(session('success'))<div class="notice success">{{ session('success') }}</div>@endif
 @if($errors->any())<div class="notice error" role="alert">@foreach($errors->all() as $error)<div>{{ $error }}</div>@endforeach</div>@endif

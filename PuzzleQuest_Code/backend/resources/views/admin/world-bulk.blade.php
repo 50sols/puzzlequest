@@ -1,0 +1,39 @@
+<!doctype html><html lang="ar" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token() }}">
+<title>استيراد عالم ومراحل بالجملة — PuzzleQuest</title>
+<link rel="stylesheet" href="{{ asset('admin.css') }}">
+<link rel="stylesheet" href="{{ asset('world-bulk.css') }}?v={{ filemtime(public_path('world-bulk.css')) }}">
+</head><body class="world-bulk"><main>
+<header><a href="/admin/visual-studio?tab=worlds#worlds">← إدارة اللعبة المرئية</a>
+<h1>📦 إنشاء عالم كامل من ChatGPT — Bulk Import</h1>
+<p>ZIP واحدة تضم world.json وصورتين للعالم، وصورة لكل مرحلة، وكل حزم البازل الجاهزة. لن ننشر شيئًا تلقائيًا.</p></header>
+<section><h2>1. حمّل قالب ChatGPT المحفوظ</h2>
+<p>زوّد ChatGPT بصور العالم والمراحل وحزم البازل الفعلية. الأسئلة والقالب محفوظان في الباك إند ويمكن تنزيلهما هنا.</p>
+<p class="links"><a href="/admin/visual-studio/bulk/prompt">تعليمات وأسئلة ChatGPT</a>
+<a href="/admin/visual-studio/bulk/template">JSON Template</a></p>
+<pre>world.json
+images/cover.png
+images/background.png
+images/level-001.png
+puzzles/level-001-16.zip
+puzzles/level-001-36.zip</pre>
+<p>يجب أن تحتوي كل حزمة بازل فعلية على level.json وmanifest.json وmaster.png وقطع PNG وأقنعة SVG صحيحة.</p>
+</section>
+<section><h2>2. Verify &amp; Preview</h2>
+<form id="bulk-form" enctype="multipart/form-data">@csrf
+<label for="bulk-file">ارفع الباكدج ZIP كاملة</label>
+<input id="bulk-file" name="bundle" type="file" accept=".zip,application/zip" required>
+<p class="muted">حتى 40 مرحلة و512MB للباكدج، وقد تتطلب استضافتك تعديل PHP upload_max_filesize وpost_max_size من cPanel.</p>
+<button type="button" id="bulk-preview">🔎 فحص ومعاينة</button>
+<div id="bulk-result" role="status" aria-live="polite"></div>
+<div id="bulk-approval" hidden>
+<h2>3. استيراد المسودات</h2>
+<label for="bulk-world-confirm">اكتب ID العالم كما ظهر في نتيجة الفحص</label>
+<input id="bulk-world-confirm" autocomplete="off" spellcheck="false">
+<label class="consent"><input type="checkbox" id="bulk-draft-confirm"> أؤكد أن العالم جديد وأن الاستيراد لا ينشر أو يمنح أي مكافآت، وسأجري QA ثم الاعتماد يدويًا.</label>
+<button type="button" id="bulk-import" disabled>📥 Import All as Drafts</button>
+</div></form></section>
+<footer>Draft → Preview → QA → Explicit Publish. لا تغيير للعوالم المنشورة أو أرصدة اللاعبين.</footer>
+</main><script src="{{ asset('world-bulk.js') }}?v={{ filemtime(public_path('world-bulk.js')) }}" defer></script>
+</body></html>
