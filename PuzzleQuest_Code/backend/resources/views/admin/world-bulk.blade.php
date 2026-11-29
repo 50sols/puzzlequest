@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="{{ asset('world-bulk.css') }}?v={{ filemtime(public_path('world-bulk.css')) }}">
 </head><body class="world-bulk"><main>
 <header><a href="/admin/visual-studio?tab=worlds#worlds">← إدارة اللعبة المرئية</a>
-<h1>📦 إنشاء عالم كامل من ChatGPT — Bulk Import</h1>
+<h1>📦 إنشاء أو تحديث عالم كامل — Bulk Import</h1>
 <p>ZIP واحدة تضم world.json وصورتين للعالم، وصورة لكل مرحلة، وكل حزم البازل الجاهزة. الاستيراد كمسودات هو الافتراضي. يمكن للمالك استيراد العالم ومراحله ونشرها دفعة واحدة بعد اعتماد QA وتأكيد الهوية.</p></header>
 <section><h2>1. حمّل قالب ChatGPT المحفوظ</h2>
 <p>زوّد ChatGPT بصور العالم والمراحل وحزم البازل الفعلية. الأسئلة والقالب محفوظان في الباك إند ويمكن تنزيلهما هنا.</p>
@@ -31,7 +31,11 @@ puzzles/level-001-36.zip</pre>
 <h2>3. استيراد العالم</h2>
 <label for="bulk-world-confirm">اكتب ID العالم كما ظهر في نتيجة الفحص</label>
 <input id="bulk-world-confirm" autocomplete="off" spellcheck="false">
-<label class="consent"><input type="checkbox" id="bulk-draft-confirm"> أؤكد أن العالم جديد وأن الاستيراد لا ينشر أو يمنح أي مكافآت، وسأجري QA ثم الاعتماد يدويًا.</label>
+<div id="bulk-existing-approval" hidden>
+<p class="bulk-update-notice">⚠️ هذا العالم موجود بالفعل. يتم إضافة مراحل جديدة وتحديث الإصدارات والصور المطابقة دون حذف المراحل الأخرى أو تغيير تقدم اللاعبين.</p>
+<label class="consent"><input type="checkbox" id="bulk-update-confirm"> أوافق على تحديث العالم الموجود بالـZIP المحددة، مع الاحتفاظ بالإصدارات القديمة.</label>
+</div>
+<label class="consent"><input type="checkbox" id="bulk-draft-confirm"> أوافق على استيراد الحزم كمسودات دون نشرها أو منح مكافآت؛ سأجري QA قبل الاعتماد.</label>
 <button type="button" id="bulk-import" disabled>📥 Import All as Drafts</button>
 @if($canPublish)
 <div class="bulk-live-publish">
@@ -39,7 +43,7 @@ puzzles/level-001-36.zip</pre>
 <p>استيراد ونشر غلاف وخلفية العالم وصور مراحله، وتفعيل حزمة بازل واحدة من كل مرحلة. الحزم البديلة تبقى مسودات لأن التطبيق يدعم إصدار لعب نشطًا واحدًا للمرحلة.</p>
 <label class="consent"><input type="checkbox" id="bulk-publish-qa"> أؤكد أنني اختبرت جميع المراحل والقطع والأقنعة والصور على جهاز فعلي وأوافق على نشرها.</label>
 <label class="consent"><input type="checkbox" id="bulk-publish-confirm"> أوافق على نشر العالم الجديد ومراحله مباشرة للاعبين بعد نجاح الفحص.</label>
-<p class="muted">للمالك فقط، مع تأكيد كلمة المرور خلال آخر 10 دقائق. يتحقق السيرفر من SHA-256 والهندسة ولا يستبدل أي عالم موجود.</p>
+<p class="muted">للمالك فقط، مع تأكيد كلمة المرور خلال آخر 10 دقائق. يفحص السيرفر SHA-256 والقطع، ويحدّث فقط العالم المطابق تمامًا في ID والترتيب؛ دون استبدال أي ملفات منشورة.</p>
 <button type="button" id="bulk-publish" disabled>✅ استيراد واعتماد وتفعيل ونشر الكل بضغطة واحدة</button>
 </div>
 @endif

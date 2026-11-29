@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\{DB,File,Storage};
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
-/** Import only a new world and its unpublished, checksum-pinned drafts. */
+/** Strict identity-pinned create-or-update. Never overwrite player data or live puzzle assets. */
 final class WorldBulkImport {
     public function __construct(private SafeZip $zip,private Content $content,
         private StudioDocuments $docs,private Settings $settings) {}
@@ -128,16 +128,83 @@ final class WorldBulkImport {
         }finally{if(is_dir($stage))File::deleteDirectory($stage);}
     }
     public function preview(string $archive): array {
-        return $this->withArchive($archive,fn(array $p,string $sha)=>[
-            'sha256'=>$sha,'world'=>['id'=>$p['world']['id'],
-                'title'=>$p['world']['title'],'position'=>$p['world']['position']],
-            'levels'=>array_map(fn($l)=>['id'=>$l['id'],'title'=>$l['title'],
-                'display_code'=>$l['display_code'],'image'=>$l['image_path'],
-                'piece_counts'=>array_column($l['puzzles'],'piece_count')],$p['levels']),
-            'images'=>array_map(fn($a)=>['path'=>$a['path'],'sha256'=>$a['sha256'],
-                'bytes'=>$a['bytes']],array_values($p['images'])),
-            'notice'=>'فحص الحزمة والـSHA والهوية ناجح. فحص هندسة القطع الكامل يتم قبل الاستيراد. لا نشر تلقائي.',
-        ]);
+        return $this->withArchive($archive,function(array $p,string $sha){
+            $world=$this->existingWorld($p['world'],$p['levels']);
+            $existing=0;
+            foreach($p['levels'] as $l)
+                if(DB::table('levels')->where('id',$l['id'])->exists())$existing++;
+            return [
+                'sha256'=>$sha,'world'=>['id'=>$p['world']['id'],
+                    'title'=>$p['world']['title'],'position'=>$p['world']['position']],
+                'existing_world'=>$world!==null,'existing_levels'=>$existing,
+                'new_levels'=>count($p['levels'])-$existing,
+                'levels'=>array_map(fn($l)=>['id'=>$l['id'],'title'=>$l['title'],
+                    'display_code'=>$l['display_code'],'image'=>$l['image_path'],
+                    'piece_counts'=>array_column($l['puzzles'],'piece_count')],$p['levels']),
+                'images'=>array_map(fn($a)=>['path'=>$a['path'],'sha256'=>$a['sha256'],
+                    'bytes'=>$a['bytes']],array_values($p['images'])),
+                'notice'=>$world
+                    ?'العالم موجود: سيتم تحديث المراحل المطابقة وإضافة الناقصة دون حذف القديمة. النسخ المنشورة تظل محفوظة. فحص هندسة القطع الكامل يتم قبل الاستيراد.'
+                    :'عالم جديد: فحص SHA والهوية ناجح. فحص هندسة القطع الكامل يتم قبل الاستيراد.',
+            ];
+        });
+    }
+
+    /**
+     * Match solely by canonical world ID and position. A collision with a
+     * different world/level is never an upsert. Uploaded stages are additive;
+     * stages not present in the ZIP are deliberately left unchanged.
+     */
+    private function existingWorld(array $w,array $levels): ?object {
+        $world=DB::table('worlds')->where('id',$w['id'])->first();
+        if($world && (int)$world->position !== $w['position'])
+            $this->invalid('العالم موجود بالفعل لكن ترتيبه مختلف. لا يمكن تغيير هوية العالم عبر ZIP.');
+        if(DB::table('worlds')->where('position',$w['position'])->where('id','!=',$w['id'])->exists())
+            $this->invalid('ترتيب العالم مستخدم من عالم آخر. لا يمكن الكتابة فوقه.');
+        foreach($levels as $l){
+            $level=DB::table('levels')->where('id',$l['id'])
+                ->orWhere('display_code',$l['display_code'])->first();
+            if(!$level)continue;
+            if(!$world || $level->id!==$l['id'] || $level->world_id!==$w['id'] ||
+                $level->display_code!==$l['display_code'] ||
+                (int)$level->position!==$l['position'] ||
+                $level->previous_level_id!==$l['previous_level_id'])
+                $this->invalid('تعارض هوية مرحلة منشورة أو ترتيبها: '.$l['id'].'. يجب الحفاظ على ID والكود وربط المراحل.');
+        }
+        return $world;
+    }
+    private function art(array $data,int $actor): array {
+        $old=DB::table('studio_documents')->where('kind',$data['kind'])
+            ->where('slug',$data['slug'])->lockForUpdate()->first();
+        if(!$old)return $this->docs->create($data,$actor);
+        if($old->world_id!==($data['world_id']??null) || $old->state==='retired')
+            $this->invalid('تعذر تعديل صورة مرتبطة بعالم آخر أو مستند متقاعد.');
+        // Protect unrelated unfinished edits on already published art.
+        if($old->state==='published' && $this->docs->serialize($old)['has_pending_changes'])
+            $this->invalid('هناك تعديل غير منشور على الصور. اعتمده أو تراجع عنه قبل استيراد ZIP جديد.');
+        return $this->docs->edit($old->id,$data,(int)$old->draft_revision);
+    }
+    private function existingRevision(array $part,string $levelId,string $revision): ?array {
+        $row=DB::table('content_revisions')->where('level_id',$levelId)
+            ->where('revision',$revision)->first();
+        if(!$row)return null;
+        if(!in_array($row->state,['ready','published'],true))
+            $this->invalid('الإصدار الموجود ليس جاهزًا للتحديث.');
+        $payload=Json::read($row->payload);
+        $prefix='content/'.$levelId.'/'.$revision;
+        if(($payload['asset_prefix']??null)!==$prefix ||
+            ($payload['piece_count']??null)!==$part['piece_count'])
+            $this->invalid('تعارض نسخة البازل مع الإصدار المخزن: '.$levelId);
+        foreach(($payload['hashes']??[]) as $name=>$hash){
+            $source=$part['dir'].'/'.$name;
+            $live=public_path($prefix.'/'.$name);
+            if(!is_file($source)||!is_file($live) ||
+                !hash_equals($hash,hash_file('sha256',$source)) ||
+                !hash_equals($hash,hash_file('sha256',$live)))
+                $this->invalid('النسخة موجودة بمحتوى مختلف أو متضرر: '.$levelId);
+        }
+        if(empty($payload['hashes']))$this->invalid('بصمات الإصدار الموجود مفقودة.');
+        return ['id'=>$row->id,'level_id'=>$levelId,'state'=>$row->state];
     }
     private function saveImage(array $image,int $actor,array &$created): string {
         $bitmap=@imagecreatefromstring(file_get_contents($image['full']));
@@ -157,39 +224,38 @@ final class WorldBulkImport {
             'sha256'=>hash('sha256',$bytes),'created_by'=>$actor,'created_at'=>now()]);
         return $id;
     }
-    public function import(string $archive,string $expectedSha,int $actor,bool $publish=false): array {
-        return $this->withArchive($archive,function(array $p,string $actual)use($expectedSha,$actor,$publish){
+    public function import(string $archive,string $expectedSha,int $actor,bool $publish=false,bool $allowUpdate=false): array {
+        return $this->withArchive($archive,function(array $p,string $actual)use($expectedSha,$actor,$publish,$allowUpdate){
             if(!hash_equals($expectedSha,$actual))$this->invalid('تغيّر ZIP بعد المعاينة.');
             $w=$p['world'];$created=[];
             try{
-                return DB::transaction(function()use($p,$w,$actor,$publish,&$created){
-                    if(DB::table('worlds')->where('id',$w['id'])
-                        ->orWhere('position',$w['position'])->exists())
-                        $this->invalid('هذا العالم أو ترتيبه مستخدم بالفعل. أنشئ عالمًا جديدًا فقط.');
-                    foreach($p['levels'] as $l)
-                        if(DB::table('levels')->where('id',$l['id'])
-                            ->orWhere('display_code',$l['display_code'])->exists())
-                            $this->invalid('معرّف/كود مرحلة مستخدم: '.$l['id']);
-                    DB::table('worlds')->insert(['id'=>$w['id'],'title'=>Json::encode($w['title']),
-                        'position'=>$w['position'],'published'=>false,
-                        'created_at'=>now(),'updated_at'=>now()]);
-                    foreach($p['levels'] as $l)
+                return DB::transaction(function()use($p,$w,$actor,$publish,$allowUpdate,&$created){
+                    $existing=$this->existingWorld($w,$p['levels']);
+                    if($existing && !$allowUpdate)
+                        $this->invalid('العالم موجود بالفعل. وافق صراحة على تحديث العالم قبل استيراد المراحل.');
+                    if(!$existing)
+                        DB::table('worlds')->insert(['id'=>$w['id'],'title'=>Json::encode($w['title']),
+                            'position'=>$w['position'],'published'=>false,
+                            'created_at'=>now(),'updated_at'=>now()]);
+                    foreach($p['levels'] as $l){
+                        if(DB::table('levels')->where('id',$l['id'])->exists())continue;
                         DB::table('levels')->insert(['id'=>$l['id'],'world_id'=>$w['id'],
                             'display_code'=>$l['display_code'],'position'=>$l['position'],
                             'previous_level_id'=>$l['previous_level_id'],'title'=>Json::encode($l['title']),
                             'published'=>false,'created_at'=>now(),'updated_at'=>now()]);
+                    }
                     // All geometry and actual pixels validated before any persistent asset write.
                     foreach($p['puzzles'] as $a)
                         $this->content->validate($a['dir'],$a['meta'],$a['manifest']);
                     $media=[];
                     foreach($p['images'] as $a)$media[$a['path']]=$this->saveImage($a,$actor,$created);
-                    $worldArt=$this->docs->create(['kind'=>'world_art','slug'=>'world_'.$w['id'],
+                    $worldArt=$this->art(['kind'=>'world_art','slug'=>'world_'.$w['id'],
                         'world_id'=>$w['id'],'title'=>$w['title'],'position'=>$w['position'],
                         'payload'=>['cover_asset_id'=>$media[$w['cover_path']],
                             'background_asset_id'=>$media[$w['background_path']]]],$actor);
                     $revisions=[];$levelArt=[];$active=[];
                     foreach($p['levels'] as $l){
-                        $levelArt[]=$this->docs->create(['kind'=>'level_art',
+                        $levelArt[]=$this->art(['kind'=>'level_art',
                             'slug'=>'stage_image_'.substr(hash('sha256',$l['id']),0,32),
                             'world_id'=>$w['id'],'title'=>$l['title'],'position'=>$l['position'],
                             'payload'=>['level_id'=>$l['id'],
@@ -198,9 +264,12 @@ final class WorldBulkImport {
                             $rev=hash_file('sha256',$a['dir'].'/manifest.json').'-'.
                                 substr(hash_file('sha256',$a['dir'].'/level.json'),0,12);
                             $dest=public_path('content/'.$l['id'].'/'.$rev);
-                            if(is_dir($dest))$this->invalid('تعارض مع إصدار محفوظ.');
-                            $created[]=['dir',$dest];
-                            $result=$this->content->import($a['full']);
+                            $result=$this->existingRevision($a,$l['id'],$rev);
+                            if(!$result){
+                                if(is_dir($dest))$this->invalid('ملفات إصدار بلا سجل قاعدة بيانات: '.$l['id']);
+                                $created[]=['dir',$dest];
+                                $result=$this->content->import($a['full']);
+                            }
                             $revisions[]=['level_id'=>$l['id'],'piece_count'=>$a['piece_count'],
                                 'revision_id'=>$result['id'],'state'=>$result['state']];
                             if(!isset($active[$l['id']]))$active[$l['id']]=$result['id'];
@@ -211,19 +280,29 @@ final class WorldBulkImport {
                         // Owner consent + real-device QA attestation + recent reauth
                         // are required by the authenticated controller.
                         // A single DB transaction prevents partially visible worlds.
-                        foreach($active as $revId)$this->content->publish($revId,true);
+                        foreach($active as $revId){
+                            $revision=DB::table('content_revisions')->where('id',$revId)->first();
+                            if($revision->state==='ready')$this->content->publish($revId,true);
+                            elseif($revision->state!=='published' ||
+                                DB::table('levels')->where('id',$revision->level_id)
+                                    ->value('active_revision_id')!==$revId)
+                                $this->invalid('الإصدار المنشور قديم ولا يمكن إعادة تفعيله تلقائيًا.');
+                        }
                         foreach($levelArt as $doc)$this->docs->publish($doc['id'],$actor,(int)$doc['draft_revision']);
                         $this->docs->publish($worldArt['id'],$actor,(int)$worldArt['draft_revision']);
                         DB::table('worlds')->where('id',$w['id'])
-                            ->update(['published'=>true,'updated_at'=>now()]);
+                            ->update(['title'=>Json::encode($w['title']),'published'=>true,'updated_at'=>now()]);
+                        foreach($p['levels'] as $l)
+                            DB::table('levels')->where('id',$l['id'])
+                                ->update(['title'=>Json::encode($l['title']),'updated_at'=>now()]);
                         foreach($revisions as &$rev)
                             if($active[$rev['level_id']]===$rev['revision_id'])$rev['state']='published';
                         unset($rev);
                     }
-                    $this->settings->audit($actor,$publish?'visual.world_bulk_publish':'visual.world_bulk_import',$w['id'],
-                        ['levels'=>count($p['levels']),'revisions'=>count($revisions),'published'=>$publish]);
+                    $this->settings->audit($actor,$existing?($publish?'visual.world_bulk_update_publish':'visual.world_bulk_update_draft'):($publish?'visual.world_bulk_publish':'visual.world_bulk_import'),$w['id'],
+                        ['levels'=>count($p['levels']),'revisions'=>count($revisions),'published'=>$publish,'updated_existing'=>$existing!==null]);
                     return ['world_id'=>$w['id'],'levels'=>count($p['levels']),
-                        'revisions'=>$revisions,'published'=>$publish,
+                        'revisions'=>$revisions,'published'=>$publish,'updated_existing'=>$existing!==null,
                         'url'=>'/admin/visual-studio?tab=worlds&world='.$w['id'].'#worlds'];
                 });
             }catch(\Throwable $e){

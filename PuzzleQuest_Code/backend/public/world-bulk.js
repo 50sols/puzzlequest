@@ -5,6 +5,7 @@
   const publish=el('bulk-publish'), publishQa=el('bulk-publish-qa'), publishConfirm=el('bulk-publish-confirm');
   const output = el('bulk-result'), approval = el('bulk-approval');
   const typed = el('bulk-world-confirm'), consent = el('bulk-draft-confirm');
+  const updateBlock=el('bulk-existing-approval'), updateConsent=el('bulk-update-confirm');
   let verified = null;
   let blockedUntil = 0;
   let rateLimitTimer = null;
@@ -23,19 +24,25 @@
       ready();
     },seconds*1000+250);
   }
-  function reset() { verified = null; approval.hidden = true; install.disabled = true; if(publish)publish.disabled=true; output.replaceChildren(); }
+  function reset() {
+    verified=null;approval.hidden=true;install.disabled=true;
+    updateBlock.hidden=true;updateConsent.checked=false;
+    if(publish)publish.disabled=true;output.replaceChildren();
+  }
   function message(s, error = false) {
     const p = document.createElement('p'); p.className = error ? 'error' : 'notice';
     p.textContent = s; output.append(p);
   }
   function ready() {
-    const common=secondsRemaining()>0||!verified||typed.value.trim()!==verified.world.id;
+    const common=secondsRemaining()>0||!verified||typed.value.trim()!==verified.world.id
+      ||(verified.existing_world&&!updateConsent.checked);
     install.disabled=common||!consent.checked;
     if(publish)publish.disabled=common||!publishQa.checked||!publishConfirm.checked;
   }
   file.addEventListener('change', reset);
   typed.addEventListener('input', ready); consent.addEventListener('change', ready);
   publishQa?.addEventListener('change',ready); publishConfirm?.addEventListener('change',ready);
+  updateConsent.addEventListener('change',ready);
   async function request(mode) {
     if(secondsRemaining()>0)throw new Error('تم إيقاف الطلبات مؤقتًا لحماية السيرفر. حاول مجددًا بعد '+secondsRemaining()+' ثانية.');
     if (!file.files.length) throw new Error('اختر ملف ZIP أولًا.');
@@ -44,6 +51,7 @@
     if(mode!=='preview'){
       data.append('expected_sha256',verified.sha256);
       data.append('confirm_world_id',typed.value.trim());
+      if(verified.existing_world)data.append('update_existing',updateConsent.checked?'1':'0');
       if(mode==='import')data.append('draft_only',consent.checked?'1':'0');
       if(mode==='import_publish'){
         data.append('publish_qa',publishQa?.checked?'1':'0');
@@ -84,19 +92,24 @@
         list.append(li);
       }
       output.append(list); message('SHA-256: ' + data.sha256); message(data.notice);
+      updateBlock.hidden=!data.existing_world;
+      if(data.existing_world)
+        message('⚠️ تحديث عالم موجود: '+data.existing_levels+' مراحل مطابقة، '+data.new_levels+' مراحل جديدة.');
       approval.hidden = false; ready();
     } catch (err) { reset(); message(err.message, true); }
     finally { check.disabled = secondsRemaining()>0; }
   });
   install.addEventListener('click', async () => {
     if (install.disabled || !verified ||
-      !confirm('تأكيد: استيراد كل المراحل كمسودات فقط، دون نشر؟')) return;
+      !confirm(verified.existing_world
+        ?'تأكيد: تحديث مراحل العالم الموجود كمسودات دون تغيير البازل المنشور؟'
+        :'تأكيد: استيراد كل المراحل كمسودات فقط، دون نشر؟')) return;
     check.disabled = install.disabled = true; if(publish)publish.disabled=true;
     message('جارٍ فحص كل قطع البازل واستيراد المسودات…');
     try {
       const done = await request('import');
       verified = null; approval.hidden = true; output.replaceChildren();
-      message('✓ تم استيراد العالم ' + done.world_id + ' و' + done.levels +
+      message('✓ '+(done.updated_existing?'تم تحديث':'تم استيراد')+' العالم ' + done.world_id + ' و' + done.levels +
         ' مرحلة و' + done.revisions.length + ' حزمة بازل.');
       const link = document.createElement('a');
       link.href = done.url; link.textContent = 'افتح العالم لمراجعة الصور ونشر المراحل بعد QA';
@@ -106,13 +119,15 @@
   });
   if(publish)publish.addEventListener('click',async()=>{
     if(publish.disabled||!verified||
-       !confirm('تأكيد النشر الفوري: هل تم اختبار كافة المراحل على جهاز فعلي وتوافق على إتاحتها للاعبين؟'))return;
+       !confirm(verified.existing_world
+         ?'تأكيد: نشر إصدارات جديدة على العالم الموجود الآن؟ ستظل إصدارات اللاعبين القديمة محفوظة.'
+         :'تأكيد النشر الفوري: هل تم اختبار كافة المراحل على جهاز فعلي وتوافق على إتاحتها للاعبين؟'))return;
     check.disabled=install.disabled=publish.disabled=true;
     message('جارٍ فحص واستيراد جميع الحزم ونشر المراحل والعالم…');
     try{
       const done=await request('import_publish');
       verified=null;approval.hidden=true;output.replaceChildren();
-      message('✓ تم نشر العالم '+done.world_id+' وتفعيل '+done.levels+' مرحلة بنجاح.');
+      message('✓ '+(done.updated_existing?'تم تحديث ونشر':'تم نشر')+' العالم '+done.world_id+' وتفعيل '+done.levels+' مرحلة بنجاح.');
       const remaining=done.revisions.filter(r=>r.state!=='published').length;
       if(remaining)message('حزم الصعوبة البديلة الجاهزة للمراجعة: '+remaining);
       const link=document.createElement('a');link.href=done.url;
