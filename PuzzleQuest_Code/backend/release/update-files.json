@@ -19,7 +19,6 @@
     "app/Services/VillageRestoration.php",
     "app/Services/WorldBulkImport.php",
     "config/puzzlequest.php",
-    "database/seeders/DatabaseSeeder.php",
     "public/visual-studio.css",
     "public/visual-studio.js",
     "public/world-bulk.css",
@@ -34,5 +33,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "v1.0.11→v1.0.12: independently selectable published worlds, remove earlier-world completion gate in Laravel, preserve only same-world stage progression, align player world cards and owner-locked launch rules. Reset seed stage prerequisites at world boundaries. No migration or dependencies change. Existing progress/rewards and immutable content untouched; trusted signing and cPanel staging required."
+  "notes": "v1.0.11→v1.0.12: independently selectable published worlds, remove earlier-world completion gate in Laravel, preserve only same-world stage progression, align player world cards and owner-locked launch rules. Seed stage prerequisites are reset for future Setup ZIP builds only; updater deliberately excludes database/seeders, preserving existing production records. No migration or dependencies change. Existing progress/rewards and immutable content untouched; trusted signing and cPanel staging required."
 }

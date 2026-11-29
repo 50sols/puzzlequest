@@ -9,7 +9,7 @@
 - Levels within one world can still unlock sequentially by **one confirmed star** on their preceding level in that **same world**. A stale cross-world pointer on a world-first level does not block access; broken/missing prerequisites and cross-world pointers on later stages fail closed.
 - A published metadata-only world can be opened for preview, but no puzzle starts until the level has an immutable published revision.
 - Flutter world cards no longer mention “Complete all levels in the previous world” or show a lock on independently published worlds; a non-published world remains locked.
-- Seed data resets `previous_level_id` at every world boundary; product rules document the new owner override without altering existing player data.
+- Fresh Setup ZIP seeding resets `previous_level_id` at every world boundary; the Admin Update ZIP never ships seeders or edits existing stage/player rows. Product rules document the owner override.
 
 ## Compatibility and delivery
 

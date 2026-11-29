@@ -132,7 +132,7 @@ jobs:
                   assert 'resources/views/admin/visual-studio.blade.php' in manifest['files']
                   assert 'app/Http/Controllers/VisualStudioController.php' in manifest['files']
                   assert 'app/Services/WorldBulkImport.php' in manifest['files']
-                  assert 'database/seeders/DatabaseSeeder.php' in manifest['files']
+                  assert 'database/seeders/DatabaseSeeder.php' not in manifest['files']
                   assert 'resources/product/APPROVED_PRODUCT_RULES.json' in manifest['files']
                   assert 'app/Providers/AppServiceProvider.php' in manifest['files']
                   assert 'public/world-bulk.js' in manifest['files']
