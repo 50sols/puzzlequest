@@ -728,6 +728,42 @@ final class VisualStudioTest extends TestCase {
         }
     }
 
+
+    public function test_publish_queue_uses_pinned_level_and_count_and_safe_error_redirect(): void {
+        $this->signIn();
+        $revisionId=(string)Str::uuid();
+        $levelId='green_valley_house_001';
+        DB::table('content_revisions')->insert([
+            'id'=>$revisionId,'level_id'=>$levelId,'revision'=>'queue-publish-36',
+            'state'=>'ready','payload'=>Json::encode(['piece_count'=>36]),
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $html=$this->get('/admin/visual-studio?tab=publish')->assertOk()->getContent();
+        $needle='name="id" value="'.$revisionId.'"';
+        $start=strpos($html,$needle);
+        $this->assertNotFalse($start,'New ready revision must appear in publish queue');
+        $form=substr($html,$start,650);
+        $this->assertStringContainsString('name="expected_level_id" value="'.$levelId.'"',$form);
+        $this->assertStringContainsString('name="expected_piece_count" value="36"',$form);
+
+        // Even an incorrect browser referrer pointing at a bundled preview
+        // cannot divert a failed publish response to a raw image.
+        $this->withHeader('Referer','https://puzzlequest.50sols.com/admin/visual-studio/bundled?asset=bundled%2Fdesign%2Fart%2Fbuildings%2Fstages%2Fwindmill_stage_1.png')
+            ->post('/admin/visual-studio',[
+                'action'=>'content_publish','id'=>$revisionId,'device_qa'=>1,
+            ])->assertRedirect('/admin/visual-studio?tab=levels#levels')
+              ->assertSessionHasErrors(['expected_level_id','expected_piece_count']);
+        $this->assertDatabaseHas('content_revisions',['id'=>$revisionId,'state'=>'ready']);
+    }
+
+    public function test_navigating_to_bundled_image_document_returns_to_editor_not_raw_art(): void {
+        $this->signIn();
+        $this->get('/admin/visual-studio/bundled?asset=bundled%2Fdesign%2Fart%2Fbuildings%2Fstages%2Fwindmill_stage_1.png',
+            ['Sec-Fetch-Dest'=>'document'])
+            ->assertRedirect('/admin/visual-studio?tab=publish#publish')
+            ->assertSessionHasErrors('preview');
+    }
+
     public function test_content_probe_rejects_invalid_json_and_unknown_world(): void {
         $this->signIn();
         $bad=UploadedFile::fake()->createWithContent('bad.zip','not really a ZIP');

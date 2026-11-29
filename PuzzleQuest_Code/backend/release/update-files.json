@@ -1,6 +1,6 @@
 {
-  "from_version": "1.0.9",
-  "version": "1.0.10",
+  "from_version": "1.0.10",
+  "version": "1.0.11",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
@@ -32,5 +32,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "v1.0.9→v1.0.10: fix 429 Too Many Attempts in world Bulk Import by separating preview (12/min) from import (3/min) quotas per authenticated admin, preserving request limits; 429 UI explains Retry-After seconds without automatic retry. No database schema/Composer change, no live state or content publication. Requires trusted Ed25519 signature and staging verification."
+  "notes": "v1.0.10→v1.0.11: fix quick publish form missing level identity/piece count; route browser validation failures to editor rather than raw image preview URLs; protect bundled-art top-level navigation. No migrations, Composer or live asset changes. Trusted Ed25519 signing, staging and backup gates required."
 }

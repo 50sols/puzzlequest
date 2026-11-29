@@ -609,7 +609,23 @@ final class VisualStudioController extends Controller {
             }
             $this->settings->audit((int)$actor->id,'visual.'.$action,$subject);
             return redirect($redirect)->with('success',$success)->with('visual_selected',$subject);
-        }catch(ValidationException $e){throw $e;}
+        }catch(ValidationException $e){
+            // Laravel's generic "back()" can land on an authenticated image
+            // preview URL when that was the browser's last navigation.
+            // Publish errors must return to an editor, never to raw assets.
+            if($r->expectsJson())throw $e;
+            $tab=match($action){
+                'world_save','world_launch','world_visibility'=>'worlds',
+                'level_save','level_image_save','level_unpublish',
+                'content_probe','content_upload','content_delete','content_publish'=>'levels',
+                'document_save'=>in_array($r->input('kind'),['village_scene','village_item'],true)
+                    ?'villages':'publish',
+                default=>'publish',
+            };
+            return redirect('/admin/visual-studio?tab='.$tab.'#'.$tab)
+                ->withErrors($e->errors())
+                ->withInput($r->except(['_token','password','archive','image']));
+        }
     }
 
     /** A launch requires a registered first stage, never a synthetic unlock. */
@@ -670,6 +686,13 @@ final class VisualStudioController extends Controller {
         $this->actor($r);
         $asset=$r->query('asset');
         abort_unless(is_string($asset)&&strlen($asset)<=180,404);
+        // Image URLs are preview resources, never a publish destination.
+        // Keep <img> requests intact; redirect accidental top-level visits.
+        if($r->header('Sec-Fetch-Dest')==='document'){
+            return redirect('/admin/visual-studio?tab=publish#publish')->withErrors([
+                'preview'=>'هذه معاينة صورة فقط، وليست نتيجة نشر. راجع رسالة نجاح النشر داخل لوحة الإدارة.',
+            ]);
+        }
         $path=app(BundledArt::class)->verifiedPath($asset);
         $row=app(BundledArt::class)->record($asset);
         abort_unless($path&&$row,404);

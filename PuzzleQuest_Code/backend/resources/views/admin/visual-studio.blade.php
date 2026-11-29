@@ -589,6 +589,8 @@
         <form method="post" action="/admin/visual-studio" data-confirm="تأكيد النشر بعد QA الفعلي؟">
         @csrf<input type="hidden" name="action" value="content_publish">
         <input type="hidden" name="id" value="{{ $rev->id }}">
+        <input type="hidden" name="expected_level_id" value="{{ $rev->level_id }}">
+        <input type="hidden" name="expected_piece_count" value="{{ (int) (\App\Support\Json::read($rev->payload)['piece_count'] ?? 0) }}">
         <label class="check"><input type="checkbox" name="device_qa" value="1" required> تم الاختبار على الجهاز</label>
         <button>نشر هذه المرحلة</button></form>
       </article>
