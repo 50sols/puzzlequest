@@ -46,6 +46,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   int _seenRecoveryEpoch=0;
   bool _lifecyclePaused=false,_watchingAd=false;
   bool _pendingSave=false,_restoringPreview=false;
+  double _loadProgress=0;
+  String _loadStage='Preparing puzzle';
+  void _reportLoading(double value, String stage) {
+    if (!mounted) return;
+    setState(() { _loadProgress=value.clamp(0.0,1.0); _loadStage=stage; });
+  }
   bool _loading=true,_paused=false,_submitting=false,_finished=false,_offlineTicket=false,_practice=false,_exiting=false,_localComplete=false,_syncPending=false;
   String? _error;
   int _elapsed=0;
@@ -93,14 +99,20 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
 
   Future<void> _initialize() async {
     try{
+      _reportLoading(0.02, 'Loading level information');
       final manifest=await _content.manifest(widget.level);
+      _reportLoading(0.08, 'Preparing puzzle pieces');
       if(!manifest.valid||manifest.pieces.length!=widget.level.pieceCount)throw StateError('Invalid puzzle geometry');
       final images=<String,Uint8List>{};
       for(final piece in manifest.pieces){
         images[piece.id]=await _content.bytes(widget.level,piece.imagePath,
           bundledPath:widget.level.downloadable?null:widget.level.bundledPiece(piece));
+        _reportLoading(0.08+0.72*images.length/manifest.pieces.length,
+          'Loading pieces (${images.length}/${manifest.pieces.length})');
       }
+      _reportLoading(0.82, 'Loading completed image');
       final master=await _content.master(widget.level);
+      _reportLoading(0.90, 'Restoring your puzzle');
       // Restore an active server-authorized attempt; never mint a new attempt
       // on app restart when a resumable one already exists.
       final prefs=await SharedPreferences.getInstance();
@@ -153,6 +165,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       journal.placed.addAll(arr(activeAttempt['placed_piece_ids']).map((e)=>'$e'));
       // Mount the Flame widget before restoring sprites. Waiting for add()
       // here blocks startup because the game has no mounted component tree.
+      _reportLoading(0.97, 'Preparing game board');
       final game=PuzzleBoardGame(manifest,images,restoredPieces:
         manifest.pieces.where((p)=>journal.placed.contains(p.id)).toList());
       if(!mounted)return;
@@ -160,7 +173,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _manifest=manifest;_pieceImages=images;_master=master;
         _attemptId=id;_journal=journal;_board=game;
         if(!widget.practice)widget.session.registerGameplayAttempt(id);
-        _loading=false;_elapsed=math.max(number(activeAttempt['elapsed_ms']),journal.elapsedMs);
+        _loading=false;_loadProgress=1;_elapsed=math.max(number(activeAttempt['elapsed_ms']),journal.elapsedMs);
         _offlineTicket=activeAttempt['offline']==true;
         _practice=widget.practice;
         _pendingSave=journal.events.isNotEmpty && activeAttempt['offline']!=true && !_practice;
@@ -415,7 +428,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     if(!mounted)return;
     setState((){
-      _loading=true;_error=null;_board=null;_journal=null;_attemptId=null;
+      _loading=true;_loadProgress=0;_loadStage='Preparing puzzle';_error=null;_board=null;_journal=null;_attemptId=null;
       _master=null;_manifest=null;_pieceImages={};_selected=null;_hintPieceId=null;
       _trayOrder=[];_elapsed=0;
       _finished=false;_paused=false;_exiting=false;_localComplete=false;_syncPending=false;_pendingSave=false;
@@ -536,7 +549,26 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   @override
   Widget build(BuildContext context){
     final s=widget.session;
-    if(_loading) {return const Center(child:CircularProgressIndicator());}
+    if(_loading) {return Center(child:ConstrainedBox(
+      constraints:const BoxConstraints(maxWidth:340),
+      child:Padding(padding:const EdgeInsets.symmetric(horizontal:24),child:Column(
+        mainAxisSize:MainAxisSize.min,children:[
+          const Icon(Icons.extension_rounded,size:56,color:PQColors.gold),
+          const SizedBox(height:20),
+          Text(s.tr('بنجهّز البازل ليك…','Preparing your puzzle…'),
+            textAlign:TextAlign.center,style:Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height:12),
+          ClipRRect(borderRadius:BorderRadius.circular(12),child:LinearProgressIndicator(
+            value:_loadProgress,minHeight:9,color:PQColors.gold)),
+          const SizedBox(height:10),
+          Text('${(_loadProgress*100).round()}%',
+            style:Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height:6),
+          Text(_loadStage,textAlign:TextAlign.center,
+            style:Theme.of(context).textTheme.bodySmall),
+        ]),
+      ),
+    ));}
     if(_error!=null) {return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
       Text(_error!,textAlign:TextAlign.center),
       const SizedBox(height:16),FilledButton(onPressed:widget.onExit,child:Text(s.tr('العودة','Back'))),
