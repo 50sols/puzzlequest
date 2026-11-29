@@ -553,6 +553,33 @@
   E('scene-preview-mode').addEventListener('change',showCompare);
   if(comparable.length){compare.value=comparable[0].id;showCompare();}
   let activeScene=null,placed=[],selection=null;
+  // Only a server-saved draft revision can be published. Editing the stage
+  // geometry, photos or metadata immediately invalidates the local approval
+  // button until Save Draft reloads the new immutable draft revision.
+  let sceneDirty=false;
+  const refreshVillagePublish=()=>{
+    const saved=Boolean(activeScene?.id&&activeScene?.state!=='retired');
+    const alreadyLive=saved&&activeScene.live_revision>0&&!activeScene.has_pending_changes;
+    E('village-publish-id').value=saved?activeScene.id:'';
+    E('village-publish-revision').value=saved?String(activeScene.draft_revision):'';
+    E('village-publish-button').disabled=!saved||sceneDirty||alreadyLive;
+    const message=!saved
+      ?'احفظ مسودة القرية أولًا لتظهر إمكانية اعتمادها ونشرها.'
+      :sceneDirty
+        ?'⚠️ عندك تغييرات لم تُحفظ. احفظ المسودة أولًا ثم راجعها قبل النشر.'
+        :alreadyLive
+          ?'✅ هذه المسودة منشورة بالفعل (الإصدار '+activeScene.live_revision+').'
+          :'المسودة '+activeScene.draft_revision+
+            ' محفوظة — المنشور '+activeScene.live_revision+'. راجع الحدود واضغط اعتماد ونشر.';
+    E('village-publish-state').textContent=message;
+  };
+  const markSceneDirty=()=>{
+    if(!sceneDirty){
+      sceneDirty=true;
+      E('village-publish-qa').checked=false;
+      refreshVillagePublish();
+    }
+  };
   const limit=(x,min,max)=>Math.min(max,Math.max(min,Number.isFinite(x)?x:min));
   const selected=()=>placed.find(o=>o.id===selection);
 
@@ -650,6 +677,7 @@
       ],
     };
     zones.push(zone);selectedZone=zone.id;
+    markSceneDirty();
     const range=E('scene-preview-progress');
     range.max=String(zones.length);
     drawRestoration();
@@ -748,6 +776,7 @@
     }
   };
   const setSceneMode=mode=>{
+    if(sceneMode!==mode)markSceneDirty();
     sceneMode=mode;sceneModeUpdate();draw();sceneStages();
   };
 
@@ -799,6 +828,7 @@
           o.x=Math.round(limit((e.clientX-rect.left)/rect.width,0,1)*1000)/1000;
           o.y=Math.round(limit((e.clientY-rect.top)/rect.height,0,1)*1000)/1000;
           div.style.left=(o.x*100)+'%';div.style.top=(o.y*100)+'%';sync();showInspector();
+          markSceneDirty();
         };
         div.addEventListener('pointermove',move);
         const end=()=>{div.removeEventListener('pointermove',move);draw();};
@@ -840,7 +870,11 @@
     E('scene-preview-progress').value='0';
     sceneModeUpdate();
     sceneStages();
-    sceneSelect.value=d?.id||'';draw();
+    sceneSelect.value=d?.id||'';
+    sceneDirty=false;
+    E('village-publish-qa').checked=false;
+    refreshVillagePublish();
+    draw();
   };
   const addObject=id=>{
     if(!media.some(x=>x.id===id))return;
@@ -849,7 +883,7 @@
     if(!E('scene-en').value)E('scene-en').value='New Village';
     const o={id:'obj_'+Math.random().toString(36).slice(2,11),asset_id:id,
       x:.5,y:.5,scale:1,z:0,building_id:null,stage:0};
-    placed.push(o);selection=o.id;draw();tab('villages');
+    placed.push(o);selection=o.id;markSceneDirty();draw();tab('villages');
   };
   sceneSelect.addEventListener('change',()=>openScene(scenes.find(d=>d.id===sceneSelect.value)||null));
   E('new-village').addEventListener('click',()=>{openScene(null);E('scene-slug').focus();});
@@ -926,6 +960,7 @@
     const zone=zones.find(z=>z.id===zoneDrag.zoneId);
     if(!zone)return;
     const p=normalizedEvent(e);
+    zoneDrag.moved=true;
     if(zoneDrag.kind==='vertex')zone.polygon[zoneDrag.vertex]=[p[0],p[1]];
     else{
       const x=p[0]-zoneDrag.last[0],y=p[1]-zoneDrag.last[1];
@@ -939,12 +974,18 @@
     }
     drawRestoration();sync();
   });
-  const finishZoneDrag=()=>{if(zoneDrag){zoneDrag=null;drawRestoration();sync();}};
+  const finishZoneDrag=()=>{
+    if(zoneDrag){
+      if(zoneDrag.moved)markSceneDirty();
+      zoneDrag=null;drawRestoration();sync();
+    }
+  };
   canvas.addEventListener('pointerup',finishZoneDrag);
   canvas.addEventListener('pointercancel',finishZoneDrag);
   E('zone-remove').addEventListener('click',()=>{
     if(!selectedZone)return;
     zones=zones.filter(z=>z.id!==selectedZone);selectedZone=null;
+    markSceneDirty();
     sceneStages();drawRestoration();sync();
   });
   E('zone-add-vertex').addEventListener('click',()=>{
@@ -957,7 +998,18 @@
     });
     const a=z.polygon[best],b=z.polygon[(best+1)%z.polygon.length];
     z.polygon.splice(best+1,0,[(a[0]+b[0])/2,(a[1]+b[1])/2]);
+    markSceneDirty();
     drawRestoration();sync();
+  });
+  E('village-form').addEventListener('input',markSceneDirty);
+  E('village-form').addEventListener('change',markSceneDirty);
+  E('village-publish-form').addEventListener('submit',e=>{
+    if(!activeScene?.id||sceneDirty||
+       E('village-publish-id').value!==activeScene.id||
+       E('village-publish-revision').value!==String(activeScene.draft_revision)){
+      e.preventDefault();
+      E('village-publish-state').textContent='احفظ المسودة أولًا ثم أعد مراجعة واعتماد الإصدار المحفوظ.';
+    }
   });
   E('village-form').addEventListener('submit',e=>{
     if(sceneMode==='restoration_map'&&!canUsePanorama()){
@@ -974,12 +1026,12 @@
       o.z=limit(Number(E('object-z').value),-100,100);
       o.x=limit(Number(E('object-x').value)/100,0,1);
       o.y=limit(Number(E('object-y').value)/100,0,1);
-      draw();
+      markSceneDirty();draw();
     });
   }
   E('remove-object').addEventListener('click',()=>{
     if(!selected())return;
-    placed=placed.filter(o=>o.id!==selection);selection=null;draw();
+    placed=placed.filter(o=>o.id!==selection);selection=null;markSceneDirty();draw();
   });
   fillSceneSelect();
   openScene(scenes.find(d=>d.id===deepLink.get('village'))||
