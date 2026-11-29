@@ -653,13 +653,26 @@ class _ScreenPageState extends State<ScreenPage> {
       ('snow_land', 'snow_land', s.tr('أرض الثلج', 'Snow Land'), const Color(0xFF8FBFFF)),
       ('desert_ruins', 'desert_city', s.tr('أطلال الصحراء', 'Desert Ruins'), const Color(0xFFF7AA70)),
     ];
-    // Keep the legacy three placeholders, but add any truly published world
-    // delivered through the authenticated server catalog; never hardcode new IDs.
-    final cards = [
-      ...defaults,
-      for(final id in catalog.keys)
-        if(id is String && catalog[id]?['published']==true &&
-           !defaults.any((row)=>row.$1==id))
+    // Use the authoritative server order for worlds including newly
+    // published ones. Legacy placeholders remain visible while locked, and
+    // offline/bundled catalogs continue to show the original three worlds.
+    final ordered=s.worlds.map(obj).toList()
+      ..sort((a,b)=>number(a['position']).compareTo(number(b['position']));
+    final ids=ordered.isEmpty
+      ?defaults.map((d)=>d.$1).toList()
+      :<String>[
+          for(final world in ordered)
+            if(world['id'] is String && (world['published']==true||
+              defaults.any((d)=>d.$1==world['id'])))
+              world['id'] as String,
+          for(final d in defaults)
+            if(!ordered.any((w)=>w['id']==d.$1))d.$1,
+        ];
+    final cards=[
+      for(final id in ids)
+        if(defaults.any((d)=>d.$1==id))
+          defaults.firstWhere((d)=>d.$1==id)
+        else
           (id,'floating_island',
             localized(obj(catalog[id])['title'],s.arabic),PQColors.purple),
     ];
