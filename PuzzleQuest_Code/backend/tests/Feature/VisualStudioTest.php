@@ -277,7 +277,7 @@ final class VisualStudioTest extends TestCase {
         $this->post('/admin/visual-studio',[
             'action'=>'world_save','id'=>'hidden_world',
             'title_ar'=>'عالم خفي','title_en'=>'Hidden World','position'=>19,
-        ])->assertRedirect('/admin/visual-studio');
+        ])->assertRedirect('/admin/visual-studio?tab=worlds&world=hidden_world#worlds');
         $this->post('/admin/visual-studio',[
             'action'=>'world_visibility','id'=>'hidden_world',
             'published'=>1,'content_qa_approved'=>1,
