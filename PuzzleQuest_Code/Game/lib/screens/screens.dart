@@ -681,6 +681,9 @@ class _ScreenPageState extends State<ScreenPage> {
     final levels = s.levels.where((level) => level.worldId == worldId && level.published).toList();
     final published = world == null ? worldId == 'green_valley' : world['published'] == true;
     final available = published && levels.any((level) => level.unlocked);
+    // An approved metadata-only world is open for browsing, not for play.
+    final previewOnly=published&&levels.isEmpty;
+    final visibleOpen=available||previewOnly;
     final title = world == null ? fallback : localized(world['title'], s.arabic);
     final first=obj(world?['first_level']);
     final firstTitle=first.isEmpty?'':localized(first['title'],s.arabic);
@@ -692,17 +695,17 @@ class _ScreenPageState extends State<ScreenPage> {
         :s.tr('يفتح بعد نشر المحتوى وإكمال العالم السابق',
             'Unlocks when published and after completing the previous world');
     return Container(
-      decoration: PQWorldCardLighting.outer(accent, available: available),
+      decoration: PQWorldCardLighting.outer(accent, available: visibleOpen),
       child: Material(
         shape: RoundedRectangleBorder(borderRadius: PQWorldCardLighting.radius,
-          side: PQWorldCardLighting.rim(accent, available: available)),
+          side: PQWorldCardLighting.rim(accent, available: visibleOpen)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: available ? () => _navigate(4, {'world': worldId}) : null,
+          onTap: visibleOpen ? () => _navigate(4, {'world': worldId}) : null,
           child: Stack(children: [
             Positioned.fill(child: ColorFiltered(
               colorFilter:ColorFilter.mode(
-                PQWorldCardLighting.artworkTint(available: available)??Colors.white,
+                PQWorldCardLighting.artworkTint(available: visibleOpen)??Colors.white,
                 BlendMode.modulate),
               child:_verifiedStudioArtwork(
                 (_publishedWorldArt(worldId)['cover_asset_id']??'').toString(),
@@ -711,17 +714,17 @@ class _ScreenPageState extends State<ScreenPage> {
                 fit:BoxFit.cover))),
             Positioned.fill(child: IgnorePointer(child: DecoratedBox(
               decoration: BoxDecoration(
-                gradient: PQWorldCardLighting.scrim(available: available)),
+                gradient: PQWorldCardLighting.scrim(available: visibleOpen)),
             ))),
-            ConstrainedBox(constraints: BoxConstraints(minHeight: available ? 172 : 146),
+            ConstrainedBox(constraints: BoxConstraints(minHeight: visibleOpen ? 172 : 146),
               child: Align(alignment: Alignment.bottomCenter,
                 child: Padding(padding: const EdgeInsets.all(16),
                   child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
                     Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min, children: [
                         Text(title, style: TextStyle(fontSize: 23, fontWeight: FontWeight.bold,
-                          color: available ? PQColors.white : PQColors.muted,
-                          shadows: available ? const [
+                          color: visibleOpen ? PQColors.white : PQColors.muted,
+                          shadows: visibleOpen ? const [
                             Shadow(color: Color(0xFF422164), blurRadius: 7),
                             Shadow(color: Color(0xAAFFBB31), blurRadius: 12),
                           ] : const [])),
@@ -729,7 +732,7 @@ class _ScreenPageState extends State<ScreenPage> {
                           _worldStars(levels)
                         else Text(requirement),
                       ])),
-                    if (!available) Padding(
+                    if (!visibleOpen) Padding(
                       padding: const EdgeInsetsDirectional.only(start: 10),
                       child: CircleAvatar(radius: 23, backgroundColor: const Color(0xC0131030),
                         child: Image.asset('assets/design/ui/icons/lock.png',
@@ -781,7 +784,26 @@ class _ScreenPageState extends State<ScreenPage> {
 
   Widget _levels() {
     final levels = s.levels.where((level) => level.worldId == _levelWorldId && level.published).toList();
-    if (levels.isEmpty) return PQEmpty(text: s.tr('لا يوجد محتوى منشور', 'No published content'));
+    if(levels.isEmpty){
+      final world=s.worlds.map(obj).where((row)=>row['id']==_levelWorldId).toList();
+      final first=world.isNotEmpty?obj(world.first['first_level']):<String,dynamic>{};
+      final name=first.isEmpty?'':localized(first['title'],s.arabic);
+      final description=s.tr(
+        'العالم مفتوح للعرض. المرحلة الأولى: ${first['display_code']??'—'} · $name. '
+        'ستصبح متاحة للعب بعد اعتماد حزمة البازل من لوحة الإدارة.',
+        'World is open for preview. First stage: ${first['display_code']??'—'} · $name. '
+        'Puzzle play becomes available only after an approved puzzle ZIP is published.');
+      return Stack(children:[
+        Positioned.fill(child:_verifiedStudioArtwork(
+          (_publishedWorldArt(_levelWorldId)['background_asset_id']??'').toString(),
+          fallback:Image.asset('assets/design/art/worlds/floating_island.png',
+            fit:BoxFit.cover),fit:BoxFit.cover)),
+        Positioned.fill(child:ColoredBox(color:PQColors.background.withValues(alpha:.74))),
+        Center(child:Padding(padding:const EdgeInsets.all(24),
+          child:Text(description,textAlign:TextAlign.center,
+            style:Theme.of(context).textTheme.titleMedium))),
+      ]);
+    }
     const perPage = 16;
     final pages = (levels.length / perPage).ceil();
     final page = math.min(_levelPage, pages - 1);
