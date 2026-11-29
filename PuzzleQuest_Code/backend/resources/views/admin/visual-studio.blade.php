@@ -253,6 +253,31 @@
   </section>
 </div>
 
+<section aria-label="صور منتجات المتجر">
+  <h2>صور المتجر — Shop Product Artwork</h2>
+  <p>اختر صورة مرفوعة من المكتبة لكل منتج. الأسعار والمكافآت لا تتغير، والصور تُعرض للاعب مع SHA-256.</p>
+  @foreach($offers as $offer)
+    <form method="post" action="/admin/visual-studio" class="form-grid">
+      @csrf
+      <input type="hidden" name="action" value="shop_art_save">
+      <input type="hidden" name="offer_id" value="{{ $offer['id'] }}">
+      <label>{{ $offer['id'] }}
+        <select name="media_id">
+          <option value="">الصورة الافتراضية</option>
+          @foreach($media as $asset)
+            @if(\\Illuminate\\Support\\Str::isUuid($asset->id))
+              <option value="{{ $asset->id }}" @selected(($shopArt[$offer['id']]??'')===$asset->id)>
+                {{ $asset->label_ar ?: $asset->label_en ?: $asset->id }}
+              </option>
+            @endif
+          @endforeach
+        </select>
+      </label>
+      <button type="submit">حفظ صورة المنتج</button>
+    </form>
+  @endforeach
+</section>
+
 <div class="vs-pane" id="pane-villages">
   <div class="vs-split vs-village-top">
     <section><h2>القرى المتعددة</h2>
