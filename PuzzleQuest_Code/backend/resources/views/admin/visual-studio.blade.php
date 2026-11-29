@@ -361,6 +361,7 @@
           <img id="village-base-image" class="vs-panorama-base" alt="خلفية القرية المطفية بكامل أبعادها" draggable="false">
           <div class="vs-grid-overlay" aria-hidden="true"></div>
           <div id="village-objects"></div>
+          <div id="village-bright-layers" aria-hidden="true"></div>
           <svg id="village-restoration-overlay" class="vs-restoration-overlay" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-label="مناطق ترميم المباني"></svg>
           <div id="village-canvas-empty" class="vs-canvas-empty">اختر صورة القرية المطفية من الأعلى لبدء تحديد المباني</div>
         </div>
