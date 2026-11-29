@@ -142,6 +142,76 @@
     b.addEventListener('click',onClick);return b;
   };
   let chosenWorld=null,chosenLevel=null,selectedRevision=null;
+  let worldInfoDirty=false,worldArtDirty=false,starterDirty=false;
+
+  // The activation request pins exactly the saved world-art draft and first
+  // stage. Local edits cannot be smuggled into a published revision.
+  const worldStarter=worldId=>levels.find(l=>l.world_id===worldId&&
+    Number(l.position)===1&&!l.previous_level_id);
+  const worldArtwork=worldId=>docs.find(d=>d.kind==='world_art'&&d.world_id===worldId);
+  const setWorldWorkflow=()=>{
+    const w=chosenWorld,first=w?worldStarter(w.id):null;
+    const art=w?worldArtwork(w.id):null;
+    E('starter-world-id').value=w?.id||'';
+    E('world-starter-save').disabled=!w;
+    E('world-add-levels-link').href=w
+      ?'/admin/visual-studio?tab=levels&world='+encodeURIComponent(w.id)+'#levels'
+      :'/admin/visual-studio?tab=levels#levels';
+    const id=E('starter-level-id'),code=E('starter-level-code');
+    id.value=first?.id||(w?'level_001_'+w.id:'');
+    code.value=first?.display_code||(w?String(w.position)+'-1':'');
+    id.readOnly=Boolean(first);
+    code.readOnly=Boolean(first);
+    E('starter-level-ar').value=first?.title?.ar||'';
+    E('starter-level-en').value=first?.title?.en||'';
+    E('world-starter-state').textContent=first
+      ?'✓ المرحلة الأولى مسجلة: '+first.display_code+
+        (first.published?' · حزمة البازل منشورة':' · حزمة البازل لم تُنشر بعد')
+      :'اختر اسمًا وكودًا للمرحلة الأولى واحفظهما لتتمكن من فتح العالم.';
+    E('world-launch-id').value=w?.id||'';
+    E('world-launch-first-level').value=first?.id||'';
+    E('world-launch-art-id').value=art?.id||'';
+    E('world-launch-art-revision').value=art?String(art.draft_revision):'';
+    const payload=art?.draft_payload||{};
+    const artReady=Boolean(art&&art.state!=='retired'&&
+      payload.cover_asset_id&&payload.background_asset_id);
+    const pending=Boolean(art?.has_pending_changes||!art?.live_revision);
+    const alreadyLive=Boolean(w?.published&&art?.state==='published'&&!pending);
+    const changed=worldInfoDirty||worldArtDirty||starterDirty;
+    E('world-launch-button').disabled=!w||!first||!artReady||changed||alreadyLive;
+    E('world-launch-status').textContent=!w
+      ?'احفظ بيانات العالم أولًا.'
+      :changed
+        ?'⚠️ هناك تغييرات لم تُحفظ. احفظ اسم العالم والمرحلة والصورتين قبل الاعتماد.'
+        :!first
+          ?'سجّل اسم وكود المرحلة الأولى (ترتيب 1) أولًا.'
+          :!artReady
+            ?'احفظ مسودة الغلاف والخلفية أولًا. يجب اختيار الصورتين معًا.'
+            :alreadyLive
+              ?'✅ العالم وصورتاه منشوران بالفعل. يمكنك إضافة باقي المراحل من تبويب المراحل.'
+              :first.published
+                ?'✓ جاهز للاعتماد والنشر: المرحلة الأولى وحزمتها منشورتان.'
+                :'✓ جاهز لإظهار العالم في التطبيق. المرحلة الأولى ستظل غير قابلة للعب حتى نشر ZIP البازل.';
+    if(changed||!w||!first||!artReady){
+      E('world-launch-qa').checked=false;
+      E('world-launch-metadata').checked=false;
+    }
+  };
+  const worldEdited=()=>{
+    worldInfoDirty=Boolean(chosenWorld);
+    E('world-launch-qa').checked=false;
+    setWorldWorkflow();
+  };
+  const artEdited=()=>{
+    worldArtDirty=true;
+    E('world-launch-qa').checked=false;
+    setWorldWorkflow();
+  };
+  const starterEdited=()=>{
+    starterDirty=true;
+    E('world-launch-qa').checked=false;
+    setWorldWorkflow();
+  };
   const selectWorldImage=(field,id)=>{
     const select=E(field);
     // Keep a previously saved asset ID even if its release file is missing.
@@ -182,7 +252,7 @@
     E('visibility-world-id').value=w.id;
     E('visibility-world-status').value=w.published?'1':'0';
     E('world-visibility-form').querySelector('button').disabled=false;
-    const art=docs.find(d=>d.kind==='world_art'&&d.world_id===w.id);
+    const art=worldArtwork(w.id);
     E('art-doc-id').value=art?.id||'';E('art-revision').value=art?.draft_revision||1;
     E('art-slug').value=art?.slug||('world_'+w.id).slice(0,80);
     E('art-world').value=w.id;E('art-ar').value=w.title?.ar||w.id;
@@ -209,6 +279,8 @@
     const url=new URL(location.href);
     url.searchParams.set('world',w.id);
     history.replaceState(null,'',url.pathname+url.search+url.hash);
+    worldInfoDirty=false;worldArtDirty=false;starterDirty=false;
+    setWorldWorkflow();
     paintArt();worldsList();
   };
   E('new-world').addEventListener('click',()=>{
@@ -224,10 +296,57 @@
     E('world-art-form').querySelector('button[type="submit"],button:not([type])').disabled=true;
     const url=new URL(location.href);url.searchParams.delete('world');
     history.replaceState(null,'',url.pathname+url.search+url.hash);
+    worldInfoDirty=false;worldArtDirty=false;starterDirty=false;
+    setWorldWorkflow();
     paintArt();worldsList();E('world-id').focus();
   });
-  E('art-cover').addEventListener('change',paintArt);
-  E('art-background').addEventListener('change',paintArt);
+  E('art-cover').addEventListener('change',()=>{paintArt();artEdited();});
+  E('art-background').addEventListener('change',()=>{paintArt();artEdited();});
+  E('world-form').addEventListener('input',worldEdited);
+  E('world-first-level-form').addEventListener('input',starterEdited);
+  E('world-launch-form').addEventListener('submit',e=>{
+    const first=chosenWorld&&worldStarter(chosenWorld.id);
+    const art=chosenWorld&&worldArtwork(chosenWorld.id);
+    if(!first||!art||worldInfoDirty||worldArtDirty||starterDirty||
+      E('world-launch-art-id').value!==art.id||
+      E('world-launch-art-revision').value!==String(art.draft_revision)){
+      e.preventDefault();
+      E('world-launch-status').textContent='يجب حفظ آخر تعديل للعالم والمرحلة والصورتين قبل النشر.';
+    }
+  });
+  for(const [role,field] of [['cover','art-cover'],['background','art-background']]){
+    const upload=E('world-'+role+'-upload'),button=E('world-'+role+'-upload-btn');
+    button.addEventListener('click',async()=>{
+      const file=upload.files?.[0],status=E('world-image-upload-status');
+      if(!chosenWorld){status.textContent='احفظ العالم قبل رفع صورة إليه.';return;}
+      if(!file){status.textContent='اختر الصورة أولًا من جهازك.';return;}
+      if(file.size>8*1024*1024){status.textContent='الصورة أكبر من الحد المسموح: 8MB.';return;}
+      button.disabled=true;status.textContent='جاري رفع الصورة وفحصها...';
+      try{
+        const form=new FormData();
+        form.append('_token',document.querySelector('meta[name="csrf-token"]').content);
+        form.append('action','media_upload');form.append('image',file);
+        const res=await fetch('/admin/visual-studio',{
+          method:'POST',body:form,credentials:'same-origin',
+          headers:{'Accept':'application/json'},
+        });
+        const body=await res.json().catch(()=>({}));
+        if(!res.ok)throw new Error(Object.values(body.errors||{}).flat().join(' · ')||
+          body.message||('HTTP '+res.status));
+        if(!body.id)throw new Error('استجابة رفع الصورة لم تتضمن المعرف.');
+        media.unshift(body);
+        imageOptions.unshift({value:body.id,label:(body.label_ar||file.name)+' · '+body.mime.replace('image/','')});
+        for(const id of ['art-cover','art-background','scene-locked','scene-restored'])
+          selectOptions(id,imageOptions,'بدون صورة');
+        E(field).value=body.id;
+        imagePickers.get(field)?.refresh();
+        E(field).dispatchEvent(new Event('change',{bubbles:true}));
+        status.textContent='✓ تم رفع صورة '+role+' واختيارها. احفظ مسودة الصور قبل اعتماد العالم.';
+        upload.value='';
+      }catch(error){status.textContent='تعذر رفع الصورة: '+error.message;}
+      finally{button.disabled=false;}
+    });
+  }
   const initialWorld=worlds.find(w=>w.id===deepLink.get('world'))||worlds[0];
   if(initialWorld)openWorld(initialWorld);else worldsList();
 
