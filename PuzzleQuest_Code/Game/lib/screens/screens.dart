@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:image_picker/image_picker.dart' as picker;
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter/services.dart';
 import '../core/api.dart';
 import '../core/ads_service.dart';
@@ -1449,17 +1450,21 @@ class _ScreenPageState extends State<ScreenPage> {
   }
   String _offerArt(String id) {
     switch(id) {
-      case 'hint_pack': return 'assets/design/art/rewards/puzzle_piece.png';
-      case 'shuffle_pack': return 'assets/design/art/rewards/puzzle_piece.png';
-      case 'full_image': return 'assets/design/art/worlds/green_valley_puzzle_thumb.png';
-      case 'starter_pack': return 'assets/design/art/rewards/treasure_chest.png';
+      case 'hint_pack':
+      case 'shuffle_pack':
+      case 'full_image':
+      case 'starter_pack':
+        return 'assets/design/art/shop/$id.svg';
       default: return 'assets/design/art/rewards/coins_stack.png';
     }
   }
   Widget _shopImage(Map<String,dynamic> offer) {
-    final fallback=Image.asset(_offerArt('${offer['id']}'),
-      width:94,height:94,fit:BoxFit.contain,
-      errorBuilder:(_,__,___)=>const Icon(Icons.card_giftcard,size:64));
+    final asset=_offerArt('${offer['id']}');
+    final fallback=asset.endsWith('.svg')
+      ? SvgPicture.asset(asset,width:94,height:94,fit:BoxFit.contain,
+          placeholderBuilder:(_)=>const Icon(Icons.card_giftcard,size:64))
+      : Image.asset(asset,width:94,height:94,fit:BoxFit.contain,
+          errorBuilder:(_,__,___)=>const Icon(Icons.card_giftcard,size:64));
     final art=obj(offer['art']);
     final digest='${art['sha256']??''}';
     if(digest.isEmpty)return fallback;
