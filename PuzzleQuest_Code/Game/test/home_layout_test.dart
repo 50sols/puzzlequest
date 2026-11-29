@@ -13,9 +13,10 @@ void main() {
         (call) async => null);
   });
   for (final width in [320.0, 390.0]) {
-    for (final arabic in [false, true]) {
-      testWidgets('Home paints bundled artwork at $width, Arabic: $arabic', (tester) async {
-        tester.view.physicalSize = Size(width, 844);
+    for (final height in [568.0, 844.0]) {
+      for (final arabic in [false, true]) {
+      testWidgets('Home fits $width x $height, Arabic: $arabic without scrolling', (tester) async {
+        tester.view.physicalSize = Size(width, height);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
@@ -41,6 +42,7 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         session.dispose();
       });
+      }
     }
   }
 }

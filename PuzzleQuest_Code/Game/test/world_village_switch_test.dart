@@ -69,7 +69,28 @@ void main() {
     expect(widget.scenes.map((e)=>e['id']),equals(['snow-scene']));
     expect(widget.showSceneSelector,isFalse);
     expect(find.byType(DropdownButton<String>),findsNothing);
-    expect(find.text('رمّم عالمك'),findsOneWidget);
+    expect(find.text('أرض الثلج'),findsOneWidget);
+    expect(find.byKey(const ValueKey('home-world-carousel')),findsOneWidget);
+    expect(find.byKey(const ValueKey('home-world-progress-percent')),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Swiping home changes the picture and selected published world',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final s=makeSession()..arabic=false;
+    addTearDown(s.dispose);
+    await tester.pumpWidget(MaterialApp(theme:puzzleTheme(false),
+      home:ScreenPage(session:s,id:2)));
+    await tester.pump();
+    expect(s.selectedWorldId,'green_valley');
+    expect(find.text('Green Valley'),findsOneWidget);
+    await tester.fling(find.byKey(const ValueKey('home-world-carousel')),
+      const Offset(-650,0),1500);
+    await tester.pump(const Duration(milliseconds:500));
+    await tester.pump();
+    expect(s.selectedWorldId,'snow_land');
+    expect(find.text('Snow Land'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

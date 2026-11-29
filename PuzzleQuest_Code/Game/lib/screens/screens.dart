@@ -533,10 +533,10 @@ class _ScreenPageState extends State<ScreenPage> {
               ?const Color(0xFFE53935)
               :s.serverReachable==null?const Color(0xFFFFA726):const Color(0xFF22D653))),
           child:ClipOval(child:Image.asset(avatarPath,
-            width:math.max(42.0,58*scale),height:math.max(42.0,58*scale),fit:BoxFit.cover,
+            width:52*scale,height:52*scale,fit:BoxFit.cover,
             errorBuilder:(context,error,stack)=>Image.asset(
               'assets/design/art/characters/hero_avatar.png',
-              width:math.max(42.0,58*scale),height:math.max(42.0,58*scale),fit:BoxFit.cover)))),
+              width:52*scale,height:52*scale,fit:BoxFit.cover)))),
       )),
       SizedBox(width:10*scale),Expanded(child:Text(s.displayName,maxLines:2,
         overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight:FontWeight.w700))),
@@ -751,6 +751,8 @@ class _ScreenPageState extends State<ScreenPage> {
     );
   }
   Widget _homeShortcut(String art, String label, int badge, VoidCallback? onTap) {
+    // Small phones fit six picture-buttons without a scrolling overflow.
+    final compact=(MediaQuery.sizeOf(context).height/844).clamp(.65,1.0).toDouble();
     return Semantics(
       button: onTap != null,
       selected: onTap == null,
@@ -760,12 +762,12 @@ class _ScreenPageState extends State<ScreenPage> {
         borderRadius: BorderRadius.circular(12),
         child: SizedBox(height: 72, child: Stack(alignment: Alignment.topCenter, children: [
           ExcludeSemantics(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Image.asset(art, width: 38, height: 36, fit: BoxFit.contain),
-            const SizedBox(height: 3),
+            Image.asset(art, width: 38*compact, height: 36*compact, fit: BoxFit.contain),
+             SizedBox(height: 3*compact),
             Padding(padding: const EdgeInsets.symmetric(horizontal: 1),
               child: FittedBox(fit: BoxFit.scaleDown, child: Text(label, textAlign: TextAlign.center,
                 maxLines: 1, softWrap: false,
-                style: TextStyle(fontSize: 11, height: 1.08, fontWeight: FontWeight.w700,
+                style: TextStyle(fontSize: math.max(9,11*compact), height: 1.08, fontWeight: FontWeight.w700,
                   color: onTap == null ? PQColors.gold : PQColors.white)))),
           ])),
           if (badge > 0) Positioned(top: 0, right: 0, child: ExcludeSemantics(
