@@ -32,14 +32,26 @@ final class AdministrationTest extends TestCase {
             'platform'=>'android','permission'=>true,'active'=>true,
             'created_at'=>now(),'updated_at'=>now(),
         ]);
-        $mock=\Mockery::mock(\App\Services\Fcm::class);
-        $mock->shouldReceive('credentials')->once()->andReturn(['project_id'=>'test']);
-        $mock->shouldReceive('send')->once()->withArgs(function($token,$title,$data){
-            return $token==='encrypted-test-token'&&$title['body']==='تجربة الرسالة'
-                &&$data['screen']==='inbox'&&$data['test']==='1';
-        })->andReturn(['accepted'=>true,'name'=>'projects/test/messages/1']);
-        $this->app->instance(\App\Services\Fcm::class,$mock);
+        // Fcm is final. Test the real service against mocked HTTP endpoints,
+        // with a temporary RSA test key generated during the test only.
+        $rsa=openssl_pkey_new(['private_key_bits'=>2048,'private_key_type'=>OPENSSL_KEYTYPE_RSA]);
+        $this->assertNotFalse($rsa);
+        openssl_pkey_export($rsa,$privateKey);
+        app(Settings::class)->set('firebase_credentials',[
+            'project_id'=>config('puzzlequest.firebase_project'),
+            'client_email'=>'test-fixture@example.test',
+            'private_key'=>$privateKey,
+        ],true);
+        Http::fake([
+            'https://oauth2.googleapis.com/token'=>Http::response(['access_token'=>'test-oauth-token'],200),
+            'https://fcm.googleapis.com/v1/projects/*/messages:send'=>
+                Http::response(['name'=>'projects/test/messages/1'],200),
+        ]);
         $this->post('/admin/push-test',$payload)->assertRedirect('/admin/module/12')->assertSessionHas('success');
+        Http::assertSentCount(2);
+        Http::assertSent(fn($request)=>str_contains($request->url(),'/messages:send')
+            &&($request['message']['token']??'')==='encrypted-test-token'
+            &&($request['message']['data']['test']??'')==='1');
         $this->assertSame(1,DB::table('inbox')->where('user_id',$uid)->where('category','system')
             ->where('logical_id','like','admin-push-test:%')->count());
         $this->get('/admin/module/11')->assertOk()->assertSee('release-history');
