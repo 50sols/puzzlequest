@@ -421,7 +421,7 @@ class _ScreenPageState extends State<ScreenPage> {
     builder:(context,snapshot){
       final live=obj(snapshot.data).isNotEmpty?obj(snapshot.data):s.cached('village');
       final buildings=arr(live['buildings']);
-      final scenes=s.publishedVillages;
+      final scenes=s.villagesForWorld(s.selectedWorldId);
       if(scenes.isNotEmpty){
         final selected=scenes.where((e)=>e['id']==s.selectedVillageId).toList();
         final scene=selected.isNotEmpty?selected.first:scenes.first;
@@ -441,6 +441,42 @@ class _ScreenPageState extends State<ScreenPage> {
             onSelect:(id){unawaited(s.chooseVillage(id));setState((){});},
             onBuildingTap:(buildingId)=>_navigate(32,{'building':buildingId}),
           ));
+      }
+      // Do not show Green Valley's village on Snow Land or another world.
+      // Without a published village_scene, only show this world's artwork.
+      if(s.selectedWorldId!='green_valley'){
+        final worldId=s.selectedWorldId;
+        final artwork=_publishedWorldArt(worldId);
+        final background=(artwork['background_asset_id']??
+          artwork['cover_asset_id']??'').toString();
+        final bundledWorld=switch(worldId){
+          'snow_land'=>'snow_land',
+          'desert_ruins'=>'desert_city',
+          _=>'floating_island',
+        };
+        return ClipRRect(
+          key:ValueKey('village-world-map-$worldId'),
+          borderRadius:BorderRadius.circular(18),
+          child:Stack(fit:StackFit.expand,children:[
+            _verifiedStudioArtwork(background,
+              fallback:Image.asset('assets/design/art/worlds/$bundledWorld.png',
+                fit:BoxFit.cover,
+                errorBuilder:(_,__,___)=>const ColoredBox(
+                  color:Color(0xFF263C62))),
+              fit:BoxFit.cover),
+            Positioned(bottom:12,left:12,right:12,
+              child:DecoratedBox(
+                decoration:BoxDecoration(color:const Color(0xDD211B47),
+                  borderRadius:BorderRadius.circular(12)),
+                child:Padding(padding:const EdgeInsets.all(10),
+                  child:Text(s.tr(
+                    'خريطة ترميم هذا العالم لم تُنشر بعد',
+                    'This world’s restoration map is not published yet'),
+                    textAlign:TextAlign.center,
+                    style:const TextStyle(color:Colors.white,fontSize:12)))),
+            ),
+          ]),
+        );
       }
       final cottage=_buildingStage(buildings,'cottage'),windmill=_buildingStage(buildings,'windmill');
       return LayoutBuilder(builder:(context,c)=>Container(height:height,width:double.infinity,
@@ -504,7 +540,7 @@ class _ScreenPageState extends State<ScreenPage> {
         : null;
     return FutureBuilder<Map<String,dynamic>>(future:future,builder:(context,snapshot){
       final villageLevels = s.levels
-          .where((level) => level.worldId == 'green_valley' && level.published)
+          .where((level) => level.worldId == s.selectedWorldId && level.published)
           .toList();
       final confirmed = _completedLevelsFor(snapshot.data);
       final missing = villageLevels.where((level) => !confirmed.contains(level.id)).toList();
@@ -529,7 +565,9 @@ class _ScreenPageState extends State<ScreenPage> {
         ),
         child: Row(textDirection: TextDirection.ltr, children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(s.tr('رمّم قريتك', 'Rebuild Your Village'),
+            Text(s.selectedWorldId=='green_valley'
+                ?s.tr('رمّم قريتك', 'Rebuild Your Village')
+                :s.tr('رمّم عالمك', 'Restore Your World'),
               textAlign: TextAlign.left,
               style: TextStyle(fontSize: 23 * scale, fontWeight: FontWeight.w700)),
             Text(hasProgress && missing.isNotEmpty
@@ -714,7 +752,10 @@ class _ScreenPageState extends State<ScreenPage> {
           side: PQWorldCardLighting.rim(accent, available: visibleOpen)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: visibleOpen ? () => _navigate(4, {'world': worldId}) : null,
+          onTap: visibleOpen ? () async {
+            await s.chooseWorld(worldId);
+            if(mounted)await _navigate(4, {'world': worldId});
+          } : null,
           child: Stack(children: [
             Positioned.fill(child: ColorFiltered(
               colorFilter:ColorFilter.mode(

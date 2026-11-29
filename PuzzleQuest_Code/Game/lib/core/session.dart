@@ -34,6 +34,8 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   bool reduceMotion = false, soundEnabled = true, hapticsEnabled = true;
   String? status;
   Map<String,dynamic> player = {}, daily = {}, catalogData = {};
+  /// Selected world affects only published artwork, not gameplay eligibility.
+  String selectedWorldId = 'green_valley';
   String? selectedVillageId;
   List<Map<String,dynamic>> get publishedVillages {
     final docs=arr(catalogData['studio_content']).map(obj)
@@ -41,9 +43,30 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     docs.sort((a,b)=>number(a['position']).compareTo(number(b['position'])));
     return docs;
   }
+  /// Never project one world's buildings or restoration zones onto another.
+  /// Scenes predating world_id are retained only as Green Valley content.
+  List<Map<String,dynamic>> villagesForWorld(String worldId) =>
+      publishedVillages.where((scene) =>
+        scene['world_id']==worldId ||
+        (scene['world_id']==null && worldId=='green_valley')).toList();
+
   Map<String,dynamic> get publishedStudioAssets => obj(catalogData['studio_assets']);
+
+  Future<void> chooseWorld(String worldId) async {
+    if(worldId==selectedWorldId)return;
+    final allowed=worlds.map(obj).any((world) =>
+      world['id']==worldId && world['published']==true);
+    if(!allowed && !(worldId=='green_valley' && worlds.isEmpty))return;
+    selectedWorldId=worldId;
+    selectedVillageId=null;
+    notifyListeners();
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setString('puzzlequest.selected_world',worldId);
+    await prefs.remove('puzzlequest.selected_village');
+  }
+
   Future<void> chooseVillage(String id) async {
-    if(!publishedVillages.any((v)=>v['id']==id))return;
+    if(!villagesForWorld(selectedWorldId).any((v)=>v['id']==id))return;
     selectedVillageId=id;
     final prefs=await SharedPreferences.getInstance();
     await prefs.setString('puzzlequest.selected_village',id);
@@ -231,6 +254,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       soundEnabled=prefs.getBool('puzzlequest.sound_enabled')??true;
       hapticsEnabled=prefs.getBool('puzzlequest.haptics_enabled')??true;
       offlineGuest=prefs.getBool('puzzlequest.offline_guest')??false;
+      selectedWorldId=prefs.getString('puzzlequest.selected_world')??'green_valley';
       selectedVillageId=prefs.getString('puzzlequest.selected_village');
       _bundledLevels=await LocalCatalog.load();
       for(final key in const ['missions','collections','village','shop','rewards/daily','leaderboard/weekly']){
@@ -388,6 +412,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     await _secure.delete(key:'puzzlequest.confirmed_player');
     await prefs.remove('puzzlequest.offline_guest');
     await prefs.remove('puzzlequest.pending_avatar');
+    await prefs.remove('puzzlequest.selected_world');
+    await prefs.remove('puzzlequest.selected_village');
+    selectedWorldId='green_valley';
+    selectedVillageId=null;
     await prefs.remove('puzzlequest.catalog');
     for(final key in const ['missions','collections','village','shop','rewards/daily','leaderboard/weekly']){
       await _secure.delete(key:'puzzlequest.cache.$key');
@@ -405,6 +433,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     await _secure.delete(key:'puzzlequest.confirmed_player');
     await prefs.remove('puzzlequest.offline_guest');
     await prefs.remove('puzzlequest.pending_avatar');
+    await prefs.remove('puzzlequest.selected_world');
+    await prefs.remove('puzzlequest.selected_village');
+    selectedWorldId='green_valley';
+    selectedVillageId=null;
     await prefs.remove('puzzlequest.catalog');
     for(final key in const ['missions','collections','village','shop','rewards/daily','leaderboard/weekly']){
       await _secure.delete(key:'puzzlequest.cache.$key');
@@ -428,7 +460,13 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     if (inner['schema_version'] != 1) throw const FormatException('Unsupported content schema');
     final data = arr(inner['levels']).map((e)=>LevelSpec.fromCatalog(obj(e))).toList();
     if (data.isEmpty) throw const FormatException('Empty content catalog');
-    levels = data;worlds=arr(inner['worlds']); catalogData = inner;notifyListeners();
+    levels = data;worlds=arr(inner['worlds']); catalogData = inner;
+    if(worlds.isNotEmpty && !worlds.map(obj).any((world) =>
+      world['id']==selectedWorldId && world['published']==true)){
+      selectedWorldId='green_valley';
+      selectedVillageId=null;
+    }
+    notifyListeners();
   }
   Future<void> refreshCatalog() async {
     if (!authenticated) return;
