@@ -84,8 +84,8 @@ void main() {
     addTearDown(store.dispose);
     await expectLater(
       store.bytes(_level(), 'master.png'),
-      throwsA(isA<StateError>().having(
-          (error) => error.toString(), 'error', contains('integrity'))),
+      throwsA(isA<FormatException>().having(
+          (error) => error.message, 'error', contains('integrity'))),
     );
   });
 
