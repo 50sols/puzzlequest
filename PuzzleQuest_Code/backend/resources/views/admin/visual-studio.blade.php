@@ -5,7 +5,7 @@
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <title>إدارة اللعبة المرئية · PuzzleQuest</title>
 <link rel="stylesheet" href="{{ asset('admin.css') }}">
-<link rel="stylesheet" href="{{ asset('visual-studio.css') }}?v=20261129-restoration-ui?v={{ filemtime(public_path('visual-studio.css')) }}">
+<link rel="stylesheet" href="{{ asset('visual-studio.css') }}?v={{ filemtime(public_path('visual-studio.css')) }}">
 </head>
 <body class="visual-studio">
 <aside>
@@ -288,7 +288,7 @@
 </div>
 
 <div class="vs-pane" id="pane-villages">
-  <div class="vs-split vs-village-top">
+  <div class="vs-village-top">
     <section><h2>القرى المتعددة</h2>
       <p>كل قرية لها معرف وخلفية وتوزيع مستقل، ويمكن إنشاء عدة قرى داخل العالم الواحد.</p>
       <label>اختر قرية أو أنشئ واحدة جديدة<select id="village-picker"></select></label>
@@ -354,15 +354,6 @@
         <button>حفظ مسودة القرية والتوزيع</button>
       </form>
     </section>
-    <section><h2>صور المراحل — اسحب وضعها على القرية</h2>
-      <p>اسحب كارت المرحلة إلى المبنى المقابل على الصورة، أو اضغط عليه ثم اضغط موضع المبنى. بعد الإضافة اسحب حدود المنطقة من زواياها.</p>
-      <div id="stage-gallery" class="vs-gallery vs-stage-gallery" role="group" aria-label="صور مراحل العالم المختار"></div>
-      <div class="vs-legacy-only">
-        <p>المباني القديمة: اضغط صورة لإضافتها واسحبها على الخلفية.</p>
-        <div id="building-gallery" class="vs-gallery vs-building-gallery"></div>
-      </div>
-      <p class="vs-hint">ترقية المباني داخل اللعبة حاليًا تستخدم cottage وwindmill فقط. التوزيعات الإضافية عناصر بصرية ولا تمنح رصيدًا.</p>
-    </section>
   </div>
   <section><h2>تعريف مبنى أو عنصر ديكور</h2>
     <p>سجّل صورة المبنى واسمه وراجعها قبل إضافة نسخ منه لأي قرية.</p>
@@ -384,7 +375,39 @@
       <button>حفظ تعريف المبنى</button>
     </form>
   </section>
-  <section class="vs-full-preview-section"><h2>معاينة القرية كاملة — ترميم مبنى بمبنى</h2>
+  <div class="vs-village-workspace" id="village-workspace">
+    <section class="vs-village-stage-panel" aria-labelledby="village-stages-title">
+      <h2 id="village-stages-title">صور المراحل — اسحب وضعها على القرية</h2>
+      <p class="vs-hint">اختَر صورة المرحلة واسحبها مباشرة إلى المبنى على الصورة المقابلة. اسحب زوايا التحديد لضبط حدوده.</p>
+      <div id="stage-gallery" class="vs-gallery vs-stage-gallery" role="group" aria-label="صور مراحل العالم المختار"></div>
+      <div class="vs-legacy-only">
+        <p>المباني القديمة: اضغط صورة لإضافتها واسحبها على الخلفية.</p>
+        <div id="building-gallery" class="vs-gallery vs-building-gallery"></div>
+      </div>
+      <div class="vs-village-publish" id="village-publish-panel">
+        <h3>اعتماد ونشر القرية</h3>
+        <p id="village-publish-state" role="status" aria-live="polite">احفظ مسودة القرية أولًا قبل اعتمادها ونشرها.</p>
+        <form method="post" action="/admin/visual-studio" id="village-publish-form"
+          data-confirm="سيتم نشر آخر مسودة محفوظة لهذه القرية للاعبين. هل تم اختبار الصورة واللغتين والحدود بالكامل؟">
+          @csrf<input type="hidden" name="action" value="document_publish">
+          <input type="hidden" name="id" id="village-publish-id">
+          <input type="hidden" name="draft_revision" id="village-publish-revision">
+          <label class="check"><input type="checkbox" name="content_qa_approved" id="village-publish-qa"
+            value="1" required> راجعت صور القرية وربط المراحل والمعاينة واللغتين</label>
+          <button type="submit" id="village-publish-button" disabled>✅ اعتماد ونشر القرية المختارة</button>
+        </form>
+        <details>
+          <summary>تأكيد كلمة المرور قبل النشر</summary>
+          <form method="post" action="/admin/reauth" class="inline">
+            @csrf
+            <label>كلمة المرور<input name="password" type="password" autocomplete="current-password" required></label>
+            <button type="submit" class="secondary">تأكيد الهوية</button>
+          </form>
+        </details>
+        <p class="vs-hint">النشر يتطلب تأكيد كلمة المرور خلال آخر 10 دقائق. لا يتم نشر أي تعديلات غير محفوظة.</p>
+      </div>
+    </section>
+    <section class="vs-full-preview-section" aria-labelledby="village-preview-title"><h2 id="village-preview-title">معاينة القرية كاملة — ترميم مبنى بمبنى</h2>
     <p>الصورة تملأ المحرر بنفس أبعاد الأصل؛ لا تضبط X وY يدويًا. اختر صورة المرحلة واسحبها مباشرة إلى المبنى في القرية.</p>
     <div class="vs-restoration-toolbar" id="vs-restoration-toolbar">
       <label>عرض المحاكاة<select id="scene-preview-mode">
@@ -434,7 +457,8 @@
         </div>
       </div>
     </div>
-  </section>
+    </section>
+  </div>
 </div>
 
 <div class="vs-pane" id="pane-publish">
@@ -491,5 +515,5 @@
 <footer>Draft-first · Assets are referenced by immutable identifiers · No changes to player balances or progress · {{ now()->utc()->format('Y-m-d H:i') }} UTC</footer>
 </main>
 <template id="vs-data">{!! $studioDataJson !!}</template>
-<script src="{{ asset('visual-studio.js') }}?v=20261129-restoration-ui?v={{ filemtime(public_path('visual-studio.js')) }}" defer></script>
+<script src="{{ asset('visual-studio.js') }}?v={{ filemtime(public_path('visual-studio.js')) }}" defer></script>
 </body></html>
