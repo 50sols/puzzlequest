@@ -7,7 +7,12 @@ use App\Support\Json;
 final class GameController extends Controller {
     public function __construct(private Game $game,private Rewards $rewards,private Identity $identity,private Ads $ads){}
     private function uid(Request $r): int {$u=$r->attributes->get('player');$this->identity->eligible($u);return $u->id;}
-    public function catalog(Request $r){return response()->json($this->game->catalog($r->attributes->get('player')->id));}
+    public function catalog(Request $r){
+        // The mobile world map is published CMS data; never cache a user's
+        // world/scene catalogue at HTTP intermediaries after a new publish.
+        return response()->json($this->game->catalog($r->attributes->get('player')->id))
+            ->header('Cache-Control','private, no-store, max-age=0');
+    }
     public function start(Request $r){$d=$r->validate(['level_id'=>'required|string|max:100','offline'=>'sometimes|boolean']);return response()->json($this->game->start($r->attributes->get('player'),$d['level_id'],$d['offline']??false),201);}
     public function view(Request $r,string $id){return response()->json($this->game->view($this->uid($r),$id));}
     public function clock(Request $r,string $id){$d=$r->validate(['action'=>'required|in:pause,resume,ad-start']);return response()->json($this->game->clock($this->uid($r),$id,$d['action']));}

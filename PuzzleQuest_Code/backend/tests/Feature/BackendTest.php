@@ -16,6 +16,12 @@ final class BackendTest extends TestCase {
     private function start(array $u,string $level='green_valley_house_001',bool $offline=false): array {return $this->postJson('/api/v1/attempts',['level_id'=>$level,'offline'=>$offline],$this->headers($u))->assertCreated()->json();}
     private function events(string $attempt): array {$a=DB::table('attempts')->where('id',$attempt)->first();return array_map(fn($p)=>['event_id'=>(string)Str::uuid(),'piece_id'=>$p['id'],'anchor'=>$p['snap_anchor_px']],Json::read($a->snapshot)['manifest']['pieces']);}
     private function complete(array $u,string $id): array {return $this->postJson('/api/v1/attempts/'.$id.'/events',['events'=>$this->events($id)],$this->headers($u))->assertOk()->json();}
+    public function test_world_catalog_is_not_cached_across_dashboard_publishes(): void {
+        $u=$this->guest();
+        $response=$this->getJson('/api/v1/catalog',$this->headers($u))->assertOk();
+        $this->assertStringContainsString('no-store',
+            $response->headers->get('Cache-Control',''));
+    }
     public function test_launch_catalog_uses_only_approved_content(): void {$u=$this->guest();$data=$this->getJson('/api/v1/catalog',$this->headers($u))->assertOk()->json('catalog');$this->assertCount(5,$data['levels']);$this->assertSame([16,16,36,64,100],array_column($data['levels'],'piece_count'));$this->assertSame([360,360,600,1080,1800],array_column($data['levels'],'level_time_limit_seconds'));$this->assertFalse($data['worlds'][1]['published']);$this->assertFalse($data['levels'][1]['unlocked']);}
     public function test_guest_starting_grant_is_recorded_once(): void {$u=$this->guest();$this->assertSame(300,$u['player']['wallet']['coins']);app(Wallet::class)->initial($u['player']['id']);$this->assertSame(300,app(Wallet::class)->balance($u['player']['id'])['coins']);$this->assertDatabaseCount('ledger',1);}
     public function test_purchase_retries_are_idempotent_and_payload_reuse_conflicts(): void {$u=$this->guest();$key=(string)Str::uuid();$headers=$this->headers($u,$key);$this->postJson('/api/v1/shop/purchases',['offer_id'=>'hint_pack'],$headers)->assertOk()->assertJsonPath('wallet.coins',200);$this->postJson('/api/v1/shop/purchases',['offer_id'=>'hint_pack'],$headers)->assertOk()->assertHeader('Idempotency-Replayed','true')->assertJsonPath('wallet.hints',3);$this->postJson('/api/v1/shop/purchases',['offer_id'=>'shuffle_pack'],$headers)->assertConflict();$this->assertSame(200,app(Wallet::class)->balance($u['player']['id'])['coins']);}
