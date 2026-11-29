@@ -257,6 +257,12 @@
     E('publish-piece-count').value='';
     E('publish-device-qa').checked=false;
     E('publish-level-btn').disabled=true;
+    E('level-delete-form').hidden=true;
+    E('delete-revision-id').value='';
+    E('delete-level-id').value='';
+    E('delete-piece-count').value='';
+    E('delete-confirmed').checked=false;
+    E('delete-level-btn').disabled=true;
     E('selected-revision-info').textContent='ارفع حزمة جديدة أو اختر عدد قطع آخر.';
     E('level-piece-summary').textContent='لا توجد قطع للعرض';
     clear(E('level-pieces'),'لا توجد صور قطع للمعاينة');
@@ -275,6 +281,14 @@
     E('publish-piece-count').value=revision.piece_count;
     E('publish-device-qa').checked=false;
     E('publish-level-btn').disabled=revision.state!=='ready';
+    const mayDelete=Boolean(data.can_delete_revisions)&&revision.state==='ready'
+      &&revision.id!==chosenLevel.active_revision_id;
+    E('level-delete-form').hidden=!mayDelete;
+    E('delete-revision-id').value=mayDelete?revision.id:'';
+    E('delete-level-id').value=mayDelete?chosenLevel.id:'';
+    E('delete-piece-count').value=mayDelete?revision.piece_count:'';
+    E('delete-confirmed').checked=false;
+    E('delete-level-btn').disabled=!mayDelete;
     E('selected-revision-info').textContent='الإصدار المحدد: '+revision.piece_count+
       ' قطعة · '+revision.state+' · '+revision.revision.slice(0,24)+
       (revision.state==='ready'?' · قابل للاعتماد بعد الاختبار':' · منشور بالفعل');
