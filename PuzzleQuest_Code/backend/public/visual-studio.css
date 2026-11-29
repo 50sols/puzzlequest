@@ -249,3 +249,36 @@
   .vs-village-stage-panel .vs-stage-gallery{grid-template-columns:repeat(3,minmax(0,1fr));max-height:320px}
 }
 @media(max-width:520px){.vs-village-stage-panel .vs-stage-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+/* One-page world onboarding: starter stage, paired images, approval and publish. */
+.vs-world-first-stage,.vs-world-launch-panel{
+  border:1px solid #61558a;border-radius:15px;background:#241c49;margin:14px 0;
+}
+.vs-world-first-stage .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.vs-world-first-stage a{display:inline-flex;padding:9px 12px;margin-inline-start:8px;
+  background:#32265c;border:1px solid #6e5892;border-radius:9px;
+  text-decoration:none;color:#d2e6ff;min-height:37px;align-items:center}
+.vs-world-launch-panel{border-color:#39826c;background:#1d2b38}
+.vs-world-launch-panel form{display:grid;gap:12px;max-width:800px}
+.vs-world-launch-panel form label.check{display:flex;align-items:flex-start;gap:9px}
+.vs-world-launch-panel button[type=submit]{background:#31c74b;color:#071824;min-height:47px;
+  font-weight:700;font-size:15px}
+.vs-world-launch-panel button:disabled{opacity:.43;cursor:not-allowed}
+.vs-world-launch-panel details{margin-top:14px}
+.vs-world-launch-panel .vs-upload-status{max-width:none}
+#world-art-form .vs-image-field>label input[type=file],#level-image-form input[type=file]{
+  display:block;width:100%;margin:7px 0;border:1px dashed #66568e;
+  border-radius:8px;background:#171535;padding:8px;color:white}
+#world-art-form .vs-image-field>button.secondary{width:100%;min-height:38px}
+.vs-level-image-panel{border:1px solid #53466e;background:#1e193d;
+  border-radius:14px;padding:15px;margin:16px 0}
+.vs-level-image-panel .vs-revision-thumb{display:none;max-width:100%;max-height:250px;
+  object-fit:contain;margin:10px 0}
+.vs-level-image-panel form{display:grid;gap:8px}
+.vs-level-image-panel form>button{min-height:39px}
+.vs-level-image-panel .vs-image-field{max-width:550px}
+@media(max-width:760px){
+  .vs-world-first-stage .form-grid{grid-template-columns:1fr}
+  .vs-world-first-stage a{display:flex;margin:10px 0 0}
+}
