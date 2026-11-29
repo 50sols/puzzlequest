@@ -1,6 +1,6 @@
 {
-  "from_version": "1.0.3",
-  "version": "1.0.4",
+  "from_version": "1.0.4",
+  "version": "1.0.5",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
@@ -24,5 +24,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "v1.0.4 trusted in-place Laravel Admin update from v1.0.3: full native-ratio village editor, locked/restored panorama pairs and polygon stage drag/drop, draft/published previews, server-confirmed explicit restoration after puzzle completion, Flutter API compatibility; retain earlier image picker and safe revision deletion. Existing database schema and Composer dependencies are unchanged; live .env, uploaded images, player progress and settings are preserved. Includes both GameController and VillageRestoration service plus API route."
+  "notes": "PuzzleQuest v1.0.5 trusted admin ZIP update for already-installed v1.0.4: Visual Studio stage-image drag/drop palette and full village panorama now share adjacent RTL columns; in-page Save Draft then QA Approval/Publish of the selected saved village revision, recent password reauthentication, unsaved-change guard and village-scoped redirect; fixes visual-studio JS/CSS cache busting. No migrations, dependency changes, player progress mutations, storage or .env replacement."
 }
