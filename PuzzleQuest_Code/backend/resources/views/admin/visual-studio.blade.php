@@ -293,6 +293,10 @@
                   <div class="vs-image-results"></div><span class="vs-image-count"></span>
                 </div>
               </div>
+              <label class="vs-inline-upload" for="scene-locked-upload">رفع الصورة المطفية مباشرة
+                <input type="file" id="scene-locked-upload" accept="image/png,image/jpeg,image/webp">
+              </label>
+              <button type="button" class="secondary" id="scene-locked-upload-btn">رفع واختيار الصورة المطفية</button>
             </div>
             <div class="vs-image-field">
               <label for="scene-restored">صورة القرية المنورة (بعد الترميم)</label>
@@ -305,6 +309,10 @@
                   <div class="vs-image-results"></div><span class="vs-image-count"></span>
                 </div>
               </div>
+              <label class="vs-inline-upload" for="scene-restored-upload">رفع الصورة المنورة مباشرة
+                <input type="file" id="scene-restored-upload" accept="image/png,image/jpeg,image/webp">
+              </label>
+              <button type="button" class="secondary" id="scene-restored-upload-btn">رفع واختيار الصورة المنورة</button>
             </div>
           </div>
           <p id="vs-dimension-status" class="vs-hint" role="status">اختَر صورتين لعرض المطابقة بينهما.</p>
