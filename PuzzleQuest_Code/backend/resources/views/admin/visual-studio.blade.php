@@ -5,7 +5,7 @@
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <title>إدارة اللعبة المرئية · PuzzleQuest</title>
 <link rel="stylesheet" href="{{ asset('admin.css') }}">
-<link rel="stylesheet" href="{{ asset('visual-studio.css') }}?v=20261129-imagepicker?v={{ filemtime(public_path('visual-studio.css')) }}">
+<link rel="stylesheet" href="{{ asset('visual-studio.css') }}?v=20261129-revision-delete?v={{ filemtime(public_path('visual-studio.css')) }}">
 </head>
 <body class="visual-studio">
 <aside>
@@ -181,7 +181,18 @@
           <button type="submit" id="publish-level-btn" disabled>✅ اعتماد ونشر الإصدار المحدد</button>
           <p class="vs-hint">النشر يفعّل هذه النسخة للاعبين الجدد فقط بعد تأكيد كلمة مرور الإدارة خلال آخر 10 دقائق.</p>
         </form>
-        <details><summary>تأكيد كلمة المرور قبل النشر</summary>
+        <form method="post" action="/admin/visual-studio" id="level-delete-form"
+          data-confirm="سيُحذف الإصدار المختار غير المنشور مع ملفاته من مجلد العرض. لا يمكن التراجع من لوحة الإدارة. هل تريد المتابعة؟" hidden>
+          @csrf<input type="hidden" name="action" value="content_delete">
+          <input type="hidden" name="id" id="delete-revision-id">
+          <input type="hidden" name="expected_level_id" id="delete-level-id">
+          <input type="hidden" name="expected_piece_count" id="delete-piece-count">
+          <label class="check"><input type="checkbox" name="delete_confirmed" value="1" id="delete-confirmed" required>
+            أفهم أنني سأحذف هذا الإصدار غير المنشور فقط، وليس المرحلة أو النسخة المنشورة</label>
+          <button type="submit" class="vs-danger-btn" id="delete-level-btn" disabled>🗑️ حذف الإصدار غير المنشور</button>
+          <p class="vs-hint">للمالك فقط، بعد تأكيد كلمة المرور خلال آخر 10 دقائق. لن تُحذف أي محاولات لعب أو إصدار منشور.</p>
+        </form>
+        <details><summary>تأكيد كلمة المرور قبل النشر أو الحذف</summary>
           <form method="post" action="/admin/reauth" class="inline">
             @csrf<label>كلمة مرور الإدارة<input type="password" name="password" autocomplete="current-password" required></label>
             <button class="secondary">تأكيد الهوية</button>
@@ -372,5 +383,5 @@
 <footer>Draft-first · Assets are referenced by immutable identifiers · No changes to player balances or progress · {{ now()->utc()->format('Y-m-d H:i') }} UTC</footer>
 </main>
 <template id="vs-data">{!! $studioDataJson !!}</template>
-<script src="{{ asset('visual-studio.js') }}?v=20261129-imagepicker?v={{ filemtime(public_path('visual-studio.js')) }}" defer></script>
+<script src="{{ asset('visual-studio.js') }}?v=20261129-revision-delete?v={{ filemtime(public_path('visual-studio.js')) }}" defer></script>
 </body></html>
