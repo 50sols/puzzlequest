@@ -657,7 +657,7 @@ class _ScreenPageState extends State<ScreenPage> {
     // published ones. Legacy placeholders remain visible while locked, and
     // offline/bundled catalogs continue to show the original three worlds.
     final ordered=s.worlds.map(obj).toList()
-      ..sort((a,b)=>number(a['position']).compareTo(number(b['position']));
+      ..sort((a,b)=>number(a['position']).compareTo(number(b['position'])));
     final ids=ordered.isEmpty
       ?defaults.map((d)=>d.$1).toList()
       :<String>[
