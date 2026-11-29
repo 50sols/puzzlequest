@@ -415,6 +415,15 @@ class _ScreenPageState extends State<ScreenPage> {
           child:PublishedVillageScene(
             scene:scene,scenes:scenes,assets:s.publishedStudioAssets,
             buildings:buildings,
+            restoration:obj(obj(live['restoration'])[scene['id']]),
+            onRestore:s.offline?null:(zoneId){
+              final sceneId=(scene['id']??'').toString();
+              unawaited(_perform(() async {
+                await s.mutate('village/scenes/'+sceneId+'/restore',
+                  {'zone_id':zoneId});
+                _queries.remove('village');
+              }));
+            },
             onSelect:(id){unawaited(s.chooseVillage(id));setState((){});},
             onBuildingTap:(buildingId)=>_navigate(32,{'building':buildingId}),
           ));
