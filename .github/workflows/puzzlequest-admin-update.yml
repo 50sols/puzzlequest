@@ -57,6 +57,9 @@ jobs:
           php -l app/Http/Controllers/AuthController.php
           php -l app/Http/Controllers/VisualStudioController.php
           php -l app/Services/Content.php
+          php -l app/Services/StudioDocuments.php
+          php -l app/Services/VillageRestoration.php
+          php -l app/Http/Controllers/GameController.php
           php -l routes/web.php
           node --check public/visual-studio.js
           php -l app/Services/Identity.php
