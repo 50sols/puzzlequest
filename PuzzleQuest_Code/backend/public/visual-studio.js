@@ -853,6 +853,53 @@
   };
   sceneSelect.addEventListener('change',()=>openScene(scenes.find(d=>d.id===sceneSelect.value)||null));
   E('new-village').addEventListener('click',()=>{openScene(null);E('scene-slug').focus();});
+  // Direct uploads use the SAME server-side image decoder/8MB limit as the
+  // central library; the new ID is inserted into both selectors immediately.
+  for(const role of ['locked','restored']){
+    const input=E('scene-'+role+'-upload');
+    const button=E('scene-'+role+'-upload-btn');
+    button.addEventListener('click',async()=>{
+      const file=input.files?.[0];
+      if(!file){E('vs-dimension-status').textContent='اختر صورة PNG أو JPEG أو WebP أولًا.';input.focus();return;}
+      if(file.size>8*1024*1024){
+        E('vs-dimension-status').textContent='الصورة أكبر من 8MB. اختر نسخة أصغر.';return;
+      }
+      button.disabled=true;
+      E('vs-dimension-status').textContent='جاري رفع صورة القرية والتحقق منها...';
+      try{
+        const form=new FormData();
+        form.append('_token',document.querySelector('meta[name="csrf-token"]').content);
+        form.append('action','media_upload');
+        form.append('image',file);
+        const response=await fetch('/admin/visual-studio',{
+          method:'POST',body:form,credentials:'same-origin',
+          headers:{'Accept':'application/json'},
+        });
+        if(!response.ok){
+          const error=await response.json().catch(()=>({}));
+          const detail=Object.values(error.errors||{}).flat().join(' · ');
+          throw new Error(detail||error.message||('HTTP '+response.status));
+        }
+        const item=await response.json();
+        if(!item.id||!item.width||!item.height)throw new Error('تعذر استلام معرف الصورة المرفوعة.');
+        media.unshift(item);
+        imageOptions.unshift({
+          value:item.id,label:(item.label_ar||file.name)+' · '+item.mime.replace('image/',''),
+        });
+        for(const id of ['scene-locked','scene-restored'])
+          selectOptions(id,imageOptions,'اختر صورة القرية');
+        E('scene-'+role).value=item.id;
+        E('scene-'+role).dispatchEvent(new Event('change',{bubbles:true}));
+        imagePickers.get('scene-'+role)?.refresh();
+        assetGrid();
+        input.value='';
+        E('vs-dimension-status').textContent='✓ تم رفع الصورة واختيارها ('+
+          item.width+' × '+item.height+').';
+      }catch(error){
+        E('vs-dimension-status').textContent='تعذر رفع الصورة: '+error.message;
+      }finally{button.disabled=false;}
+    });
+  }
   E('scene-bg').addEventListener('change',draw);
   E('scene-locked').addEventListener('change',draw);
   E('scene-restored').addEventListener('change',draw);
