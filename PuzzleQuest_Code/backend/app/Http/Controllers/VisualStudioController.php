@@ -47,7 +47,7 @@ final class VisualStudioController extends Controller {
                     'piece_count'=>(int)($payload['piece_count']??0),
                 ];
             })->all();
-        $shopArt=$this->settings->get('shop_offer_art',[]);
+        $shopArt=$this->settings->get('shop_offer_art_draft',[]);
         $offers=config('puzzlequest.rules.store.offers',[]);
         $labels=$this->settings->get('visual_media_labels',[]);
         $media=DB::table('studio_media')->orderByDesc('created_at')->limit(500)
@@ -286,12 +286,25 @@ final class VisualStudioController extends Controller {
                     abort_unless(in_array($d['offer_id'],$allowed,true),422);
                     if(!empty($d['media_id']))abort_unless(
                         DB::table('studio_media')->where('id',$d['media_id'])->exists(),422);
-                    $art=$this->settings->get('shop_offer_art',[]);
+                    $art=$this->settings->get('shop_offer_art_draft',[]);
                     if(!is_array($art))$art=[];
                     if(empty($d['media_id']))unset($art[$d['offer_id']]);
                     else $art[$d['offer_id']]=$d['media_id'];
-                    $this->settings->set('shop_offer_art',$art);
+                    $this->settings->set('shop_offer_art_draft',$art);
                     $subject=$d['offer_id'];
+                    break;
+                case 'shop_art_publish':
+                    $this->requireReauth($r);
+                    $d=$r->validate(['content_qa_approved'=>'required|accepted']);
+                    $art=$this->settings->get('shop_offer_art_draft',[]);
+                    if(!is_array($art))$art=[];
+                    foreach($art as $offerId=>$assetId){
+                        abort_unless(is_string($offerId)&&is_string($assetId)&&
+                            DB::table('studio_media')->where('id',$assetId)->exists(),422);
+                    }
+                    $this->settings->set('shop_offer_art',$art);
+                    $subject='shop_art';
+                    $success='تم نشر صور المتجر المعتمدة.';
                     break;
                 case 'media_label':
                     $d=$r->validate([
