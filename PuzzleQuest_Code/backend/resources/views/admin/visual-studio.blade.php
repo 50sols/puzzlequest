@@ -5,7 +5,7 @@
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <title>إدارة اللعبة المرئية · PuzzleQuest</title>
 <link rel="stylesheet" href="{{ asset('admin.css') }}">
-<link rel="stylesheet" href="{{ asset('visual-studio.css') }}?v=20261129-revision-delete?v={{ filemtime(public_path('visual-studio.css')) }}">
+<link rel="stylesheet" href="{{ asset('visual-studio.css') }}?v=20261129-restoration-ui?v={{ filemtime(public_path('visual-studio.css')) }}">
 </head>
 <body class="visual-studio">
 <aside>
@@ -265,20 +265,60 @@
         <input type="hidden" name="id" id="scene-id">
         <input type="hidden" name="draft_revision" id="scene-revision" value="1">
         <input type="hidden" name="objects_json" id="scene-objects" value="[]">
+        <input type="hidden" name="scene_mode" id="scene-mode" value="restoration_map">
+        <input type="hidden" name="restoration_json" id="scene-restoration" value="">
         <div class="form-grid">
           <label>معرّف القرية<input name="slug" id="scene-slug" pattern="[a-z0-9_-]{3,80}" required></label>
           <label>العالم<select name="world_id" id="scene-world" required></select></label>
           <label>اسم القرية بالعربية<input name="title_ar" id="scene-ar" required></label>
           <label>English village name<input name="title_en" id="scene-en" required></label>
           <label>الترتيب<input name="position" id="scene-position" type="number" min="1" value="1" required></label>
-          <label>خلفية القرية<select name="background_asset_id" id="scene-bg"><option value="">بدون خلفية</option></select></label>
+          <label class="vs-legacy-only">خلفية القرية<select name="background_asset_id" id="scene-bg"><option value="">بدون خلفية</option></select></label>
+        </div>
+        <div class="vs-mode-tabs" role="group" aria-label="نوع تصميم القرية">
+          <button type="button" id="mode-restoration" class="secondary is-active" aria-pressed="true">✨ ترميم من صورة القرية</button>
+          <button type="button" id="mode-legacy" class="secondary" aria-pressed="false">مبانٍ منفصلة (قديمة)</button>
+        </div>
+        <div id="vs-panorama-fields" class="vs-restoration-images">
+          <p class="vs-hint">اختَر صورتين متطابقتين لنفس القرية. المعاينة تطابق الصورة بالكامل بدون قص، ويمكن رفع الصور من «مكتبة الصور».</p>
+          <div class="form-grid">
+            <div class="vs-image-field">
+              <label for="scene-locked">صورة القرية المطفية (قبل الترميم)</label>
+              <select id="scene-locked"><option value="">اختر الصورة المطفية</option></select>
+              <div class="vs-image-picker">
+                <button type="button" class="vs-image-trigger" aria-haspopup="dialog" aria-expanded="false"
+                  aria-controls="vs-scene-locked-options"><span class="vs-image-trigger-thumb" aria-hidden="true">🖼️</span><span class="vs-image-trigger-title">اختر الصورة المطفية</span>▾</button>
+                <div class="vs-image-popover" id="vs-scene-locked-options" role="dialog" aria-label="اختر صورة القرية المطفية" hidden>
+                  <input type="search" class="vs-image-search" placeholder="ابحث في صور القرية" aria-label="البحث عن صورة القرية المطفية">
+                  <div class="vs-image-results"></div><span class="vs-image-count"></span>
+                </div>
+              </div>
+            </div>
+            <div class="vs-image-field">
+              <label for="scene-restored">صورة القرية المنورة (بعد الترميم)</label>
+              <select id="scene-restored"><option value="">اختر الصورة المنورة</option></select>
+              <div class="vs-image-picker">
+                <button type="button" class="vs-image-trigger" aria-haspopup="dialog" aria-expanded="false"
+                  aria-controls="vs-scene-restored-options"><span class="vs-image-trigger-thumb" aria-hidden="true">🖼️</span><span class="vs-image-trigger-title">اختر الصورة المنورة</span>▾</button>
+                <div class="vs-image-popover" id="vs-scene-restored-options" role="dialog" aria-label="اختر صورة القرية المنورة" hidden>
+                  <input type="search" class="vs-image-search" placeholder="ابحث في صور القرية" aria-label="البحث عن صورة القرية المنورة">
+                  <div class="vs-image-results"></div><span class="vs-image-count"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p id="vs-dimension-status" class="vs-hint" role="status">اختَر صورتين لعرض المطابقة بينهما.</p>
         </div>
         <button>حفظ مسودة القرية والتوزيع</button>
       </form>
     </section>
-    <section><h2>مكتبة المباني والصور</h2>
-      <p>اضغط على صورة لإضافة مبنى على الخريطة. بعد الإضافة اسحب المبنى لتغيير مكانه.</p>
-      <div id="building-gallery" class="vs-gallery vs-building-gallery"></div>
+    <section><h2>صور المراحل — اسحب وضعها على القرية</h2>
+      <p>اسحب كارت المرحلة إلى المبنى المقابل على الصورة، أو اضغط عليه ثم اضغط موضع المبنى. بعد الإضافة اسحب حدود المنطقة من زواياها.</p>
+      <div id="stage-gallery" class="vs-gallery vs-stage-gallery" role="group" aria-label="صور مراحل العالم المختار"></div>
+      <div class="vs-legacy-only">
+        <p>المباني القديمة: اضغط صورة لإضافتها واسحبها على الخلفية.</p>
+        <div id="building-gallery" class="vs-gallery vs-building-gallery"></div>
+      </div>
       <p class="vs-hint">ترقية المباني داخل اللعبة حاليًا تستخدم cottage وwindmill فقط. التوزيعات الإضافية عناصر بصرية ولا تمنح رصيدًا.</p>
     </section>
   </div>
@@ -302,16 +342,40 @@
       <button>حفظ تعريف المبنى</button>
     </form>
   </section>
-  <section><h2>محرر توزيع المباني — معاينة مباشرة</h2>
+  <section class="vs-full-preview-section"><h2>معاينة القرية كاملة — ترميم مبنى بمبنى</h2>
+    <p>الصورة تملأ المحرر بنفس أبعاد الأصل؛ لا تضبط X وY يدويًا. اختر صورة المرحلة واسحبها مباشرة إلى المبنى في القرية.</p>
+    <div class="vs-restoration-toolbar" id="vs-restoration-toolbar">
+      <label>عرض المحاكاة<select id="scene-preview-mode">
+        <option value="none">كل المباني مطفية</option>
+        <option value="completed">تمت المرحلة ولم يتم الترميم (تظل مطفية)</option>
+        <option value="restored">إظهار الترميم المنفذ</option>
+        <option value="all">كل القرية منورة (للمعاينة فقط)</option>
+      </select></label>
+      <label>محاكاة عدد المباني المرممة <input id="scene-preview-progress" type="range" min="0" max="6" value="0" step="1"></label>
+      <strong id="scene-preview-count" aria-live="polite">0 / 6</strong>
+      <label class="check"><input id="scene-grid-toggle" type="checkbox"> إظهار خطوط التوجيه</label>
+    </div>
     <div class="vs-editor">
       <div class="vs-canvas-wrap">
-        <div id="village-canvas" class="vs-canvas" role="region" aria-label="خريطة القرية القابلة للتحريك">
+        <div id="village-canvas" class="vs-canvas" role="region" aria-label="معاينة القرية بالكامل والسحب المباشر لمناطق المراحل">
+          <img id="village-base-image" class="vs-panorama-base" alt="خلفية القرية المطفية بكامل أبعادها" draggable="false">
           <div class="vs-grid-overlay" aria-hidden="true"></div>
           <div id="village-objects"></div>
+          <svg id="village-restoration-overlay" class="vs-restoration-overlay" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-label="مناطق ترميم المباني"></svg>
+          <div id="village-canvas-empty" class="vs-canvas-empty">اختر صورة القرية المطفية من الأعلى لبدء تحديد المباني</div>
         </div>
-        <p>اسحب بالماوس أو الإصبع؛ الحدود نسبية من 0–100% وتُحفظ لكل قرية على حدة.</p>
+        <p>اسحب صورة المرحلة من المكتبة إلى مكان المبنى، وبعدها حرّك المنطقة أو اسحب نقاط حدودها. الإضاءة في المعاينة محاكاة فقط، ولا تغيّر بيانات اللاعبين.</p>
       </div>
       <div class="vs-inspector">
+        <div id="vs-restoration-inspector">
+          <h3>المبنى المرتبط بالمرحلة</h3>
+          <p id="zone-selection-label">اسحب صورة مرحلة إلى مكان المبنى على القرية</p>
+          <p id="zone-selection-status" class="vs-hint">بعد الفوز بالمرحلة يظهر المبنى «جاهز للترميم»؛ ولا ينور إلا بعد تأكيد الترميم داخل اللعبة.</p>
+          <button type="button" class="secondary" id="zone-add-vertex">+ إضافة نقطة للحدود</button>
+          <button type="button" class="secondary" id="zone-remove">حذف ربط المبنى بالمرحلة</button>
+          <p class="vs-hint">كل صورة مرحلة تقابل مبنى واحدًا. يمكنك تعديل مكان وحدود أي مبنى مباشرة على الصورة.</p>
+        </div>
+        <div id="vs-legacy-inspector">
         <h3>إعدادات العنصر المحدد</h3>
         <p id="object-label">اختر مبنى من الخريطة</p>
         <label>النوع (بصري)<select id="object-type"><option value="">عنصر ديكور</option><option value="cottage">Cottage</option><option value="windmill">Windmill</option></select></label>
@@ -324,6 +388,7 @@
         </div>
         <button type="button" class="secondary" id="remove-object">حذف من المشهد</button>
         <p class="vs-hint">التعديل على المشهد مسودة حتى تضغط «حفظ»؛ لا يمس نسخة اللاعب المنشورة.</p>
+        </div>
       </div>
     </div>
   </section>
@@ -383,5 +448,5 @@
 <footer>Draft-first · Assets are referenced by immutable identifiers · No changes to player balances or progress · {{ now()->utc()->format('Y-m-d H:i') }} UTC</footer>
 </main>
 <template id="vs-data">{!! $studioDataJson !!}</template>
-<script src="{{ asset('visual-studio.js') }}?v=20261129-revision-delete?v={{ filemtime(public_path('visual-studio.js')) }}" defer></script>
+<script src="{{ asset('visual-studio.js') }}?v=20261129-restoration-ui?v={{ filemtime(public_path('visual-studio.js')) }}" defer></script>
 </body></html>
