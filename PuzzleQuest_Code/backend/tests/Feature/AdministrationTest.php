@@ -14,6 +14,37 @@ final class AdministrationTest extends TestCase {
     private function player(): array {return app(Identity::class)->guest(['device_name'=>'Test','platform'=>'android','device_id'=>(string)Str::uuid()]);}
     private function auth(array $p): array {return ['Authorization'=>'Bearer '.$p['access_token'],'Idempotency-Key'=>(string)Str::uuid()];}
     private function zip(array $files): string {$path=Storage::disk('local')->path(Str::uuid().'.zip');$zip=new \ZipArchive();$zip->open($path,\ZipArchive::CREATE);foreach($files as$name=>$body)$zip->addFromString($name,$body);$zip->close();return $path;}
+    public function test_targeted_push_is_owner_only_and_requires_consent_and_provider_acceptance(): void {
+        $user=$this->player();$uid=$user['player']['id'];
+        $payload=['user_id'=>$uid,'title'=>'إشعار تجريبي','body'=>'تجربة الرسالة','confirmed'=>1];
+        $this->withSession(['admin_id'=>$this->admin('content'),'admin_reauth_at'=>time()])
+            ->post('/admin/push-test',$payload)->assertForbidden();
+        $this->withSession(['admin_id'=>$this->admin('owner'),'admin_reauth_at'=>time()])
+            ->post('/admin/push-test',$payload)->assertRedirect('/admin/module/12')->assertSessionHasErrors('push');
+        DB::table('users')->where('id',$uid)->update([
+            'is_guest'=>false,'status'=>'active','email_verified_at'=>now(),
+            'preferences'=>Json::encode(['push'=>true]),
+        ]);
+        DB::table('push_devices')->insert([
+            'id'=>(string)Str::uuid(),'user_id'=>$uid,
+            'api_token_id'=>DB::table('api_tokens')->where('user_id',$uid)->value('id'),
+            'token'=>Crypt::encryptString('encrypted-test-token'),'token_hash'=>hash('sha256',Str::uuid()),
+            'platform'=>'android','permission'=>true,'active'=>true,
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $mock=\Mockery::mock(\App\Services\Fcm::class);
+        $mock->shouldReceive('credentials')->once()->andReturn(['project_id'=>'test']);
+        $mock->shouldReceive('send')->once()->withArgs(function($token,$title,$data){
+            return $token==='encrypted-test-token'&&$title['body']==='تجربة الرسالة'
+                &&$data['screen']==='inbox'&&$data['test']==='1';
+        })->andReturn(['accepted'=>true,'name'=>'projects/test/messages/1']);
+        $this->app->instance(\App\Services\Fcm::class,$mock);
+        $this->post('/admin/push-test',$payload)->assertRedirect('/admin/module/12')->assertSessionHas('success');
+        $this->assertSame(1,DB::table('inbox')->where('user_id',$uid)->where('category','system')
+            ->where('logical_id','like','admin-push-test:%')->count());
+        $this->get('/admin/module/11')->assertOk()->assertSee('release-history');
+    }
+
     public function test_all_thirteen_admin_modules_and_eight_setting_views_render(): void {$id=$this->admin();$this->withSession(['admin_id'=>$id,'admin_reauth_at'=>time()]);for($module=1;$module<=13;$module++)$this->get('/admin/module/'.$module)->assertOk()->assertSee('PuzzleQuest');foreach(['general','android','ios','push','security','privacy','hosting','google']as$tab)$this->get('/admin/module/13?tab='.$tab)->assertOk();}
     public function test_admin_login_and_unauthorized_roles_are_enforced(): void {$id=$this->admin('content');$this->get('/admin')->assertRedirect('/admin/login');$this->post('/admin/login',['email'=>DB::table('admins')->where('id',$id)->value('email'),'password'=>'Strong-owner-password-9182'])->assertRedirect('/admin');$this->get('/admin/module/3')->assertOk();$this->get('/admin/module/11')->assertForbidden();$this->post('/admin/module/4',['action'=>'offer_price','id'=>'hint_pack','price'=>1])->assertForbidden();}
     public function test_expired_admin_reauthentication_prevents_sensitive_mutation(): void {$id=$this->admin();$this->withSession(['admin_id'=>$id,'admin_reauth_at'=>time()-700])->post('/admin/module/9',['action'=>'ad_units','units'=>'123'])->assertSessionHasErrors('reauth');$this->assertDatabaseMissing('settings',['key'=>'ad_units']);}

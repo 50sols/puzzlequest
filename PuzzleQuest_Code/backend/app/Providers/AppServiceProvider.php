@@ -17,6 +17,11 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('identity',fn($r)=>Limit::perMinute(12)->by($r->ip()));
         RateLimiter::for('ssv',fn($r)=>Limit::perMinute(600)->by($r->ip()));
         RateLimiter::for('admin-login',fn($r)=>Limit::perMinute(5)->by($r->ip()));
+        RateLimiter::for('admin-push-test',function($r){
+            $id=$r->attributes->get('admin')?->id ?? $r->ip();
+            return [Limit::perMinute(1)->by('test-push-minute:'.$id),
+                Limit::perDay(5)->by('test-push-day:'.$id)];
+        });
         // Bulk ZIP scans can be repeated during editing. Separate the cheap
         // preview and the destructive import budgets, and scope both to an
         // authenticated administrator rather than a shared cPanel office IP.

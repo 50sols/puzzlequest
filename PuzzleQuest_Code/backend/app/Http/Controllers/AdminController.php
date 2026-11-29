@@ -26,7 +26,19 @@ final class AdminController extends Controller {
             case 9:$data['policy']=config('puzzlequest.rules.advertising');$data['records']=DB::table('reward_requests')->orderByDesc('created_at')->limit(50)->get(['id','user_id','type','state','created_at','updated_at']);break;
             case 10:$data['records']=DB::table('support_tickets')->orderByDesc('updated_at')->limit(100)->get(['id','user_id','category','title','state','created_at']);if($selected){$data['ticket']=DB::table('support_tickets')->where('id',$selected)->first();$data['replies']=DB::table('support_replies')->where('ticket_id',$selected)->orderBy('id')->get();}break;
             case 11:$data['records']=DB::table('system_releases')->orderByDesc('created_at')->limit(30)->get(['id','version','state','backup_path','created_at']);$data['version']=app(Updates::class)->version();$data['backups']=collect(Storage::disk('local')->files('backups'))->filter(fn($x)=>str_ends_with($x,'.pqb'))->values();break;
-            case 12:$data['records']=DB::table('push_campaigns')->orderByDesc('created_at')->limit(100)->get(['id','category','state','local_wall_time','expires_at','created_at']);$data['deliveries']=DB::table('push_deliveries')->orderByDesc('updated_at')->limit(40)->get(['campaign_id','user_id','timezone','original_due_at','due_at','state','reason']);break;
+            case 12:$data['records']=DB::table('push_campaigns')->orderByDesc('created_at')->limit(100)->get(['id','category','state','local_wall_time','expires_at','created_at']);$data['deliveries']=DB::table('push_deliveries')->orderByDesc('updated_at')->limit(40)->get(['campaign_id','user_id','timezone','original_due_at','due_at','state','reason']);
+                if($r->attributes->get('admin')->role==='owner'){
+                    $search=mb_substr(trim((string)$r->query('user_q','')),0,100);
+                    $users=DB::table('users')->where('is_guest',false)->where('status','active')
+                        ->whereExists(fn($query)=>$query->selectRaw('1')->from('push_devices')
+                            ->whereColumn('push_devices.user_id','users.id')
+                            ->where('push_devices.active',true)->where('push_devices.permission',true));
+                    if($search!=='')$users->where(fn($query)=>$query->where('name','like','%'.$search.'%')
+                        ->orWhere('email','like','%'.$search.'%'));
+                    $data['push_test_users']=$users->orderBy('name')->limit(150)->get(['id','name','email']);
+                    $data['push_test_query']=$search;
+                }
+                break;
             case 13:$data['tab']=$r->query('tab','general');$data['settings']=DB::table('settings')->get(['key','secret','updated_at']);$data['legal']=DB::table('legal_documents')->get();$data['admins']=DB::table('admins')->get(['id','name','email','role','active']);$data['runtime']=['version'=>app(Updates::class)->version(),'PHP'=>PHP_VERSION,'Laravel'=>app()->version(),'domain'=>config('app.url'),'Firebase'=>config('puzzlequest.firebase_project'),'Google Audience'=>config('puzzlequest.google_client_id')];break;
         }
         $forms=config('admin_forms.'.$module,[]);
