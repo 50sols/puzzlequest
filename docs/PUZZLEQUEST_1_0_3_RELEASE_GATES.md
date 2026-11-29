@@ -21,3 +21,6 @@
 
 ## Authorized CI trigger — 2026-11-29
 Owner explicitly requested running the two existing branch-push workflows: QA APK and signed-admin-update validation. This documentation commit intentionally triggers their `push` events. The admin publish job is deliberately not activated without trusted release-signing configuration and acceptance; no production deployment is authorized.
+
+## v1.0.4 owner-authorized signed release attempt
+The owner explicitly requested running Actions and producing the v1.0.4 dashboard update and QA APK. This release-marker push triggers both branch-push workflows and enables the signed-update publish job only after Laravel validation succeeds, using the trusted `release-signing` environment. The package must not be represented as installable if signing secrets or validation fail.
