@@ -202,6 +202,38 @@
         <p class="vs-hint">لا نغيّر هوية المرحلة أو ترتيبها بعد النشر حفاظًا على تقدم اللاعبين.</p>
         <button>حفظ بيانات المرحلة</button>
       </form>
+      <div class="vs-level-image-panel">
+        <h3>صورة المرحلة — من نفس صفحة المراحل</h3>
+        <p class="vs-hint">يمكن رفع صورة للمرحلة ومعاينتها قبل حزمة البازل. تُحفظ مسودة ولا تظهر للاعب إلا عند اعتماد ZIP المرحلة. الصورة الفعلية داخل اللعب هي master.png من الحزمة المعتمدة.</p>
+        <form method="post" action="/admin/visual-studio" id="level-image-form">
+          @csrf<input type="hidden" name="action" value="level_image_save">
+          <input type="hidden" name="level_id" id="level-image-level-id">
+          <input type="hidden" name="image_document_id" id="level-image-doc-id">
+          <input type="hidden" name="image_draft_revision" id="level-image-doc-revision">
+          <div class="vs-image-field">
+            <label for="level-image">اختر صورة المرحلة</label>
+            <select id="level-image" name="image_asset_id"><option value="">بدون صورة</option></select>
+            <div class="vs-image-picker">
+              <button type="button" class="vs-image-trigger" aria-haspopup="dialog"
+                aria-expanded="false" aria-controls="vs-level-image-options">
+                <span class="vs-image-trigger-thumb" aria-hidden="true">🖼️</span>
+                <span class="vs-image-trigger-title">بدون صورة</span>▾</button>
+              <div class="vs-image-popover" role="dialog" aria-label="صور المراحل"
+                id="vs-level-image-options" hidden>
+                <input type="search" class="vs-image-search" placeholder="ابحث عن صورة المرحلة"
+                  aria-label="ابحث عن صورة المرحلة">
+                <div class="vs-image-results"></div><span class="vs-image-count"></span>
+              </div>
+            </div>
+          </div>
+          <img id="level-image-preview" class="vs-revision-thumb" alt="معاينة الصورة المختارة للمرحلة">
+          <label for="level-image-upload">رفع صورة مرحلة جديدة PNG أو JPEG أو WebP
+            <input id="level-image-upload" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <button type="button" class="secondary" id="level-image-upload-btn">رفع الصورة واختيارها</button>
+          <p id="level-image-state" class="vs-hint" role="status">احفظ المرحلة أولًا لاختيار صورتها.</p>
+          <button type="submit" id="level-image-save-btn" disabled>حفظ مسودة صورة المرحلة</button>
+        </form>
+      </div>
       <form method="post" action="/admin/visual-studio" id="level-hide-form"
         data-confirm="إخفاء المرحلة عن البدايات الجديدة؟ لن تتغير المحاولات القديمة.">
         @csrf<input type="hidden" name="action" value="level_unpublish">
@@ -231,8 +263,10 @@
           <input type="hidden" name="id" id="publish-revision-id">
           <input type="hidden" name="expected_level_id" id="publish-level-id">
           <input type="hidden" name="expected_piece_count" id="publish-piece-count">
+          <input type="hidden" name="image_document_id" id="publish-level-image-id">
+          <input type="hidden" name="image_draft_revision" id="publish-level-image-revision">
           <label class="check"><input type="checkbox" name="device_qa" value="1" id="publish-device-qa" required> تم اختبار هذا الإصدار (الصورة والقطع والأقنعة) على جهاز فعلي</label>
-          <button type="submit" id="publish-level-btn" disabled>✅ اعتماد ونشر الإصدار المحدد</button>
+          <button type="submit" id="publish-level-btn" disabled>✅ اعتماد ونشر المرحلة وصورتها</button>
           <p class="vs-hint">النشر يفعّل هذه النسخة للاعبين الجدد فقط بعد تأكيد كلمة مرور الإدارة خلال آخر 10 دقائق.</p>
         </form>
         <form method="post" action="/admin/visual-studio" id="level-delete-form"
@@ -269,6 +303,7 @@
           </label>
           <p id="upload-probe-status" class="vs-upload-status" role="status" aria-live="polite">سيتم اكتشاف العالم والمرحلة وعدد القطع من الحزمة ومراجعة المطابقة قبل الاستيراد.</p>
           <button type="submit" id="upload-level-button">فحص الحزمة وإنشاء إصدار جاهز</button>
+          <p class="vs-hint">بعد الرفع تختار الإصدار من القائمة أعلاه وتضغط «اعتماد ونشر المرحلة وصورتها» من نفس الصفحة.</p>
         </form>
       </div>
     </div>
