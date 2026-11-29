@@ -88,6 +88,154 @@ final class VisualStudioTest extends TestCase {
             ->where('id','magic_level_001')->value('world_id'));
     }
 
+    public function test_world_can_launch_from_same_page_after_first_stage_and_paired_art_approval(): void {
+        $this->signIn();
+        $this->post('/admin/visual-studio',[
+            'action'=>'world_save','id'=>'island_world',
+            'title_ar'=>'عالم الجزيرة','title_en'=>'Island World','position'=>7,
+        ])->assertRedirect('/admin/visual-studio?tab=worlds&world=island_world#worlds');
+        $this->post('/admin/visual-studio',[
+            'action'=>'world_first_level_save','id'=>'level_001_island_world',
+            'world_id'=>'island_world','position'=>1,'display_code'=>'7-1',
+            'title_ar'=>'بداية الجزيرة','title_en'=>'Island Beginning',
+        ])->assertRedirect('/admin/visual-studio?tab=worlds&world=island_world#worlds');
+        $this->assertDatabaseHas('levels',[
+            'id'=>'level_001_island_world','world_id'=>'island_world',
+            'display_code'=>'7-1','published'=>0,'active_revision_id'=>null,
+        ]);
+        $cover=$this->mediaId();$background=$this->mediaId();
+        $this->post('/admin/visual-studio',[
+            'action'=>'document_save','kind'=>'world_art','slug'=>'world_island_world',
+            'world_id'=>'island_world','position'=>7,
+            'title_ar'=>'عالم الجزيرة','title_en'=>'Island World',
+            'cover_asset_id'=>$cover,'background_asset_id'=>'',
+        ])->assertRedirect('/admin/visual-studio?tab=worlds&world=island_world#worlds');
+        $art=DB::table('studio_documents')->where('kind','world_art')
+            ->where('world_id','island_world')->first();
+        $request=[
+            'action'=>'world_launch','id'=>'island_world','first_level_id'=>'level_001_island_world',
+            'art_document_id'=>$art->id,'art_draft_revision'=>1,
+            'content_qa_approved'=>1,'metadata_only_ack'=>1,
+        ];
+        $this->post('/admin/visual-studio',$request)->assertSessionHasErrors('art_document_id');
+        $this->assertDatabaseHas('worlds',['id'=>'island_world','published'=>0]);
+        $this->post('/admin/visual-studio',[
+            'action'=>'document_save','kind'=>'world_art','id'=>$art->id,'draft_revision'=>1,
+            'slug'=>'world_island_world','world_id'=>'island_world','position'=>7,
+            'title_ar'=>'عالم الجزيرة','title_en'=>'Island World',
+            'cover_asset_id'=>$cover,'background_asset_id'=>$background,
+        ])->assertRedirect('/admin/visual-studio?tab=worlds&world=island_world#worlds');
+        $request['art_draft_revision']=2;
+        $this->post('/admin/visual-studio',$request+['content_qa_approved'=>0])
+            ->assertSessionHasErrors('content_qa_approved');
+        $this->withSession(['admin_reauth_at'=>time()-1000])
+            ->post('/admin/visual-studio',$request)->assertSessionHasErrors('reauth');
+        $this->withSession(['admin_reauth_at'=>time()])
+            ->post('/admin/visual-studio',$request)
+            ->assertRedirect('/admin/visual-studio?tab=worlds&world=island_world#worlds');
+        $this->assertDatabaseHas('worlds',['id'=>'island_world','published'=>1]);
+        $this->assertDatabaseHas('studio_documents',[
+            'id'=>$art->id,'kind'=>'world_art','state'=>'published','live_revision'=>1,
+        ]);
+        $this->assertDatabaseHas('levels',[
+            'id'=>'level_001_island_world','published'=>0,'active_revision_id'=>null,
+        ]);
+        $catalog=app(\App\Services\Game::class)->catalog(null)['catalog'];
+        $world=collect($catalog['worlds'])->firstWhere('id','island_world');
+        $this->assertTrue($world['published']);
+        $this->assertSame(0,$world['playable_level_count']);
+        $this->assertSame('7-1',$world['first_level']['display_code']);
+        $this->assertFalse($world['first_level']['playable']);
+        $this->assertFalse(collect($catalog['levels'])
+            ->contains(fn($l)=>$l['id']==='level_001_island_world'));
+        $docs=collect($catalog['studio_content']);
+        $published=$docs->first(fn($d)=>$d['kind']==='world_art'&&$d['world_id']==='island_world');
+        $this->assertSame($cover,$published['payload']['cover_asset_id']);
+        $this->assertSame($background,$published['payload']['background_asset_id']);
+        $this->assertArrayHasKey($cover,$catalog['studio_assets']);
+        $this->assertArrayHasKey($background,$catalog['studio_assets']);
+    }
+
+    public function test_new_world_cannot_publish_without_first_stage_and_both_approved_art_images(): void {
+        $this->signIn();
+        $this->post('/admin/visual-studio',[
+            'action'=>'world_save','id'=>'empty_island',
+            'title_ar'=>'جزيرة جديدة','title_en'=>'New Island','position'=>9,
+        ])->assertRedirect();
+        $this->post('/admin/visual-studio',[
+            'action'=>'world_visibility','id'=>'empty_island','published'=>1,
+            'content_qa_approved'=>1,
+        ])->assertSessionHasErrors('first_level_id');
+        $this->post('/admin/visual-studio',[
+            'action'=>'world_first_level_save','id'=>'level_001_empty_island',
+            'world_id'=>'empty_island','position'=>2,'display_code'=>'9-1',
+            'title_ar'=>'خطأ الترتيب','title_en'=>'Wrong Position',
+        ])->assertSessionHasErrors('position');
+        $this->post('/admin/visual-studio',[
+            'action'=>'world_first_level_save','id'=>'level_001_empty_island',
+            'world_id'=>'empty_island','position'=>1,'display_code'=>'9-1',
+            'title_ar'=>'بداية الجزيرة','title_en'=>'Island First',
+        ])->assertRedirect();
+        $this->post('/admin/visual-studio',[
+            'action'=>'world_visibility','id'=>'empty_island','published'=>1,
+            'content_qa_approved'=>1,
+        ])->assertSessionHasErrors('published');
+        $this->assertDatabaseHas('worlds',['id'=>'empty_island','published'=>0]);
+    }
+
+    public function test_stage_image_is_draft_until_same_level_zip_is_qa_published(): void {
+        $this->signIn();
+        $levelId='green_valley_house_001';
+        $media=$this->mediaId();
+        $this->post('/admin/visual-studio',[
+            'action'=>'level_image_save','level_id'=>$levelId,'image_asset_id'=>$media,
+        ])->assertRedirect('/admin/visual-studio?tab=levels&world=green_valley&level='.
+            $levelId.'#levels');
+        $doc=DB::table('studio_documents')->where('kind','level_art')->first();
+        $this->assertSame($levelId,Json::read($doc->draft_payload)['level_id']);
+        $this->assertNull($doc->published_payload);
+        $this->assertFalse(collect(app(\App\Services\StudioDocuments::class)
+            ->publicCatalog()['items'])->contains(fn($d)=>$d['kind']==='level_art'));
+        $revisionId=(string)Str::uuid();
+        $prefix='content/'.$levelId.'/stage_art_test_12345';
+        $directory=public_path($prefix);
+        if(!is_dir($directory))mkdir($directory,0755,true);
+        $bytes='stage-imagery-test';
+        file_put_contents($directory.'/master.png',$bytes);
+        DB::table('content_revisions')->insert([
+            'id'=>$revisionId,'level_id'=>$levelId,'revision'=>'stage-art-test-36',
+            'state'=>'ready','payload'=>Json::encode([
+                'piece_count'=>36,'asset_prefix'=>$prefix,
+                'hashes'=>['master.png'=>hash('sha256',$bytes)],
+            ]),'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $request=[
+            'action'=>'content_publish','id'=>$revisionId,'expected_level_id'=>$levelId,
+            'expected_piece_count'=>'36','device_qa'=>1,
+            'image_document_id'=>$doc->id,'image_draft_revision'=>1,
+        ];
+        try{
+            $this->post('/admin/visual-studio',
+                array_merge($request,['image_draft_revision'=>2]))->assertStatus(409);
+            $this->assertDatabaseHas('content_revisions',['id'=>$revisionId,'state'=>'ready']);
+            $this->assertNull(DB::table('studio_documents')
+                ->where('id',$doc->id)->value('published_payload'));
+            $this->post('/admin/visual-studio',$request)
+                ->assertRedirect('/admin/visual-studio?tab=levels&world=green_valley&level='.
+                    $levelId.'&revision='.$revisionId.'#levels');
+            $this->assertDatabaseHas('content_revisions',['id'=>$revisionId,'state'=>'published']);
+            $this->assertDatabaseHas('studio_documents',[
+                'id'=>$doc->id,'state'=>'published','live_revision'=>1,
+            ]);
+            $published=collect(app(\App\Services\StudioDocuments::class)
+                ->publicCatalog()['items'])->first(fn($d)=>$d['kind']==='level_art');
+            $this->assertSame($levelId,$published['payload']['level_id']);
+            $this->assertSame($media,$published['payload']['image_asset_id']);
+        }finally{
+            @unlink($directory.'/master.png');@rmdir($directory);
+        }
+    }
+
     public function test_world_image_drafts_stay_isolated_and_keep_selected_world_after_save(): void {
         $this->signIn();
         $green=$this->mediaId();
