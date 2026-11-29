@@ -47,6 +47,8 @@ final class VisualStudioController extends Controller {
                     'piece_count'=>(int)($payload['piece_count']??0),
                 ];
             })->all();
+        $shopArt=$this->settings->get('shop_offer_art',[]);
+        $offers=config('puzzlequest.rules.store.offers',[]);
         $labels=$this->settings->get('visual_media_labels',[]);
         $media=DB::table('studio_media')->orderByDesc('created_at')->limit(500)
             ->get(['id','mime','width','height','sha256','bytes','created_at'])
@@ -71,7 +73,7 @@ final class VisualStudioController extends Controller {
         // non-executable application/json script node (safe against </script>).
         $studioDataJson=json_encode([
             'worlds'=>$worlds,'levels'=>$levels,'revisions'=>$revisions,
-            'media'=>$media,'documents'=>$documents,
+            'media'=>$media,'documents'=>$documents,'shop_art'=>$shopArt,'shop_offers'=>$offers,
             'can_delete_revisions'=>$this->actor($request)->role==='owner',
         ],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|
           JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
@@ -273,6 +275,23 @@ final class VisualStudioController extends Controller {
                             'available'=>true,
                         ],201)->header('Cache-Control','no-store');
                     }
+                    break;
+                case 'shop_art_save':
+                    $d=$r->validate([
+                        'offer_id'=>'required|string|max:50',
+                        'media_id'=>'nullable|uuid',
+                    ]);
+                    $allowed=collect(config('puzzlequest.rules.store.offers',[]))
+                        ->pluck('id')->all();
+                    abort_unless(in_array($d['offer_id'],$allowed,true),422);
+                    if(!empty($d['media_id']))abort_unless(
+                        DB::table('studio_media')->where('id',$d['media_id'])->exists(),422);
+                    $art=$this->settings->get('shop_offer_art',[]);
+                    if(!is_array($art))$art=[];
+                    if(empty($d['media_id']))unset($art[$d['offer_id']]);
+                    else $art[$d['offer_id']]=$d['media_id'];
+                    $this->settings->set('shop_offer_art',$art);
+                    $subject=$d['offer_id'];
                     break;
                 case 'media_label':
                     $d=$r->validate([
