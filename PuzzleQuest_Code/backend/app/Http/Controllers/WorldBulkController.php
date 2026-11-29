@@ -28,6 +28,10 @@ final class WorldBulkController extends Controller {
     }
     public function upload(Request $r,WorldBulkImport $bulk){
         $actor=$this->actor($r);
+        // Authorization must precede validation and ZIP parsing to avoid
+        // leaking details of the privileged publishing operation.
+        if($r->input('mode')==='import_publish')
+            abort_unless($actor->role==='owner',403);
         $d=$r->validate(['mode'=>'required|in:preview,import,import_publish','bundle'=>'required|file|max:524288',
             'expected_sha256'=>'required_unless:mode,preview|nullable|regex:/^[a-f0-9]{64}$/D',
             'confirm_world_id'=>'required_unless:mode,preview|nullable|regex:/^[a-z0-9_]{3,70}$/D',
