@@ -102,4 +102,47 @@ void main() {
     await tester.pump();
     expect(building,'windmill');
   });
+
+  testWidgets('Village stays dark after puzzle until separately restored', (tester) async {
+    final scene=<String,dynamic>{
+      'id':'village-restore','kind':'village_scene',
+      'title':{'ar':'قرية','en':'Village'},
+      'payload':{
+        'mode':'restoration_map',
+        'locked_asset_id':'studio-dark','restored_asset_id':'studio-bright',
+        'zones':[{
+          'id':'house','level_id':'green_valley_house_001',
+          'label':'البيت',
+          'polygon':[[0.1,0.2],[0.4,0.2],[0.4,0.6],[0.1,0.6]],
+        }],
+      },
+    };
+    const assets=<String,dynamic>{
+      'studio-dark':{'width':1448,'height':1086},
+      'studio-bright':{'width':1448,'height':1086},
+    };
+    String? restoredId;
+    Widget page(String state)=>MaterialApp(home:Scaffold(
+      body:SizedBox(width:420,height:360,child:PublishedVillageScene(
+        scene:scene,scenes:[scene],assets:assets,buildings:const [],
+        restoration:{'house':state},onSelect:(_){},onBuildingTap:(_){},
+        onRestore:(id)=>restoredId=id,
+      )),
+    ));
+    await tester.pumpWidget(page('locked'));
+    await tester.pump();
+    expect(find.text('🔒 أكمل المرحلة'),findsOneWidget);
+    expect(find.text('✨ تم الترميم'),findsNothing);
+    await tester.pumpWidget(page('ready'));
+    await tester.pump();
+    expect(find.text('🔨 رمّم المبنى'),findsOneWidget);
+    expect(find.text('✨ تم الترميم'),findsNothing);
+    await tester.tap(find.byKey(const ValueKey('restore-landmark-house')));
+    expect(restoredId,'house');
+    await tester.pumpWidget(page('restored'));
+    await tester.pump();
+    expect(find.text('✨ تم الترميم'),findsOneWidget);
+    expect(find.byType(ClipPath),findsWidgets);
+  });
+
 }
