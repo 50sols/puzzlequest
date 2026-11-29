@@ -64,6 +64,13 @@ jobs:
       - name: Install Flutter packages
         run: flutter pub get
 
+      - name: Verify resolved dependency lockfile
+        run: |
+          if ! git diff --exit-code -- pubspec.lock; then
+            echo "::error::pubspec.lock is out of sync with pubspec.yaml. Commit the generated lockfile before accepting QA artifacts."
+            exit 1
+          fi
+
       - name: Analyze Flutter
         run: flutter analyze --no-fatal-infos
 
@@ -129,6 +136,18 @@ jobs:
             'server_fix_deployed':False,
             'note':'Requires compatible Laravel v1.0.1 gateway deployed for full end-to-end validation.'
           }, indent=2)+'\n')
+          PY
+
+      - name: Verify source and QA artifact are traceable to the same SHA
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -s dist/BUILD_INFO.json
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          data=json.loads(Path('dist/BUILD_INFO.json').read_text())
+          assert data['git_sha']==os.environ['GITHUB_SHA']
+          assert data['type']=='QA_APK_NOT_PLAY_STORE'
           PY
 
       - name: Upload APK for device testing
