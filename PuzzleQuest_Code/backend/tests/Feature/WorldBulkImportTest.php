@@ -335,11 +335,13 @@ final class WorldBulkImportTest extends TestCase {
             $this->assertDatabaseHas('worlds',['id'=>$worldId,'position'=>97]);
             $this->assertDatabaseHas('levels',['id'=>$levelId,'display_code'=>'97-1']);
             $oldStillActive=DB::table('levels')->where('id',$levelId)->value('active_revision_id');
-            $this->postJson('/admin/visual-studio/bulk',[
+            $reconciledPublish=$this->postJson('/admin/visual-studio/bulk',[
                 'mode'=>'import_publish','expected_sha256'=>$reconcilePreview->json('sha256'),
                 'confirm_world_id'=>$worldId,'publish_qa'=>'1','publish_confirm'=>'1','update_existing'=>'1',
                 'bundle'=>new UploadedFile($outer,'bulk-world.zip','application/zip',null,true),
-            ])->assertOk()->assertJsonPath('updated_existing',true);
+            ]);
+            $this->assertSame(200,$reconciledPublish->status(),$reconciledPublish->getContent());
+            $reconciledPublish->assertJsonPath('updated_existing',true);
             $this->assertDatabaseHas('levels',['id'=>$levelId,'display_code'=>'97-1',
                 'title'=>json_encode($meta['title'],JSON_UNESCAPED_UNICODE)]);
             $this->assertNotSame($oldStillActive,DB::table('levels')->where('id',$levelId)->value('active_revision_id'));
