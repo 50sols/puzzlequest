@@ -506,6 +506,29 @@
     const host=E(target);host.replaceChildren();
     if(!payload){host.textContent='لم يُنشر هذا المحتوى بعد';return;}
     const scene=payload.payload||payload;
+    host.style.backgroundImage='none';
+    if(scene.mode==='restoration_map'){
+      const dark=image(scene.locked_asset_id),bright=image(scene.restored_asset_id);
+      if(!dark){host.textContent='صورة القرية المطفية غير متاحة';return;}
+      const sourceMedia=media.find(a=>a.id===scene.locked_asset_id);
+      if(sourceMedia?.width&&sourceMedia?.height)
+        host.style.aspectRatio=String(sourceMedia.width)+' / '+String(sourceMedia.height);
+      const img=document.createElement('img');img.src=dark;img.alt='القرية قبل الترميم';
+      img.className='vs-mini-panorama-img';host.append(img);
+      const all=E('scene-preview-mode').value==='all';
+      const partial=E('scene-preview-mode').value==='restored';
+      const count=Number(E('scene-preview-progress').value)||0;
+      for(const [i,zone] of (scene.zones||[]).entries()){
+        if(!bright||!(all||(partial&&i<count)))continue;
+        const light=document.createElement('img');light.src=bright;light.alt='';
+        light.className='vs-mini-panorama-img';
+        light.style.clipPath='polygon('+zone.polygon.map(p=>
+          (p[0]*100)+'% '+(p[1]*100)+'%').join(', ')+')';
+        host.append(light);
+      }
+      return;
+    }
+    host.style.aspectRatio='4 / 3';
     const source=image(scene.background_asset_id||scene.cover_asset_id);
     host.style.backgroundImage=source?'url("'+source+'")':'none';
     if(!source)host.textContent='لا توجد خلفية محددة';
@@ -526,6 +549,8 @@
     mini('compare-live',d?.published_payload?.payload||null);
   };
   compare.addEventListener('change',showCompare);
+  E('scene-preview-progress').addEventListener('input',showCompare);
+  E('scene-preview-mode').addEventListener('change',showCompare);
   if(comparable.length){compare.value=comparable[0].id;showCompare();}
   let activeScene=null,placed=[],selection=null;
   const limit=(x,min,max)=>Math.min(max,Math.max(min,Number.isFinite(x)?x:min));
