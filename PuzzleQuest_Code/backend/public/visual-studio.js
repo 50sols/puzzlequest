@@ -617,7 +617,7 @@
     const width=.09,height=.10,x=p[0],y=p[1];
     const zone={
       id:'zone_'+Math.random().toString(36).slice(2,11),level_id:stage,
-      min_stars:1,polygon:[
+      label:name(sceneStage(stage)),min_stars:1,polygon:[
         [limit(x-width,0,1),limit(y-height,0,1)],
         [limit(x+width,0,1),limit(y-height,0,1)],
         [limit(x+width,0,1),limit(y+height,0,1)],
@@ -796,7 +796,9 @@
     selection=null;
     E('scene-id').value=d?.id||'';E('scene-revision').value=d?.draft_revision||1;
     E('scene-slug').value=d?.slug||'';E('scene-slug').readOnly=!!d;
-    E('scene-world').value=d?.world_id||worlds[0]?.id||'';
+    const requestedWorld=worlds.some(w=>w.id===deepLink.get('world'))
+      ?deepLink.get('world'):worlds[0]?.id||'';
+    E('scene-world').value=d?.world_id||requestedWorld;
     E('scene-ar').value=d?.title?.ar||'';E('scene-en').value=d?.title?.en||'';
     E('scene-position').value=d?.position||(scenes.length+1);
     E('scene-bg').value=d?.draft_payload?.background_asset_id||'';
@@ -907,5 +909,7 @@
     if(!selected())return;
     placed=placed.filter(o=>o.id!==selection);selection=null;draw();
   });
-  fillSceneSelect();openScene(scenes.find(d=>d.id===deepLink.get('village'))||scenes[0]||null);
+  fillSceneSelect();
+  openScene(scenes.find(d=>d.id===deepLink.get('village'))||
+    scenes.find(d=>d.world_id===deepLink.get('world'))||scenes[0]||null);
 })();
