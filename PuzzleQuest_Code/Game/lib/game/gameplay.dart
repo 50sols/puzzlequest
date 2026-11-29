@@ -580,10 +580,22 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         ]),
       ),
     ));}
-    if(_error!=null) {return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
-      Text(_error!,textAlign:TextAlign.center),
-      const SizedBox(height:16),FilledButton(onPressed:widget.onExit,child:Text(s.tr('العودة','Back'))),
-    ]));}
+    if(_error!=null) {return Center(child:Padding(
+      padding:const EdgeInsets.symmetric(horizontal:24),
+      child:Column(mainAxisSize:MainAxisSize.min,children:[
+        const Icon(Icons.wifi_off_rounded,size:48,color:PQColors.gold),
+        const SizedBox(height:12),
+        Text(s.tr('تعذّر تحميل بعض ملفات المرحلة. تحقق من الاتصال ثم حاول مجددًا.',
+          'Some level files could not load. Check your connection and retry.'),
+          textAlign:TextAlign.center),
+        const SizedBox(height:16),
+        FilledButton(onPressed:(){setState((){
+          _error=null;_loading=true;_loadProgress=0;
+        });unawaited(_initialize());},
+          child:Text(s.tr('إعادة المحاولة','Retry download'))),
+        TextButton(onPressed:widget.onExit,child:Text(s.tr('العودة','Back'))),
+      ]),
+    ));}
     final manifest=_manifest!;final board=_board!;
     return PopScope(canPop:false,onPopInvokedWithResult:(didPop,result){if(!didPop)_pause();},child:Column(children:[
        if(_practice)Padding(padding:const EdgeInsets.all(6),
