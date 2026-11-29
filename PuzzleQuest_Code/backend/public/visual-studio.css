@@ -123,3 +123,15 @@
   padding:12px;color:#a99aca;font-size:12px}
 .vs-duo-preview .vs-preview-empty[hidden]{display:none}
 @media(max-width:650px){.vs-image-popover{position:relative;top:5px}.vs-image-results{max-height:240px}}
+
+
+/* Explicit destructive control for an unpublished, currently selected revision. */
+#level-delete-form[hidden]{display:none!important}
+#level-delete-form{margin:12px 0;padding:12px 14px;border:1px solid #9d4760;
+  border-radius:12px;background:rgba(142,38,69,.12)}
+#level-delete-form .vs-hint{display:block;margin-top:7px}
+#level-delete-form .vs-danger-btn{background:#ac3455;color:#fff;border:1px solid #e36a88;
+  min-height:43px;margin-top:8px}
+#level-delete-form .vs-danger-btn:hover,#level-delete-form .vs-danger-btn:focus-visible{
+  background:#d13d63;border-color:#ff9aae}
+#level-delete-form .vs-danger-btn:disabled{opacity:.45;cursor:not-allowed}
