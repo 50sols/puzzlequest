@@ -179,9 +179,22 @@ final class WorldBulkImport {
         if(!$old)return $this->docs->create($data,$actor);
         if($old->world_id!==($data['world_id']??null) || $old->state==='retired')
             $this->invalid('تعذر تعديل صورة مرتبطة بعالم آخر أو مستند متقاعد.');
-        // Protect unrelated unfinished edits on already published art.
-        if($old->state==='published' && $this->docs->serialize($old)['has_pending_changes'])
-            $this->invalid('هناك تعديل غير منشور على الصور. اعتمده أو تراجع عنه قبل استيراد ZIP جديد.');
+        // A draft from this exact ZIP can be published on the next request.
+        // Do NOT overwrite unrelated drafts edited by another administrator.
+        $snapshot=$this->docs->serialize($old);
+        if($old->state==='published' && $snapshot['has_pending_changes']){
+            if($snapshot['title']!==$data['title'] || $snapshot['position']!==$data['position'])
+                $this->invalid('هناك تعديل غير منشور على الصور. راجعه قبل استيراد ZIP آخر.');
+            $draft=$snapshot['draft_payload'];
+            foreach($data['payload'] as $key=>$newAssetId){
+                $oldId=$draft[$key]??null;
+                $oldHash=$oldId?DB::table('studio_media')->where('id',$oldId)->value('sha256'):null;
+                $newHash=DB::table('studio_media')->where('id',$newAssetId)->value('sha256');
+                if(!$oldHash || !$newHash || !hash_equals($oldHash,$newHash))
+                    $this->invalid('هناك صورة مسودة مختلفة في الإدارة. راجعها قبل استيراد ملف جديد.');
+            }
+            return $snapshot; // Exact same requested art, no conflicting edit.
+        }
         return $this->docs->edit($old->id,$data,(int)$old->draft_revision);
     }
     private function existingRevision(array $part,string $levelId,string $revision): ?array {
@@ -213,6 +226,13 @@ final class WorldBulkImport {
         $width=imagesx($bitmap);$height=imagesy($bitmap);
         ob_start();$ok=imagepng($bitmap,null,6);$bytes=ob_get_clean();imagedestroy($bitmap);
         if(!$ok||!is_string($bytes)||strlen($bytes)>16777216)$this->invalid('تعذر معالجة الصورة.');
+        $digest=hash('sha256',$bytes);
+        $match=DB::table('studio_media')->where('sha256',$digest)
+            ->where('width',$width)->where('height',$height)->first();
+        if($match && preg_match('~^studio-media/[0-9a-f-]{36}\\.png$~D',$match->relative_path)
+            &&is_file(public_path($match->relative_path)) &&
+            hash_equals($digest,hash_file('sha256',public_path($match->relative_path))))
+            return $match->id; // Idempotent asset reuse, never overwrite live media.
         $folder=public_path('studio-media');
         if(!is_dir($folder)&&!mkdir($folder,0755,true)&&!is_dir($folder))
             $this->invalid('مكتبة الصور غير قابلة للكتابة.');
