@@ -31,7 +31,7 @@ final class WorldBulkController extends Controller {
         $d=$r->validate(['mode'=>'required|in:preview,import','bundle'=>'required|file|max:524288',
             'expected_sha256'=>'required_if:mode,import|nullable|regex:/^[a-f0-9]{64}$/D',
             'confirm_world_id'=>'required_if:mode,import|nullable|regex:/^[a-z0-9_]{3,70}$/D',
-            'draft_only'=>'required_if:mode,import|accepted']);
+            'draft_only'=>'exclude_unless:mode,import|required|accepted']);
         $path=$r->file('bundle')->getRealPath();
         try{
             if($d['mode']==='preview')
