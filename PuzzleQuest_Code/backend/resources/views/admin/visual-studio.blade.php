@@ -59,7 +59,7 @@
         <div class="form-grid"><label>الاسم بالعربية<input name="title_ar" id="world-ar" maxlength="120" required></label>
           <label>English name<input name="title_en" id="world-en" maxlength="120" required></label></div>
         <label>ترتيب العالم<input name="position" id="world-position" type="number" min="1" max="100000" value="4" required></label>
-        <p class="vs-hint">العالم الجديد يظل مغلقًا حتى نشر مراحل حقيقية. لا نعيد ترتيب عالم منشور.</p>
+        <p class="vs-hint">احفظ بيانات العالم أولًا، ثم أدخل المرحلة الأولى وصور الغلاف والخلفية، واعتمد فتح العالم من نفس الصفحة. لن يبدأ اللعب قبل نشر حزمة بازل صالحة.</p>
         <button>حفظ اسم العالم</button>
       </form>
       <form method="post" action="/admin/visual-studio" id="world-visibility-form"
@@ -74,6 +74,26 @@
       </form>
     </section>
   </div>
+  <section class="vs-world-first-stage" id="world-starter-panel">
+    <h2>المرحلة الأولى — الاسم والكود</h2>
+    <p>أدخل مرحلة أولى واحدة على الأقل حتى يمكن اعتماد ظهور العالم في الـAPK. هذه البيانات لا تفتح اللعب قبل رفع حزمة البازل ونشرها من «المراحل».</p>
+    <form method="post" action="/admin/visual-studio" id="world-first-level-form">
+      @csrf<input type="hidden" name="action" value="world_first_level_save">
+      <input type="hidden" name="world_id" id="starter-world-id">
+      <input type="hidden" name="position" value="1">
+      <div class="form-grid">
+        <label>معرّف المرحلة الأولى<input name="id" id="starter-level-id"
+          pattern="[a-z0-9_]{3,100}" maxlength="100" placeholder="level_001_snow_land" required></label>
+        <label>كود العرض<input name="display_code" id="starter-level-code"
+          pattern="[0-9]+-[0-9]+" placeholder="2-1" required></label>
+        <label>اسم المرحلة بالعربية<input name="title_ar" id="starter-level-ar" minlength="2" maxlength="120" required></label>
+        <label>English level name<input name="title_en" id="starter-level-en" minlength="2" maxlength="120" required></label>
+      </div>
+      <p id="world-starter-state" class="vs-hint" role="status">اختر عالمًا محفوظًا لتسجيل أول مرحلة.</p>
+      <button type="submit" id="world-starter-save">حفظ المرحلة الأولى</button>
+      <a id="world-add-levels-link" href="/admin/visual-studio?tab=levels#levels">إضافة باقي المراحل وحزم البازل من صفحة المراحل</a>
+    </form>
+  </section>
   <section><h2>صورة العالم وخلفيته</h2>
     <p>حدد صورة من المكتبة للغلاف أو الخلفية؛ تُحفظ في مسودة فنية مستقلة ولا تتغير النسخة المنشورة تلقائيًا.</p>
     <form method="post" action="/admin/visual-studio" id="world-art-form">
@@ -101,6 +121,9 @@
               <div class="vs-image-results"></div><span class="vs-image-count"></span>
             </div>
           </div>
+          <label for="world-cover-upload">رفع صورة غلاف من هذه الصفحة
+            <input id="world-cover-upload" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <button type="button" class="secondary" id="world-cover-upload-btn">رفع واختيار الغلاف</button>
         </div>
         <div class="vs-image-field">
           <label for="art-background">الخلفية</label>
@@ -117,13 +140,44 @@
             </div>
           </div>
         </div>
+        <label for="world-background-upload">رفع صورة خلفية من هذه الصفحة
+          <input id="world-background-upload" type="file" accept="image/png,image/jpeg,image/webp"></label>
+        <button type="button" class="secondary" id="world-background-upload-btn">رفع واختيار الخلفية</button>
       </div>
       <div class="vs-duo-preview">
         <figure><img id="world-cover-preview" alt="معاينة غلاف العالم"><span class="vs-preview-empty">لم يتم اختيار غلاف لهذا العالم</span><figcaption>الغلاف</figcaption></figure>
         <figure><img id="world-bg-preview" alt="معاينة خلفية العالم"><span class="vs-preview-empty">لم يتم اختيار خلفية لهذا العالم</span><figcaption>الخلفية</figcaption></figure>
       </div>
       <button>حفظ مسودة الصور</button><span class="vs-hint" id="world-art-hint"></span>
+      <p id="world-image-upload-status" class="vs-hint" role="status"></p>
     </form>
+  </section>
+  <section class="vs-world-launch-panel" id="world-launch-panel">
+    <h2>اعتماد صور العالم وفتح ظهوره في اللعبة</h2>
+    <p>افتح العالم بعد حفظ اسمه والمرحلة الأولى وصورة الغلاف والخلفية. الصور تُنشر من نفس الصفحة بإصدار ثابت. إن لم تكن حزمة البازل منشورة، سيظهر العالم في التطبيق بحالة «المراحل قيد التجهيز» دون السماح باللعب.</p>
+    <form method="post" action="/admin/visual-studio" id="world-launch-form"
+      data-confirm="سيتم اعتماد صور العالم وفتح ظهوره في التطبيق. اللعب لن يصبح متاحًا قبل نشر حزمة المرحلة الأولى. هل تمت مراجعة جميع البيانات والصور؟">
+      @csrf<input type="hidden" name="action" value="world_launch">
+      <input type="hidden" name="id" id="world-launch-id">
+      <input type="hidden" name="first_level_id" id="world-launch-first-level">
+      <input type="hidden" name="art_document_id" id="world-launch-art-id">
+      <input type="hidden" name="art_draft_revision" id="world-launch-art-revision">
+      <p id="world-launch-status" class="vs-upload-status" aria-live="polite" role="status">احفظ العالم والمرحلة الأولى والصورتين للمتابعة.</p>
+      <label class="check"><input name="content_qa_approved" type="checkbox" id="world-launch-qa" value="1" required>
+        تم اعتماد اسم العالم وكود المرحلة الأولى والغلاف والخلفية ومعاينتهما بالعربية والإنجليزية</label>
+      <label class="check"><input name="metadata_only_ack" type="checkbox" id="world-launch-metadata" value="1" required>
+        أفهم أن فتح ظهور العالم لا يتيح اللعب قبل نشر حزمة بازل صحيحة من تبويب المراحل</label>
+      <button type="submit" id="world-launch-button" disabled>✅ اعتماد ونشر العالم وصوره</button>
+    </form>
+    <details>
+      <summary>تأكيد كلمة المرور قبل الاعتماد والنشر</summary>
+      <form method="post" action="/admin/reauth" class="inline">
+        @csrf<label>كلمة مرور الإدارة<input type="password" name="password"
+          autocomplete="current-password" required></label>
+        <button class="secondary">تأكيد الهوية</button>
+      </form>
+    </details>
+    <p class="vs-hint">يُشترط تأكيد كلمة المرور خلال آخر عشر دقائق؛ لا يُنشر أي تعديل غير محفوظ.</p>
   </section>
 </div>
 
