@@ -110,9 +110,15 @@ final class Content {
         }
         // Failure to purge private quarantine does not re-expose assets or
         // invalidate the committed database deletion; log for maintenance.
-        if($quarantine!==null&&is_dir($quarantine)
-            &&!\Illuminate\Support\Facades\File::deleteDirectory($quarantine)){
-            \Illuminate\Support\Facades\Log::warning('Revision quarantine needs cleanup',['id'=>$id]);
+        if($quarantine!==null&&is_dir($quarantine)){
+            try{
+                if(!\Illuminate\Support\Facades\File::deleteDirectory($quarantine))
+                    \Illuminate\Support\Facades\Log::warning('Revision quarantine needs cleanup',['id'=>$id]);
+            }catch(\Throwable $e){
+                \Illuminate\Support\Facades\Log::warning('Revision quarantine cleanup failed',[
+                    'id'=>$id,'error'=>$e->getMessage(),
+                ]);
+            }
         }
         return $result;
     }
