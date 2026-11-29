@@ -143,6 +143,12 @@ void main() {
     await tester.pump();
     expect(find.text('✨ تم الترميم'),findsOneWidget);
     expect(find.byType(ClipPath),findsWidgets);
+    final clip=tester.widget<ClipPath>(find.byType(ClipPath).first).clipper!;
+    final bounds=clip.getClip(const Size(100,100)).getBounds();
+    expect(bounds.left,closeTo(10,0.1));
+    expect(bounds.top,closeTo(20,0.1));
+    expect(bounds.right,closeTo(40,0.1));
+    expect(bounds.bottom,closeTo(60,0.1));
   });
 
 }
