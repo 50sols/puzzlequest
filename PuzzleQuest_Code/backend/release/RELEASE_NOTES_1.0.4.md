@@ -33,3 +33,5 @@
 
 ## إصدار الحزمة
 تم طلب إخراج حزمة v1.0.4 الموقعة بواسطة GitHub Actions من Commit الإصدار المعتمد، وليس بواسطة المفتاح المؤقت المستخدم في اختبارات CI. يلزم نجاح وظيفة التوقيع والنشر وتوفير ملف ZIP الفعلي قبل تسليمه للموقع.
+
+**Build acceptance:** GitHub Actions signs only after PHP/Laravel tests pass on this exact release commit; verify the signed artifact signature, SHA-256, version range and full file allowlist before use. The separate QA APK build remains an independent gate.
