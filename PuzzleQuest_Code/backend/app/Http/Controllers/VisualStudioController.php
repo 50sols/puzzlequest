@@ -261,6 +261,18 @@ final class VisualStudioController extends Controller {
                         ]);
                     }catch(\Throwable $e){@unlink($folder.'/'.$filename);throw $e;}
                     $subject=$id;
+                    if($r->expectsJson()){
+                        $this->settings->audit((int)$actor->id,'visual.media_upload',$id);
+                        return response()->json([
+                            'id'=>$id,'mime'=>$info['mime'],'width'=>(int)$info[0],
+                            'height'=>(int)$info[1],'bytes'=>strlen($bytes),
+                            'sha256'=>hash('sha256',$bytes),
+                            'source'=>'uploaded','group'=>'uploaded',
+                            'label_ar'=>$file->getClientOriginalName(),
+                            'label_en'=>$file->getClientOriginalName(),
+                            'available'=>true,
+                        ],201)->header('Cache-Control','no-store');
+                    }
                     break;
                 case 'media_label':
                     $d=$r->validate([
