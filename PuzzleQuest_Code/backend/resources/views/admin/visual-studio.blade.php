@@ -139,10 +139,10 @@
               <div class="vs-image-results"></div><span class="vs-image-count"></span>
             </div>
           </div>
+          <label for="world-background-upload">رفع صورة خلفية من هذه الصفحة
+            <input id="world-background-upload" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <button type="button" class="secondary" id="world-background-upload-btn">رفع واختيار الخلفية</button>
         </div>
-        <label for="world-background-upload">رفع صورة خلفية من هذه الصفحة
-          <input id="world-background-upload" type="file" accept="image/png,image/jpeg,image/webp"></label>
-        <button type="button" class="secondary" id="world-background-upload-btn">رفع واختيار الخلفية</button>
       </div>
       <div class="vs-duo-preview">
         <figure><img id="world-cover-preview" alt="معاينة غلاف العالم"><span class="vs-preview-empty">لم يتم اختيار غلاف لهذا العالم</span><figcaption>الغلاف</figcaption></figure>
