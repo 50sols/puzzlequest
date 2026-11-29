@@ -15,7 +15,24 @@ final class Game {
         return !$level->previous_level_id||DB::table('progress')->where('user_id',$uid)->where('level_id',$level->previous_level_id)->where('best_stars','>=',1)->exists();
     }
     public function catalog(?int $uid): array {
-        $worlds=DB::table('worlds')->orderBy('position')->get()->map(fn($w)=>['id'=>$w->id,'title'=>Json::read($w->title),'published'=>(bool)$w->published]);
+        $worlds=DB::table('worlds')->orderBy('position')->get()->map(function($w){
+            // World metadata can launch before its first puzzle ZIP. Public
+            // metadata is informative only: never implies a playable stage.
+            $first=DB::table('levels')->where('world_id',$w->id)
+                ->where('position',1)->whereNull('previous_level_id')->first();
+            $playableCount=DB::table('levels')->where('world_id',$w->id)
+                ->where('published',true)->whereNotNull('active_revision_id')->count();
+            return [
+                'id'=>$w->id,'title'=>Json::read($w->title),
+                'position'=>(int)$w->position,'published'=>(bool)$w->published,
+                'playable_level_count'=>$w->published?$playableCount:0,
+                'first_level'=>$w->published&&$first?[
+                    'id'=>$first->id,'display_code'=>$first->display_code,
+                    'title'=>Json::read($first->title),
+                    'playable'=>(bool)$first->published&&(bool)$first->active_revision_id,
+                ]:null,
+            ];
+        });
         $levels=[];foreach(DB::table('levels')->where('published',true)->orderBy('world_id')->orderBy('position')->get()as$l){$rev=DB::table('content_revisions')->where('id',$l->active_revision_id)->first();if(!$rev)continue;$v=Json::read($rev->payload);$hashes=$v['hashes'];$files=[];foreach($hashes as$f=>$hash)$files[$f]=['url'=>secure_url('api/v1/content/'.$l->id.'/'.$rev->revision.'/'.$f),'sha256'=>$hash];$levels[]=['id'=>$l->id,'world_id'=>$l->world_id,'display_code'=>$l->display_code,'position'=>$l->position,'title'=>Json::read($l->title),'revision'=>$rev->revision,'revision_id'=>$rev->id,'piece_count'=>$v['piece_count'],'level_time_limit_seconds'=>$v['level_time_limit_seconds'],'three_star_seconds'=>$v['three_star_seconds'],'two_star_seconds'=>$v['two_star_seconds'],'schema_version'=>1,'assets'=>$files,'unlocked'=>$uid?$this->unlocked($uid,$l):false];}
         $studio=app(\App\Services\StudioDocuments::class)->publicCatalog();
         $catalog=['schema_version'=>1,'worlds'=>$worlds,'levels'=>$levels,'generated_at'=>now()->toIso8601String(),
