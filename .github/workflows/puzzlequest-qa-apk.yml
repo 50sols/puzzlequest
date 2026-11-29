@@ -64,6 +64,14 @@ jobs:
       - name: Install Flutter packages
         run: flutter pub get
 
+      - name: Upload generated dependency lockfile for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: PuzzleQuest-Flutter-Resolved-Lockfile
+          path: PuzzleQuest_Code/Game/pubspec.lock
+          retention-days: 14
+          if-no-files-found: error
+
       - name: Verify resolved dependency lockfile
         run: |
           if ! git diff --exit-code -- pubspec.lock; then
