@@ -610,12 +610,58 @@ class _ScreenPageState extends State<ScreenPage> {
     ])),
   );
 
+  Map<String,dynamic> _publishedWorldArt(String worldId) {
+    for(final doc in arr(s.catalogData['studio_content']).map(obj)){
+      if(doc['kind']=='world_art' && doc['world_id']==worldId)
+        return obj(doc['payload']);
+    }
+    return const {};
+  }
+  String _publishedLevelImage(String levelId) {
+    for(final doc in arr(s.catalogData['studio_content']).map(obj)){
+      if(doc['kind']=='level_art'){
+        final payload=obj(doc['payload']);
+        if(payload['level_id']==levelId)return (payload['image_asset_id']??'').toString();
+      }
+    }
+    return '';
+  }
+  /// Images are accepted only from published catalog entries and verified
+  /// against their pinned SHA-256; offline cache is display-only.
+  Widget _verifiedStudioArtwork(String id,{
+    required Widget fallback,BoxFit fit=BoxFit.cover,
+  }) {
+    if(id.isEmpty)return fallback;
+    final entry=obj(s.publishedStudioAssets[id]);
+    final bundled=id.startsWith('bundled/');
+    final local=bundled?Image.asset('assets/${id.substring('bundled/'.length)}',
+      fit:fit,errorBuilder:(_,__,___)=>fallback):fallback;
+    if(entry.isEmpty)return local;
+    final digest=(entry['sha256']??'').toString();
+    if(digest.isEmpty)return local;
+    final future=_shopArtLoads.putIfAbsent(digest,()=>_shopArtStore.fileFor(entry));
+    return FutureBuilder<File?>(future:future,builder:(context,snapshot){
+      final file=snapshot.data;
+      return file==null?local:Image.file(file,fit:fit,
+        errorBuilder:(_,__,___)=>local);
+    });
+  }
   Widget _worlds() {
     final catalog = {for (final world in s.worlds) obj(world)['id']: obj(world)};
-    final cards = [
+    final defaults = [
       ('green_valley', 'green_valley', s.tr('الوادي الأخضر', 'Green Valley'), PQColors.purple),
       ('snow_land', 'snow_land', s.tr('أرض الثلج', 'Snow Land'), const Color(0xFF8FBFFF)),
       ('desert_ruins', 'desert_city', s.tr('أطلال الصحراء', 'Desert Ruins'), const Color(0xFFF7AA70)),
+    ];
+    // Keep the legacy three placeholders, but add any truly published world
+    // delivered through the authenticated server catalog; never hardcode new IDs.
+    final cards = [
+      ...defaults,
+      for(final id in catalog.keys)
+        if(id is String && catalog[id]?['published']==true &&
+           !defaults.any((row)=>row.$1==id))
+          (id,'floating_island',
+            localized(obj(catalog[id])['title'],s.arabic),PQColors.purple),
     ];
     return SingleChildScrollView(
       key: const PageStorageKey('worlds-map'),
@@ -636,9 +682,13 @@ class _ScreenPageState extends State<ScreenPage> {
     final published = world == null ? worldId == 'green_valley' : world['published'] == true;
     final available = published && levels.any((level) => level.unlocked);
     final title = world == null ? fallback : localized(world['title'], s.arabic);
-    final requirement = published
-        ? s.tr('أكمل جميع مراحل العالم السابق', 'Complete all levels in the previous world')
-        : s.tr('يفتح بعد نشر المحتوى وإكمال العالم السابق',
+    final first=obj(world?['first_level']);
+    final requirement=published && levels.isEmpty
+      ?s.tr('المراحل قيد التجهيز · أول مرحلة: ${first['display_code']??'—'}',
+            'Stages coming soon · First stage: ${first['display_code']??'—'}')
+      :published
+        ?s.tr('أكمل جميع مراحل العالم السابق', 'Complete all levels in the previous world')
+        :s.tr('يفتح بعد نشر المحتوى وإكمال العالم السابق',
             'Unlocks when published and after completing the previous world');
     return Container(
       decoration: PQWorldCardLighting.outer(accent, available: available),
@@ -649,10 +699,15 @@ class _ScreenPageState extends State<ScreenPage> {
         child: InkWell(
           onTap: available ? () => _navigate(4, {'world': worldId}) : null,
           child: Stack(children: [
-            Positioned.fill(child: Image.asset('assets/design/art/worlds/$art.png',
-              fit: BoxFit.cover, excludeFromSemantics: true,
-              color: PQWorldCardLighting.artworkTint(available: available),
-              colorBlendMode: BlendMode.modulate)),
+            Positioned.fill(child: ColorFiltered(
+              colorFilter:ColorFilter.mode(
+                PQWorldCardLighting.artworkTint(available: available),
+                BlendMode.modulate),
+              child:_verifiedStudioArtwork(
+                (_publishedWorldArt(worldId)['cover_asset_id']??'').toString(),
+                fallback:Image.asset('assets/design/art/worlds/$art.png',
+                  fit:BoxFit.cover,excludeFromSemantics:true),
+                fit:BoxFit.cover))),
             Positioned.fill(child: IgnorePointer(child: DecoratedBox(
               decoration: BoxDecoration(
                 gradient: PQWorldCardLighting.scrim(available: available)),
@@ -747,8 +802,11 @@ class _ScreenPageState extends State<ScreenPage> {
           ClipRRect(
             borderRadius: BorderRadius.circular(18),
             child: Stack(children: [
-              Positioned.fill(child: Image.asset('assets/design/art/worlds/$art.png',
-                fit: BoxFit.cover, excludeFromSemantics: true)),
+              Positioned.fill(child:_verifiedStudioArtwork(
+                (_publishedWorldArt(_levelWorldId)['background_asset_id']??'').toString(),
+                fallback:Image.asset('assets/design/art/worlds/$art.png',
+                  fit:BoxFit.cover,excludeFromSemantics:true),
+                fit:BoxFit.cover)),
               Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
                 gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
                   colors: [Colors.transparent, PQColors.background.withValues(alpha: .95)]),
@@ -838,6 +896,12 @@ class _ScreenPageState extends State<ScreenPage> {
                       color: playable ? PQColors.white : PQColors.muted,
                       fontSize: 26, fontWeight: FontWeight.w800,
                       shadows: lighting.textShadows)),
+                    if(_publishedLevelImage(level.id).isNotEmpty)
+                      SizedBox(width:48,height:35,child:ClipRRect(
+                        borderRadius:BorderRadius.circular(5),
+                        child:_verifiedStudioArtwork(_publishedLevelImage(level.id),
+                          fallback:const Icon(Icons.image_outlined,size:21,color:Colors.white60),
+                          fit:BoxFit.cover))),
                     if (completed)
                       Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
                         for (var i = 0; i < 3; i++)
