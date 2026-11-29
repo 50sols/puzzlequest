@@ -39,7 +39,7 @@
   selectOptions('level-world-filter',stageWorldOptions,null);
   if(stageWorldOptions.some(w=>w.value===deepLink.get('world')))
     E('level-world-filter').value=deepLink.get('world');
-  for(const id of ['scene-bg','art-cover','art-background'])
+  for(const id of ['scene-bg','scene-locked','scene-restored','art-cover','art-background'])
     selectOptions(id,imageOptions,'بدون صورة');
 
   // Native SELECT remains the submitted field; the visual picker adds thumbnails
@@ -117,7 +117,7 @@
     host.classList.add('is-enhanced');
     refresh();
   };
-  for(const id of ['art-cover','art-background'])setupImagePicker(id);
+  for(const id of ['art-cover','art-background','scene-locked','scene-restored'])setupImagePicker(id);
   document.addEventListener('click',event=>{
     for(const picker of imagePickers.values()){
       if(!picker.host.contains(event.target))picker.close();
@@ -530,7 +530,210 @@
   let activeScene=null,placed=[],selection=null;
   const limit=(x,min,max)=>Math.min(max,Math.max(min,Number.isFinite(x)?x:min));
   const selected=()=>placed.find(o=>o.id===selection);
-  const sync=()=>{E('scene-objects').value=JSON.stringify(placed);};
+
+  // A paired panorama occupies the complete preview surface; stage thumbnails
+  // are the visual drag handles for mapping a puzzle to its actual building.
+  let sceneMode='restoration_map',zones=[],selectedZone=null,chosenStage=null,zoneDrag=null;
+  let panoramaRatio=4/3;
+  const zoneById=()=>zones.find(z=>z.id===selectedZone);
+  const sceneStage=id=>levels.find(l=>l.id===id);
+  const masterForLevel=id=>{
+    const level=sceneStage(id);
+    const rev=revisions.find(r=>r.id===level?.active_revision_id)||
+      revisions.find(r=>r.level_id===id);
+    return rev?'/admin/visual-studio/master/'+encodeURIComponent(rev.id):'';
+  };
+  const statusText=zone=>{
+    const index=zones.indexOf(zone);
+    const mode=E('scene-preview-mode').value;
+    const count=Number(E('scene-preview-progress').value)||0;
+    if(mode==='all'||(mode==='restored'&&index<count))return 'تم الترميم ✨';
+    if(mode==='completed')return 'مكتملة — تحتاج الترميم';
+    return 'مطفية';
+  };
+  const percent=v=>(Math.round(limit(v,0,1)*10000)/100)+'%';
+  const zonePolygon=polygon=>'polygon('+polygon.map(p=>percent(p[0])+' '+percent(p[1])).join(', ')+')';
+  const normalizedEvent=e=>{
+    const rect=E('village-canvas').getBoundingClientRect();
+    return [limit((e.clientX-rect.left)/rect.width,0,1),
+      limit((e.clientY-rect.top)/rect.height,0,1)];
+  };
+  const chooseStage=id=>{
+    chosenStage=id;
+    E('stage-gallery').querySelectorAll('[data-level-id]').forEach(node=>{
+      const on=node.dataset.levelId===id;
+      node.classList.toggle('is-selected',on);
+      node.setAttribute('aria-pressed',String(on));
+    });
+    if(id)E('zone-selection-label').textContent='الصورة المختارة: '+name(sceneStage(id))+' — اضغط المبنى في الخريطة';
+  };
+  const sceneStages=()=>{
+    const host=E('stage-gallery');host.replaceChildren();
+    const worldId=E('scene-world').value;
+    const list=levels.filter(l=>l.world_id===worldId).sort((a,b)=>a.position-b.position);
+    if(!list.length){clear(host,'أضف مراحل للعالم أولًا كي تستطيع ربطها بالمباني.');return;}
+    for(const l of list){
+      const card=document.createElement('button');card.type='button';
+      card.className='vs-stage-card';card.draggable=true;
+      card.dataset.levelId=l.id;card.setAttribute('aria-pressed','false');
+      const src=masterForLevel(l.id);
+      if(src){const img=document.createElement('img');img.src=src;img.alt='صورة مرحلة '+name(l);img.loading='lazy';card.append(img);}
+      else{const icon=document.createElement('span');icon.textContent='🧩';card.append(icon);}
+      const title=document.createElement('strong');title.textContent=l.display_code+' · '+name(l);
+      card.append(title);
+      if(zones.some(z=>z.level_id===l.id)){
+        const assigned=document.createElement('small');assigned.textContent='مرتبط بمبنى ✓';card.append(assigned);
+      }
+      card.addEventListener('click',()=>chooseStage(l.id));
+      card.addEventListener('dragstart',event=>{
+        chooseStage(l.id);
+        event.dataTransfer.setData('text/plain',l.id);
+        event.dataTransfer.effectAllowed='copy';
+      });
+      host.append(card);
+    }
+    if(chosenStage)chooseStage(chosenStage);
+  };
+  const canUsePanorama=()=>{
+    const dark=media.find(a=>a.id===E('scene-locked').value);
+    const bright=media.find(a=>a.id===E('scene-restored').value);
+    const status=E('vs-dimension-status');
+    if(!dark||!bright){status.textContent='اختَر صورتين مرفوعتين للقرية لعرض الترميم.';return false;}
+    if(!dark.width||!dark.height||!bright.width||!bright.height){
+      status.textContent='الصور تحتاج أبعادًا مسجلة؛ ارفع الصورتين إلى مكتبة الصور.';return false;
+    }
+    if(dark.width!==bright.width||dark.height!==bright.height){
+      status.textContent='⚠️ الصورتان بأبعاد مختلفة؛ ارفع صورتين متطابقتين.';return false;
+    }
+    status.textContent='✓ الصورتان متطابقتان: '+dark.width+' × '+dark.height+' بكسل';
+    panoramaRatio=dark.width/dark.height;
+    E('village-canvas').style.aspectRatio=String(dark.width)+' / '+String(dark.height);
+    return true;
+  };
+  const addZone=(stage,p)=>{
+    if(!sceneStage(stage)||sceneStage(stage).world_id!==E('scene-world').value)return;
+    const existing=zones.find(z=>z.level_id===stage);
+    if(existing){selectedZone=existing.id;drawRestoration();return;}
+    const width=.09,height=.10,x=p[0],y=p[1];
+    const zone={
+      id:'zone_'+Math.random().toString(36).slice(2,11),level_id:stage,
+      min_stars:1,polygon:[
+        [limit(x-width,0,1),limit(y-height,0,1)],
+        [limit(x+width,0,1),limit(y-height,0,1)],
+        [limit(x+width,0,1),limit(y+height,0,1)],
+        [limit(x-width,0,1),limit(y+height,0,1)],
+      ],
+    };
+    zones.push(zone);selectedZone=zone.id;
+    const range=E('scene-preview-progress');
+    range.max=String(zones.length);
+    drawRestoration();
+    sceneStages();
+  };
+  const drawRestoration=()=>{
+    const dark=image(E('scene-locked').value);
+    const bright=image(E('scene-restored').value);
+    const valid=canUsePanorama();
+    const canvas=E('village-canvas'),base=E('village-base-image');
+    base.style.display=dark?'block':'none';
+    if(dark&&base.getAttribute('src')!==dark)base.src=dark;
+    if(!dark)base.removeAttribute('src');
+    canvas.style.backgroundImage='none';
+    E('village-canvas-empty').hidden=Boolean(dark);
+    E('village-objects').replaceChildren();
+    const brightRoot=E('village-bright-layers'),overlay=E('village-restoration-overlay');
+    brightRoot.replaceChildren();overlay.replaceChildren();
+    const mode=E('scene-preview-mode').value;
+    const range=E('scene-preview-progress');
+    range.max=String(zones.length);
+    if(Number(range.value)>zones.length)range.value=String(zones.length);
+    const count=Number(range.value)||0;
+    E('scene-preview-count').textContent=count+' / '+zones.length;
+    E('scene-grid-toggle').checked=E('scene-grid-toggle').checked;
+    canvas.classList.toggle('has-guides',E('scene-grid-toggle').checked);
+    const namespace='http://www.w3.org/2000/svg';
+    for(const [index,zone] of zones.entries()){
+      const isBright=mode==='all'||(mode==='restored'&&index<count);
+      if(isBright&&valid&&bright){
+        const layer=document.createElement('img');
+        layer.alt='';layer.src=bright;layer.draggable=false;
+        layer.className='vs-bright-region';layer.style.clipPath=zonePolygon(zone.polygon);
+        brightRoot.append(layer);
+      }
+      const polygon=document.createElementNS(namespace,'polygon');
+      polygon.setAttribute('points',zone.polygon.map(p=>(p[0]*1000)+','+(p[1]*1000)).join(' '));
+      polygon.setAttribute('class','vs-zone-shape'+(selectedZone===zone.id?' is-selected':''));
+      polygon.setAttribute('tabindex','0');polygon.setAttribute('role','button');
+      polygon.setAttribute('aria-label',name(sceneStage(zone.level_id))+' — '+statusText(zone));
+      polygon.addEventListener('pointerdown',e=>{
+        if(e.button!==0)return;e.stopPropagation();e.preventDefault();
+        selectedZone=zone.id;chooseStage(zone.level_id);
+        zoneDrag={kind:'move',zoneId:zone.id,last:normalizedEvent(e),pointer:e.pointerId};
+        canvas.setPointerCapture(e.pointerId);drawRestoration();
+      });
+      polygon.addEventListener('keydown',e=>{
+        if(e.key==='Enter'||e.key===' '){e.preventDefault();selectedZone=zone.id;drawRestoration();}
+      });
+      overlay.append(polygon);
+      const middle=zone.polygon.reduce((a,p)=>[a[0]+p[0]/zone.polygon.length,a[1]+p[1]/zone.polygon.length],[0,0]);
+      const tag=document.createElement('div');tag.className='vs-stage-marker';
+      tag.style.left=percent(middle[0]);tag.style.top=percent(middle[1]);
+      const thumbnail=masterForLevel(zone.level_id);
+      if(thumbnail){const img=document.createElement('img');img.src=thumbnail;img.alt='';tag.append(img);}
+      const label=document.createElement('span');label.textContent=name(sceneStage(zone.level_id))+' · '+statusText(zone);tag.append(label);
+      brightRoot.append(tag);
+      if(zone.id===selectedZone){
+        zone.polygon.forEach((p,pointIndex)=>{
+          const circle=document.createElementNS(namespace,'circle');
+          circle.setAttribute('cx',String(p[0]*1000));
+          circle.setAttribute('cy',String(p[1]*1000));
+          circle.setAttribute('r','10');circle.setAttribute('class','vs-zone-handle');
+          circle.setAttribute('aria-label','حرّك نقطة حدود المبنى '+(pointIndex+1));
+          circle.addEventListener('pointerdown',e=>{
+            if(e.button!==0)return;e.preventDefault();e.stopPropagation();
+            zoneDrag={kind:'vertex',zoneId:zone.id,vertex:pointIndex,pointer:e.pointerId};
+            canvas.setPointerCapture(e.pointerId);
+          });
+          overlay.append(circle);
+        });
+      }
+    }
+    const current=zoneById();
+    E('zone-selection-label').textContent=current
+      ?name(sceneStage(current.level_id))+' · '+statusText(current)
+      :(chosenStage?'اضغط على موضع '+name(sceneStage(chosenStage))+' لإضافته':'اسحب صورة مرحلة إلى المبنى المقابل في صورة القرية');
+    E('zone-remove').disabled=!current;
+    E('zone-add-vertex').disabled=!current;
+  };
+  const sceneModeUpdate=()=>{
+    const restoration=sceneMode==='restoration_map';
+    E('scene-mode').value=restoration?'restoration_map':'legacy';
+    E('vs-panorama-fields').hidden=!restoration;
+    E('vs-restoration-inspector').hidden=!restoration;
+    E('vs-legacy-inspector').hidden=restoration;
+    E('vs-restoration-toolbar').hidden=!restoration;
+    E('village-restoration-overlay').hidden=!restoration;
+    E('village-bright-layers').hidden=!restoration;
+    E('village-base-image').hidden=!restoration;
+    document.querySelectorAll('.vs-legacy-only').forEach(el=>el.hidden=restoration);
+    E('stage-gallery').hidden=!restoration;
+    for(const [id,mode] of [['mode-restoration','restoration_map'],['mode-legacy','legacy']]){
+      const btn=E(id),active=sceneMode===mode;
+      btn.classList.toggle('is-active',active);btn.setAttribute('aria-pressed',String(active));
+    }
+  };
+  const setSceneMode=mode=>{
+    sceneMode=mode;sceneModeUpdate();draw();sceneStages();
+  };
+
+  const sync=()=>{
+    E('scene-objects').value=JSON.stringify(placed);
+    E('scene-mode').value=sceneMode;
+    E('scene-restoration').value=sceneMode==='restoration_map'?JSON.stringify({
+      mode:'restoration_map',locked_asset_id:E('scene-locked').value||null,
+      restored_asset_id:E('scene-restored').value||null,zones,
+    }):'';
+  };
   const showInspector=()=>{
     const o=selected();
     E('object-label').textContent=o?'العنصر '+o.id:'اختر عنصرًا من المشهد';
@@ -545,6 +748,10 @@
     E('object-y').value=(o.y*100).toFixed(1);
   };
   const draw=()=>{
+    if(sceneMode==='restoration_map'){drawRestoration();sync();return;}
+    E('village-canvas').style.aspectRatio='4 / 3';
+    E('village-base-image').removeAttribute('src');
+    E('village-canvas-empty').hidden=true;
     const bg=image(E('scene-bg').value);
     E('village-canvas').style.backgroundImage=bg?'url("'+bg+'")':'';
     const root=E('village-objects');root.replaceChildren();
@@ -593,6 +800,19 @@
     E('scene-ar').value=d?.title?.ar||'';E('scene-en').value=d?.title?.en||'';
     E('scene-position').value=d?.position||(scenes.length+1);
     E('scene-bg').value=d?.draft_payload?.background_asset_id||'';
+    const restored=d?.draft_payload?.mode==='restoration_map';
+    sceneMode=restored||!d?'restoration_map':'legacy';
+    zones=restored&&Array.isArray(d.draft_payload.zones)
+      ?JSON.parse(JSON.stringify(d.draft_payload.zones)):[];
+    selectedZone=null;chosenStage=null;
+    E('scene-locked').value=d?.draft_payload?.locked_asset_id||'';
+    E('scene-restored').value=d?.draft_payload?.restored_asset_id||'';
+    imagePickers.get('scene-locked')?.refresh();
+    imagePickers.get('scene-restored')?.refresh();
+    E('scene-preview-mode').value='restored';
+    E('scene-preview-progress').value='0';
+    sceneModeUpdate();
+    sceneStages();
     sceneSelect.value=d?.id||'';draw();
   };
   const addObject=id=>{
@@ -607,7 +827,70 @@
   sceneSelect.addEventListener('change',()=>openScene(scenes.find(d=>d.id===sceneSelect.value)||null));
   E('new-village').addEventListener('click',()=>{openScene(null);E('scene-slug').focus();});
   E('scene-bg').addEventListener('change',draw);
-  E('village-form').addEventListener('submit',sync);
+  E('scene-locked').addEventListener('change',draw);
+  E('scene-restored').addEventListener('change',draw);
+  E('scene-world').addEventListener('change',()=>{zones=[];selectedZone=null;chosenStage=null;sceneStages();draw();});
+  E('mode-restoration').addEventListener('click',()=>setSceneMode('restoration_map'));
+  E('mode-legacy').addEventListener('click',()=>setSceneMode('legacy'));
+  for(const id of ['scene-preview-mode','scene-preview-progress','scene-grid-toggle'])
+    E(id).addEventListener('input',draw);
+  const canvas=E('village-canvas');
+  canvas.addEventListener('dragover',e=>{if(sceneMode==='restoration_map'){e.preventDefault();e.dataTransfer.dropEffect='copy';}});
+  canvas.addEventListener('drop',e=>{
+    if(sceneMode!=='restoration_map')return;
+    e.preventDefault();
+    const stage=e.dataTransfer.getData('text/plain');
+    if(stage&&canUsePanorama()){chooseStage(stage);addZone(stage,normalizedEvent(e));}
+  });
+  canvas.addEventListener('pointerdown',e=>{
+    if(sceneMode!=='restoration_map'||zoneDrag||e.button!==0||!chosenStage||!canUsePanorama())return;
+    if(e.target.closest('.vs-zone-shape')||e.target.closest('.vs-zone-handle'))return;
+    addZone(chosenStage,normalizedEvent(e));
+  });
+  canvas.addEventListener('pointermove',e=>{
+    if(!zoneDrag||zoneDrag.pointer!==e.pointerId)return;
+    const zone=zones.find(z=>z.id===zoneDrag.zoneId);
+    if(!zone)return;
+    const p=normalizedEvent(e);
+    if(zoneDrag.kind==='vertex')zone.polygon[zoneDrag.vertex]=[p[0],p[1]];
+    else{
+      const x=p[0]-zoneDrag.last[0],y=p[1]-zoneDrag.last[1];
+      const minX=Math.min(...zone.polygon.map(q=>q[0]));
+      const maxX=Math.max(...zone.polygon.map(q=>q[0]));
+      const minY=Math.min(...zone.polygon.map(q=>q[1]));
+      const maxY=Math.max(...zone.polygon.map(q=>q[1]));
+      const dx=limit(x,-minX,1-maxX),dy=limit(y,-minY,1-maxY);
+      zone.polygon=zone.polygon.map(q=>[q[0]+dx,q[1]+dy]);
+      zoneDrag.last=p;
+    }
+    drawRestoration();sync();
+  });
+  const finishZoneDrag=()=>{if(zoneDrag){zoneDrag=null;drawRestoration();sync();}};
+  canvas.addEventListener('pointerup',finishZoneDrag);
+  canvas.addEventListener('pointercancel',finishZoneDrag);
+  E('zone-remove').addEventListener('click',()=>{
+    if(!selectedZone)return;
+    zones=zones.filter(z=>z.id!==selectedZone);selectedZone=null;
+    sceneStages();drawRestoration();sync();
+  });
+  E('zone-add-vertex').addEventListener('click',()=>{
+    const z=zoneById();if(!z||z.polygon.length>=40)return;
+    let best=0,longest=-1;
+    z.polygon.forEach((p,i)=>{
+      const q=z.polygon[(i+1)%z.polygon.length];
+      const size=(p[0]-q[0])**2+(p[1]-q[1])**2;
+      if(size>longest){longest=size;best=i;}
+    });
+    const a=z.polygon[best],b=z.polygon[(best+1)%z.polygon.length];
+    z.polygon.splice(best+1,0,[(a[0]+b[0])/2,(a[1]+b[1])/2]);
+    drawRestoration();sync();
+  });
+  E('village-form').addEventListener('submit',e=>{
+    if(sceneMode==='restoration_map'&&!canUsePanorama()){
+      e.preventDefault();E('vs-dimension-status').focus();return;
+    }
+    sync();
+  });
   for(const id of ['object-type','object-stage','object-scale','object-z','object-x','object-y']){
     E(id).addEventListener('input',()=>{
       const o=selected();if(!o)return;
@@ -624,5 +907,5 @@
     if(!selected())return;
     placed=placed.filter(o=>o.id!==selection);selection=null;draw();
   });
-  fillSceneSelect();openScene(scenes[0]||null);
+  fillSceneSelect();openScene(scenes.find(d=>d.id===deepLink.get('village'))||scenes[0]||null);
 })();
