@@ -261,8 +261,8 @@ class _VillagePolygonClipper extends CustomClipper<Path> {
     for(final value in points){
       final point=arr(value);
       if(point.length!=2)continue;
-      final x=number(point[0]).toDouble().clamp(0.0,1.0)*size.width;
-      final y=number(point[1]).toDouble().clamp(0.0,1.0)*size.height;
+      final x=number(point[0]).toDouble().clamp(0.0,1.0).toDouble()*size.width;
+      final y=number(point[1]).toDouble().clamp(0.0,1.0).toDouble()*size.height;
       if(first){path.moveTo(x,y);first=false;}else{path.lineTo(x,y);}
     }
     path.close();
