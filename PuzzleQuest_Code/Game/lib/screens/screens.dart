@@ -389,6 +389,29 @@ class _ScreenPageState extends State<ScreenPage> {
     WorldProgress.forWorld(s.levels,id,_completedLevelsFor(data),
       confirmed:s.authenticated && data['pictures'] is List);
 
+  Future<void> _openHomeWorldLevels(String worldId) async {
+    await s.chooseWorld(worldId);
+    if(!mounted)return;
+    await _navigate(4,{'world':worldId});
+  }
+
+  Future<void> _downloadWorldContent(String worldId) async {
+    await s.worldDownloads.start(worldId,s.levels);
+    if(!mounted)return;
+    final state=s.worldDownloads.stateFor(worldId);
+    if(state.error!=null){
+      final message=state.error=='another_world_in_progress'
+        ?s.tr('فيه عالم آخر بيتحمّل دلوقتي. جرّب بعد اكتماله.',
+          'Another world is downloading. Retry when it finishes.')
+        :state.error=='no_published_levels'
+          ?s.tr('مفيش مراحل منشورة متاحة للتحميل بعد.',
+            'No published stages are available for download yet.')
+          :s.tr('التحميل اتوقف. الملفات السليمة محفوظة، ويمكن إعادة المحاولة.',
+            'Download interrupted. Verified files are cached; retry when connected.');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));
+    }
+  }
+
   void _onHomeSlide(int index,{required bool fromPicture}){
     final ids=_homeWorldIds();
     if(index<0||index>=ids.length||index==_homeWorldIndex)return;
@@ -398,6 +421,42 @@ class _ScreenPageState extends State<ScreenPage> {
     if(other.hasClients)unawaited(other.animateToPage(index,
       duration:const Duration(milliseconds:240),curve:Curves.easeOutCubic));
   }
+
+  Widget _worldDownloadIcon(String id,double scale)=>AnimatedBuilder(
+    animation:s.worldDownloads,
+    builder:(context,_) {
+      final state=s.worldDownloads.stateFor(id);
+      if(state.running){
+        return SizedBox(width:45*scale,child:Column(
+          mainAxisAlignment:MainAxisAlignment.center,children:[
+            SizedBox(width:19*scale,height:19*scale,
+              child:CircularProgressIndicator(
+                value:state.total>0?state.done/state.total:null,
+                strokeWidth:2.4,color:PQColors.gold)),
+            Text('${state.percent}%',textDirection:TextDirection.ltr,
+              style:TextStyle(fontSize:9*scale,color:PQColors.gold)),
+          ]));
+      }
+      final complete=state.finished;
+      return IconButton(
+        key:ValueKey('download-world-$id'),
+        constraints:BoxConstraints.tightFor(width:37*scale,height:38*scale),
+        padding:EdgeInsets.zero,
+        iconSize:23*scale,
+        tooltip:complete
+          ?s.tr('بازل العالم محفوظة للجهاز','World puzzles saved on device')
+          :state.error!=null
+            ?s.tr('إعادة تحميل بازل العالم','Retry world puzzle download')
+            :s.tr('تحميل بازل العالم في الخلفية','Download world puzzles while using the app'),
+        onPressed:s.offline||!s.authenticated
+          ?null:()=>unawaited(_downloadWorldContent(id)),
+        icon:Icon(complete?Icons.download_done_rounded:
+          state.error!=null?Icons.refresh_rounded:
+          Icons.download_for_offline_outlined,
+          color:complete?PQColors.gold:PQColors.white),
+      );
+    },
+  );
 
   Widget _homeWorldStrip(List<String> ids,Map<String,dynamic> data,double scale)=>
     SizedBox(height:54*scale,child:PageView.builder(
@@ -418,6 +477,7 @@ class _ScreenPageState extends State<ScreenPage> {
             Expanded(child:Text(s.tr('المجموعة','Collection')+' · '+_homeWorldTitle(id),
               maxLines:1,overflow:TextOverflow.ellipsis,
               style:TextStyle(fontSize:13*scale,fontWeight:FontWeight.w700))),
+            _worldDownloadIcon(id,scale),
             Text(progress.confirmed?'${progress.percent}%':'—',
               textDirection:TextDirection.ltr,
               style:TextStyle(fontSize:14*scale,color:PQColors.gold,
@@ -460,19 +520,41 @@ class _ScreenPageState extends State<ScreenPage> {
             final progress=_progressFor(worldId,data);
             final brightness=Color.lerp(Colors.black,Colors.white,progress.illumination)!;
             return Semantics(
+              button:true,
               label:_homeWorldTitle(worldId)+' · '+
-                (progress.confirmed?'${progress.percent}%':'—'),
-              child:ClipRect(child:ColorFiltered(
-                colorFilter:ColorFilter.mode(brightness,BlendMode.modulate),
-                child:_villageScene(area.maxHeight,worldId:worldId))));
+                (progress.confirmed?'${progress.percent}%':'—')+' · '+
+                s.tr('افتح المراحل','Open stages'),
+              child:InkWell(
+                key:ValueKey('home-open-world-$worldId'),
+                onTap:()=>unawaited(_openHomeWorldLevels(worldId)),
+                child:ClipRect(child:ColorFiltered(
+                  colorFilter:ColorFilter.mode(brightness,BlendMode.modulate),
+                  // Image tap opens the stage grid; no building steals taps.
+                  child:IgnorePointer(child:_villageScene(area.maxHeight,
+                    worldId:worldId))))));
           },
         ))),
+        SizedBox(height:72*scale,child:Padding(
+          padding:EdgeInsets.symmetric(horizontal:32*scale),
+          child:_HomePlayShine(
+            enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
+            child:GameArtButton(asset:'assets/ui/buttons/play_art.png',
+              label:s.tr('العب','Play'),crop:const Rect.fromLTRB(.03,.12,.97,.88),
+              sourceAspectRatio:3,onPressed:()=>_navigate(3))))),
         _homeWorldStrip(ids,data,scale),
         if(s.offline)Padding(padding:EdgeInsets.only(bottom:2*scale),
           child:Text(s.tr('اللعب المحلي متاح — المكافآت تتطلب الاتصال',
               'Local play available — rewards require internet'),
             maxLines:1,overflow:TextOverflow.ellipsis,
             style:TextStyle(color:PQColors.muted,fontSize:10*scale))),
+        // Keep the pre-existing developer-only rewarded-ad preview reachable
+        // without introducing any scroll or changing the production UI.
+        if(RewardedAdsService.canPreviewTestAd)
+          SizedBox(height:32*scale,child:TextButton.icon(
+            onPressed:()=>_perform(RewardedAdsService.previewTestAd),
+            icon:const Icon(Icons.ondemand_video,size:16),
+            label:Text(s.tr('إعلان تجريبي','Test ad')),
+          )),
         SizedBox(height:72*scale,child:Padding(
           padding:EdgeInsets.symmetric(horizontal:5*scale),
           child:Directionality(
@@ -500,21 +582,6 @@ class _ScreenPageState extends State<ScreenPage> {
                 s.tr('الترتيب','Rank'),0,()=>_navigate(10))),
             ]),
           ))),
-        // Keep the pre-existing developer-only rewarded-ad preview reachable
-        // without introducing any scroll or changing the production UI.
-        if(RewardedAdsService.canPreviewTestAd)
-          SizedBox(height:32*scale,child:TextButton.icon(
-            onPressed:()=>_perform(RewardedAdsService.previewTestAd),
-            icon:const Icon(Icons.ondemand_video,size:16),
-            label:Text(s.tr('إعلان تجريبي','Test ad')),
-          )),
-        SizedBox(height:72*scale,child:Padding(
-          padding:EdgeInsets.symmetric(horizontal:32*scale),
-          child:_HomePlayShine(
-            enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
-            child:GameArtButton(asset:'assets/ui/buttons/play_art.png',
-              label:s.tr('العب','Play'),crop:const Rect.fromLTRB(.03,.12,.97,.88),
-              sourceAspectRatio:3,onPressed:()=>_navigate(3))))),
       ]);
     });
   });
@@ -2207,6 +2274,30 @@ class _ScreenPageState extends State<ScreenPage> {
       },next:26),
     ),
   ]));
+  Future<void> _confirmAccountLogout() async {
+    final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>
+      AlertDialog(
+        title:Text(s.tr('تسجيل الخروج','Log Out')),
+        content:Text(s.tr(
+          'تأكيد تسجيل الخروج؟ البازل اللي تم تحميلها على الجهاز هتفضل محفوظة، والمكافآت تعتمد على السيرفر.',
+          'Sign out? Puzzles cached on this device remain saved. Rewards are server-authoritative.')),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(ctx,false),
+            child:Text(s.tr('إلغاء','Cancel'))),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,true),
+            child:Text(s.tr('تسجيل الخروج','Log Out'))),
+        ],
+      ));
+    if(confirmed!=true || !mounted)return;
+    await _perform(()async{
+      await s.logout();
+      if(!mounted)return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder:(_)=>ScreenPage(session:s,id:18)),
+        (_)=>false);
+    });
+  }
+
   Widget _account()=>_scroll(_stack([
     PQCard(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text(s.displayName,style:Theme.of(context).textTheme.headlineSmall),
@@ -2217,6 +2308,11 @@ class _ScreenPageState extends State<ScreenPage> {
     _menuItem(Icons.face,25,s.tr('اختر شخصية','Choose Avatar')),
     _menuItem(Icons.security,28,s.tr('الخصوصية والأمان','Privacy & Security')),
     _menuItem(Icons.verified_user,40,s.tr('الموافقات','Consents')),
+    PQCard(child:PQLanguageSwitcher(
+      arabic:s.arabic,onChanged:s.setLanguage)),
+    PQAction(
+      label:s.tr('تسجيل الخروج','Log Out'),
+      outlined:true,onPressed:_confirmAccountLogout),
     if(s.guest)PQAction(
       label:s.tr('إنشاء حساب لحفظ تقدمك','Create an Account'),
       onPressed:()=>_navigate(20)),
