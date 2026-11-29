@@ -399,6 +399,13 @@ final class VisualStudioController extends Controller {
                     $this->requireReauth($r);
                     $saved=$this->documents->publish($d['id'],(int)$actor->id,(int)$d['draft_revision']);
                     $subject=$saved['id'];
+                    if($saved['kind']==='village_scene'){
+                        $redirect='/admin/visual-studio?'.http_build_query([
+                            'tab'=>'villages','world'=>$saved['world_id']??'',
+                            'village'=>$saved['id'],
+                        ]).'#villages';
+                        $success='تم اعتماد ونشر مسودة القرية بنجاح، وأصبح الإصدار المنشور متاحًا للتطبيق.';
+                    }
                     break;
                 case 'content_probe':
                 case 'content_upload':
