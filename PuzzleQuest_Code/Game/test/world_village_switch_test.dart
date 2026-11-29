@@ -6,6 +6,7 @@ import 'package:puzzlequest_game/core/api.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:puzzlequest_game/core/session.dart';
+import 'package:puzzlequest_game/core/models.dart';
 import 'package:puzzlequest_game/core/theme.dart';
 import 'package:puzzlequest_game/screens/screens.dart';
 import 'package:puzzlequest_game/widgets/published_village_scene.dart';
