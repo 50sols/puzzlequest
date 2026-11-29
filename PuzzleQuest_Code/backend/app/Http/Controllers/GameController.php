@@ -16,7 +16,25 @@ final class GameController extends Controller {
     public function assist(Request $r,string $id){$d=$r->validate(['type'=>'required|in:hint,shuffle','confirm_purchase'=>'sometimes|boolean']);return response()->json($this->game->assist($this->uid($r),$id,$d['type'],$d['confirm_purchase']??false,$r->attributes->get('operation_key')));}
     public function reserve(Request $r,string $id){$d=$r->validate(['resource'=>'required|in:hints,shuffle_uses,full_image_uses','quantity'=>'required|integer|between:1,10']);return response()->json($this->game->reserve($this->uid($r),$id,$d['resource'],$d['quantity']));}
     public function sync(Request $r,string $id){$events=$this->events($r,'journal');$d=$r->validate(['elapsed_ms'=>'required|integer|min:0','allocations'=>'present|array|max:30','allocations.*.allocation_id'=>'required|uuid','allocations.*.used'=>'required|integer|min:0']);return response()->json($this->game->sync($this->uid($r),$id,$events,$d['elapsed_ms'],$d['allocations']));}
-    public function shop(){return response()->json(['offers'=>config('puzzlequest.rules.store.offers')]);}
+    public function shop(){
+        $offers=config('puzzlequest.rules.store.offers');
+        $art=app(\\App\\Services\\Settings::class)->get('shop_offer_art',[]);
+        if(!is_array($art))$art=[];
+        foreach($offers as &$offer){
+            $id=$offer['id']??null;
+            $assetId=$id?$art[$id]??null:null;
+            if(!is_string($assetId))continue;
+            $media=DB::table('studio_media')->where('id',$assetId)->first();
+            if(!$media)continue;
+            $offer['art']=[
+                'url'=>secure_url('studio-media/'.basename($media->relative_path)),
+                'sha256'=>$media->sha256,
+                'mime'=>$media->mime,
+            ];
+        }
+        unset($offer);
+        return response()->json(['offers'=>$offers]);
+    }
     public function purchase(Request $r){$d=$r->validate(['offer_id'=>'required|string|max:50']);return response()->json($this->rewards->shop($this->uid($r),$d['offer_id'],$r->attributes->get('operation_key')));}
     public function daily(Request $r){return response()->json($this->rewards->daily($this->uid($r)));}
     public function dailyClaim(Request $r){return response()->json($this->rewards->daily($this->uid($r),true));}
