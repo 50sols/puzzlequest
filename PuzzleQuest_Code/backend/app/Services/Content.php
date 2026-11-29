@@ -39,6 +39,84 @@ final class Content {
         imagedestroy($master);if(str_contains($coverage,"\0")||$coreMismatch)throw new \RuntimeException('Master coverage/content mismatch');
         foreach($positions as$a){$r=$a['row'];$c=$a['column'];foreach(['top','right','bottom','left']as$edge)if(!in_array($a['edges'][$edge]??null,[-1,0,1],true))throw new \RuntimeException('Invalid piece edge');if(($r===0&&$a['edges']['top']!==0)||($c===0&&$a['edges']['left']!==0)||($r===$grid-1&&$a['edges']['bottom']!==0)||($c===$grid-1&&$a['edges']['right']!==0))throw new \RuntimeException('Outer edge mismatch');if($c+1<$grid&&$a['edges']['right']!==-$positions[$r.':'.($c+1)]['edges']['left'])throw new \RuntimeException('Reciprocal edge mismatch');if($r+1<$grid&&$a['edges']['bottom']!==-$positions[($r+1).':'.$c]['edges']['top'])throw new \RuntimeException('Reciprocal edge mismatch');}
     }
+    /**
+     * Delete an unused, never-published imported revision. Move its isolated
+     * directory outside the web root while holding the revision row lock, so
+     * a concurrent publish cannot activate files being deleted.
+     */
+    public function deleteReadyRevision(string $id): array {
+        $original=null;
+        $quarantine=null;
+        try {
+            $result=DB::transaction(function()use($id,&$original,&$quarantine){
+                $r=DB::table('content_revisions')->where('id',$id)->lockForUpdate()->first();
+                abort_unless($r,404);
+                if($r->state!=='ready'||$r->published_at!==null)
+                    throw \\Illuminate\\Validation\\ValidationException::withMessages([
+                        'id'=>'لا يمكن حذف إصدار منشور أو إصدار لم يعد جاهزًا.',
+                    ]);
+                if(DB::table('levels')->where('active_revision_id',$id)->exists()
+                    ||DB::table('attempts')->where('revision_id',$id)->exists())
+                    throw \\Illuminate\\Validation\\ValidationException::withMessages([
+                        'id'=>'الإصدار مرتبط بمرحلة نشطة أو محاولة لعب؛ تم منع حذفه.',
+                    ]);
+                $v=Json::read($r->payload);
+                $expected='content/'.$r->level_id.'/'.$r->revision;
+                if(!preg_match('/^[a-z0-9_]{3,100}$/D',$r->level_id)
+                    ||!preg_match('/^[a-zA-Z0-9_-]{10,128}$/D',$r->revision)
+                    ||($v['asset_prefix']??null)!==$expected)
+                    throw \\Illuminate\\Validation\\ValidationException::withMessages([
+                        'id'=>'مسار ملفات الإصدار غير موثوق؛ لم يتم الحذف.',
+                    ]);
+                $root=public_path('content');
+                $levelDir=public_path('content/'.$r->level_id);
+                $source=public_path($expected);
+                if(is_link($root)||is_link($levelDir)||is_link($source)
+                    ||(file_exists($source)&&!is_dir($source)))
+                    abort(409,'Unsafe revision asset directory');
+                if(is_dir($source)){
+                    $parent=realpath($levelDir);
+                    $real=realpath($source);
+                    if(!$parent||!$real||$real!==$parent.DIRECTORY_SEPARATOR.$r->revision)
+                        abort(409,'Revision assets are outside their expected directory');
+                    $iterator=new \\RecursiveIteratorIterator(
+                        new \\RecursiveDirectoryIterator($source,\\FilesystemIterator::SKIP_DOTS),
+                        \\RecursiveIteratorIterator::SELF_FIRST
+                    );
+                    foreach($iterator as $entry){
+                        if($entry->isLink())abort(409,'Symlinks in revision assets are not deletable');
+                    }
+                    $private=storage_path('app/content-delete-quarantine');
+                    if(is_link($private))abort(409,'Unsafe private quarantine');
+                    if(!is_dir($private)&&!@mkdir($private,0700,true)&&!is_dir($private))
+                        abort(503,'Cannot create private quarantine');
+                    $target=$private.'/'.Str::uuid();
+                    if(file_exists($target)||is_link($target)||!@rename($source,$target))
+                        abort(503,'Cannot safely quarantine revision assets');
+                    $original=$source;
+                    $quarantine=$target;
+                }
+                DB::table('content_revisions')->where('id',$id)->delete();
+                return ['id'=>$id,'level_id'=>$r->level_id];
+            });
+        }catch(\\Throwable $e){
+            // If the database transaction rolled back, restore the public
+            // revision files rather than leaving a valid record without files.
+            if($quarantine!==null&&is_dir($quarantine)&&$original!==null
+                &&!file_exists($original)&&!@rename($quarantine,$original)){
+                throw new \\RuntimeException('Revision database rollback succeeded but file restore failed',0,$e);
+            }
+            throw $e;
+        }
+        // Failure to purge private quarantine does not re-expose assets or
+        // invalidate the committed database deletion; log for maintenance.
+        if($quarantine!==null&&is_dir($quarantine)
+            &&!\\Illuminate\\Support\\Facades\\File::deleteDirectory($quarantine)){
+            \\Illuminate\\Support\\Facades\\Log::warning('Revision quarantine needs cleanup',['id'=>$id]);
+        }
+        return $result;
+    }
+
     public function publish(string $revision,bool $deviceQa): void {
         if(!$deviceQa)throw new \RuntimeException('Explicit device/content QA approval required');$r=DB::table('content_revisions')->where('id',$revision)->lockForUpdate()->first();if(!$r||$r->state!=='ready')throw new \RuntimeException('Revision not ready');$payload=Json::read($r->payload);foreach($payload['hashes']as$file=>$hash)if(!hash_equals($hash,hash_file('sha256',public_path($payload['asset_prefix'].'/'.$file))))throw new \RuntimeException('Immutable content checksum changed');
         DB::table('content_revisions')->where('id',$revision)->update(['state'=>'published','published_at'=>now(),'updated_at'=>now()]);DB::table('levels')->where('id',$r->level_id)->update(['active_revision_id'=>$revision,'published'=>true,'updated_at'=>now()]);
