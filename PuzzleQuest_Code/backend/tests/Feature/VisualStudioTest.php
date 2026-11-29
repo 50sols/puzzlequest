@@ -119,6 +119,70 @@ final class VisualStudioTest extends TestCase {
             ->assertSee($green)->assertSee($snow);
     }
 
+    public function test_panorama_draft_requires_exact_pair_and_stage_regions_from_same_world(): void {
+        $this->signIn();
+        $dark=$this->mediaId();$bright=$this->mediaId();
+        DB::table('studio_media')->whereIn('id',[$dark,$bright])
+            ->update(['width'=>1448,'height'=>1086]);
+        $zone=[
+            'id'=>'cottage_zone','level_id'=>'green_valley_house_001','min_stars'=>1,
+            'polygon'=>[[0.05,0.45],[0.3,0.45],[0.3,0.72],[0.05,0.72]],
+        ];
+        $restoration=['mode'=>'restoration_map','locked_asset_id'=>$dark,
+            'restored_asset_id'=>$bright,'zones'=>[$zone]];
+        $input=[
+            'action'=>'document_save','kind'=>'village_scene','slug'=>'test_village_restoration',
+            'world_id'=>'green_valley','position'=>1,
+            'title_ar'=>'قرية الترميم','title_en'=>'Restoration Village',
+            'scene_mode'=>'restoration_map','objects_json'=>'[]',
+            'restoration_json'=>Json::encode($restoration),
+        ];
+        $this->post('/admin/visual-studio',$input)->assertRedirect();
+        $row=DB::table('studio_documents')->where('slug','test_village_restoration')->first();
+        $this->assertNotNull($row);
+        $payload=Json::read($row->draft_payload);
+        $this->assertSame('restoration_map',$payload['mode']);
+        $this->assertSame($zone,$payload['zones'][0]);
+        $this->assertSame($dark,$payload['locked_asset_id']);
+        $this->assertNull($row->published_payload);
+        $this->get('/admin/visual-studio?tab=villages&village='.$row->id)
+            ->assertOk()->assertSee('stage-gallery')
+            ->assertSee('village-restoration-overlay')
+            ->assertSee('scene-restoration');
+
+        DB::table('studio_media')->where('id',$bright)->update(['width'=>1400]);
+        $this->post('/admin/visual-studio',array_merge($input,[
+            'id'=>$row->id,'draft_revision'=>1,
+        ]))->assertSessionHasErrors('payload');
+        $this->assertSame(1,(int)DB::table('studio_documents')
+            ->where('id',$row->id)->value('draft_revision'));
+        DB::table('studio_media')->where('id',$bright)->update(['width'=>1448]);
+
+        $restoration['zones'][0]['level_id']='level_003_snow_castle';
+        // That stage still belongs to green_valley in the seed; choose a
+        // different-world draft stage to prove server-side world isolation.
+        DB::table('levels')->insert([
+            'id'=>'snow_restore_test','world_id'=>'snow_land','display_code'=>'2-77',
+            'position'=>77,'title'=>Json::encode(['ar'=>'الثلج','en'=>'Snow']),
+            'published'=>false,'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $restoration['zones'][0]['level_id']='snow_restore_test';
+        $this->post('/admin/visual-studio',array_merge($input,[
+            'id'=>$row->id,'draft_revision'=>1,
+            'restoration_json'=>Json::encode($restoration),
+        ]))->assertSessionHasErrors('payload');
+
+        // No fake publish and no replacement of the previous saved draft.
+        $this->assertSame($zone,Json::read(DB::table('studio_documents')
+            ->where('id',$row->id)->value('draft_payload'))['zones'][0]);
+        $this->post('/admin/visual-studio',[
+            'action'=>'document_publish','id'=>$row->id,'draft_revision'=>1,
+            'content_qa_approved'=>1,
+        ])->assertRedirect('/admin/visual-studio');
+        $this->assertSame('restoration_map',Json::read(DB::table('studio_documents')
+            ->where('id',$row->id)->value('published_payload'))['payload']['mode']);
+    }
+
     public function test_multiple_villages_keep_separate_coordinates_and_draft_publish_revisions(): void {
         $this->signIn();
         $image=$this->mediaId();
