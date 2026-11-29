@@ -1,6 +1,6 @@
 {
-  "from_version": "1.0.4",
-  "version": "1.0.5",
+  "from_version": "1.0.5",
+  "version": "1.0.6",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
@@ -24,5 +24,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "PuzzleQuest v1.0.5 trusted admin ZIP update for already-installed v1.0.4: Visual Studio stage-image drag/drop palette and full village panorama now share adjacent RTL columns; in-page Save Draft then QA Approval/Publish of the selected saved village revision, recent password reauthentication, unsaved-change guard and village-scoped redirect; fixes visual-studio JS/CSS cache busting. No migrations, dependency changes, player progress mutations, storage or .env replacement."
+  "notes": "PuzzleQuest signed Admin in-place upgrade v1.0.5→v1.0.6: world first-level bootstrap (name/code) and direct cover/background selection/upload/QA approval from same World page; secure world visibility without premature puzzle unlock; Levels page stage image draft + puzzle ZIP import/QA publish together, full AR/EN stage metadata, dynamic server-published world and stage assets in compatible Flutter client. Preserve production uploads, DB user progress, .env and existing rewards. No migrations or Composer changes."
 }
