@@ -38,7 +38,15 @@ final class VisualStudioController extends Controller {
                 'active_revision_id'=>$l->active_revision_id,
             ])->all();
         $revisions=DB::table('content_revisions')->orderByDesc('created_at')->limit(150)
-            ->get(['id','level_id','revision','state','published_at'])->all();
+            ->get(['id','level_id','revision','state','published_at','payload'])
+            ->map(function($rev){
+                $payload=Json::read($rev->payload);
+                return (object)[
+                    'id'=>$rev->id,'level_id'=>$rev->level_id,'revision'=>$rev->revision,
+                    'state'=>$rev->state,'published_at'=>$rev->published_at,
+                    'piece_count'=>(int)($payload['piece_count']??0),
+                ];
+            })->all();
         $labels=$this->settings->get('visual_media_labels',[]);
         $media=DB::table('studio_media')->orderByDesc('created_at')->limit(500)
             ->get(['id','mime','width','height','sha256','bytes','created_at'])
@@ -78,10 +86,62 @@ final class VisualStudioController extends Controller {
         ]);
     }
 
+    /**
+     * Read only the two small canonical ZIP metadata entries; the authoritative
+     * SafeZip extraction and full image/geometry validation still happen on import.
+     * This probe never writes a revision and cannot publish any player content.
+     */
+    private function archiveSummary(string $archive): array {
+        $zip=new \ZipArchive();
+        if($zip->open($archive)!==true){
+            throw ValidationException::withMessages(['archive'=>'ملف ZIP غير صالح.']);
+        }
+        try{
+            $json=[];
+            foreach(['level.json','manifest.json'] as $name){
+                $stat=$zip->statName($name);
+                if(!$stat || $stat['size']<2 || $stat['size']>262144 ||
+                    $stat['comp_size']>262144){
+                    throw ValidationException::withMessages(['archive'=>'الحزمة تحتاج level.json وmanifest.json صالحين في جذر ZIP.']);
+                }
+                $raw=$zip->getFromName($name);
+                if(!is_string($raw) || strlen($raw)!==$stat['size']){
+                    throw ValidationException::withMessages(['archive'=>'تعذر قراءة بيانات الحزمة.']);
+                }
+                try{$json[$name]=json_decode($raw,true,512,JSON_THROW_ON_ERROR);}
+                catch(\JsonException $e){
+                    throw ValidationException::withMessages(['archive'=>'بيانات JSON داخل ZIP غير صالحة.']);
+                }
+            }
+        } finally {
+            $zip->close();
+        }
+        $meta=$json['level.json'];$manifest=$json['manifest.json'];
+        if(!is_array($meta)||!is_array($manifest)||
+            !is_string($meta['level_id']??null)||!is_string($meta['world_id']??null)||
+            !is_string($meta['display_code']??null)||
+            !in_array($meta['piece_count']??null,[16,36,64,100],true)||
+            ($manifest['level_id']??null)!==$meta['level_id']||
+            ($manifest['difficulty_piece_count']??null)!==$meta['piece_count']||
+            ($manifest['schema_version']??null)!=='1.0.0'){
+            throw ValidationException::withMessages(['archive'=>'هوية المرحلة أو عدد القطع غير متطابق داخل الحزمة.']);
+        }
+        $level=DB::table('levels')->where('id',$meta['level_id'])->first();
+        if(!$level || $level->world_id!==$meta['world_id'] ||
+            $level->display_code!==$meta['display_code']){
+            throw ValidationException::withMessages(['archive'=>'المرحلة والعالم وكود العرض داخل الحزمة لا يطابقون مرحلة موجودة في لوحة الإدارة.']);
+        }
+        return ['level_id'=>$level->id,'world_id'=>$level->world_id,
+            'display_code'=>$level->display_code,'piece_count'=>$meta['piece_count'],
+            'title'=>Json::read($level->title)];
+    }
+
     public function action(Request $r) {
         $actor=$this->actor($r);
         $action=$r->input('action');
         $subject=null;
+        $redirect='/admin/visual-studio';
+        $success='تم حفظ التغييرات بأمان.';
         try {
             switch($action) {
                 case 'world_save':
@@ -275,23 +335,66 @@ final class VisualStudioController extends Controller {
                     $saved=$this->documents->publish($d['id'],(int)$actor->id,(int)$d['draft_revision']);
                     $subject=$saved['id'];
                     break;
+                case 'content_probe':
                 case 'content_upload':
-                    $r->validate(['archive'=>'required|file|max:131072']);
-                    $saved=app(Content::class)->import($r->file('archive')->getRealPath());
+                    $d=$r->validate([
+                        'archive'=>'required|file|max:131072',
+                    ]);
+                    $summary=$this->archiveSummary($r->file('archive')->getRealPath());
+                    if($action==='content_probe'){
+                        return response()->json($summary)->header('Cache-Control','no-store');
+                    }
+                    $d=$r->validate([
+                        'expected_level_id'=>'required|exists:levels,id',
+                        'expected_world_id'=>'required|exists:worlds,id',
+                        'expected_piece_count'=>'required|in:auto,16,36,64,100',
+                    ]);
+                    if($d['expected_level_id']!==$summary['level_id'] ||
+                        $d['expected_world_id']!==$summary['world_id'] ||
+                        ($d['expected_piece_count']!=='auto' &&
+                         (int)$d['expected_piece_count']!==$summary['piece_count'])){
+                        throw ValidationException::withMessages(['archive'=>
+                            'الحزمة لا تطابق المرحلة أو العالم أو عدد القطع المحدد. اختر المرحلة المطابقة وراجع العدد قبل الرفع.']);
+                    }
+                    try{$saved=app(Content::class)->import($r->file('archive')->getRealPath());}
+                    catch(\RuntimeException $e){
+                        throw ValidationException::withMessages(['archive'=>'تعذر استيراد الحزمة: '.$e->getMessage()]);
+                    }
                     $subject=$saved['id'];
+                    $redirect=$this->levelRedirect($summary['world_id'],$summary['level_id'],$saved['id']);
+                    $success='تم فحص الحزمة وحفظ إصدار '.$summary['piece_count'].' قطعة كمسودة جاهزة. راجع الصور ثم اضغط اعتماد ونشر.';
                     break;
                 case 'content_publish':
-                    $d=$r->validate(['id'=>'required|uuid|exists:content_revisions,id',
-                        'device_qa'=>'required|accepted']);
+                    $d=$r->validate([
+                        'id'=>'required|uuid|exists:content_revisions,id',
+                        'expected_level_id'=>'required|exists:levels,id',
+                        'expected_piece_count'=>'required|in:16,36,64,100',
+                        'device_qa'=>'required|accepted',
+                    ]);
+                    $rev=DB::table('content_revisions')->where('id',$d['id'])->first();
+                    $payload=Json::read($rev->payload);
+                    if($rev->level_id!==$d['expected_level_id'] ||
+                        (int)($payload['piece_count']??0)!==(int)$d['expected_piece_count']){
+                        throw ValidationException::withMessages(['id'=>'تغيّر الإصدار المختار. أعد معاينة المرحلة والقطع قبل النشر.']);
+                    }
                     $this->requireReauth($r);
                     DB::transaction(fn()=>app(Content::class)->publish($d['id'],true));
                     $subject=$d['id'];
+                    $worldId=DB::table('levels')->where('id',$rev->level_id)->value('world_id');
+                    $redirect=$this->levelRedirect($worldId,$rev->level_id,$d['id']);
+                    $success='تم اعتماد ونشر الإصدار المحدد للمرحلة بنجاح.';
                     break;
                 default:abort(404);
             }
             $this->settings->audit((int)$actor->id,'visual.'.$action,$subject);
-            return redirect('/admin/visual-studio')->with('success','تم حفظ التغييرات بأمان.')->with('visual_selected',$subject);
+            return redirect($redirect)->with('success',$success)->with('visual_selected',$subject);
         }catch(ValidationException $e){throw $e;}
+    }
+
+    private function levelRedirect(string $world,string $level,string $revision): string {
+        return '/admin/visual-studio?'.http_build_query([
+            'tab'=>'levels','world'=>$world,'level'=>$level,'revision'=>$revision,
+        ]).'#levels';
     }
 
     private function requireReauth(Request $r): void {

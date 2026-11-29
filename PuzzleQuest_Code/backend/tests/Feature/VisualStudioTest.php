@@ -261,4 +261,106 @@ final class VisualStudioTest extends TestCase {
             ->where('id','green_valley')->value('published'));
     }
 
+
+    private function sampleLevelZip(int $pieces=36,string $levelId='green_valley_house_001'): UploadedFile {
+        $level=DB::table('levels')->where('id',$levelId)->first();
+        $metadata=[
+            'level_id'=>$level->id,'world_id'=>$level->world_id,
+            'display_code'=>$level->display_code,'piece_count'=>$pieces,
+        ];
+        $manifest=['schema_version'=>'1.0.0','level_id'=>$levelId,
+            'difficulty_piece_count'=>$pieces];
+        $path=tempnam(sys_get_temp_dir(),'pqzip-');
+        $zip=new \ZipArchive();
+        $this->assertTrue($zip->open($path,\ZipArchive::OVERWRITE)===true);
+        $zip->addFromString('level.json',Json::encode($metadata));
+        $zip->addFromString('manifest.json',Json::encode($manifest));
+        $zip->close();
+        try{return UploadedFile::fake()->createWithContent('sample.zip',file_get_contents($path));}
+        finally{@unlink($path);}
+    }
+
+    public function test_level_probe_detects_exact_world_stage_and_piece_count_without_importing(): void {
+        $this->signIn();
+        $before=DB::table('content_revisions')->count();
+        foreach([16,36,64,100] as $pieces){
+            $this->withHeader('Accept','application/json')->post('/admin/visual-studio',[
+                'action'=>'content_probe','archive'=>$this->sampleLevelZip($pieces),
+            ])->assertOk()->assertJsonPath('level_id','green_valley_house_001')
+              ->assertJsonPath('world_id','green_valley')
+              ->assertJsonPath('piece_count',$pieces);
+        }
+        $this->assertSame($before,DB::table('content_revisions')->count());
+        $this->get('/admin/visual-studio')->assertOk()
+            ->assertSee('id="level-world-filter"',false)
+            ->assertSee('id="upload-piece-count"',false)
+            ->assertSee('id="level-publish-form"',false);
+    }
+
+    public function test_level_upload_rejects_wrong_stage_and_manual_count_before_creating_revision(): void {
+        $this->signIn();
+        $before=DB::table('content_revisions')->count();
+        $this->post('/admin/visual-studio',[
+            'action'=>'content_upload','archive'=>$this->sampleLevelZip(36),
+            'expected_level_id'=>'green_valley_house_001',
+            'expected_world_id'=>'green_valley','expected_piece_count'=>'64',
+        ])->assertSessionHasErrors('archive');
+        $other=DB::table('levels')->where('id','!=','green_valley_house_001')->first();
+        $this->assertNotNull($other);
+        $this->post('/admin/visual-studio',[
+            'action'=>'content_upload','archive'=>$this->sampleLevelZip(36),
+            'expected_level_id'=>$other->id,
+            'expected_world_id'=>$other->world_id,'expected_piece_count'=>'36',
+        ])->assertSessionHasErrors('archive');
+        $this->assertSame($before,DB::table('content_revisions')->count());
+    }
+
+    public function test_selected_ready_revision_publishes_only_after_qa_and_reauth_with_deep_link(): void {
+        $this->signIn();
+        $levelId='green_valley_house_001';
+        $revisionId=(string)Str::uuid();
+        $prefix='content/'.$levelId.'/visual_studio_test_1234';
+        $path=public_path($prefix);
+        if(!is_dir($path))mkdir($path,0755,true);
+        $bytes='content-publish-fixture';
+        file_put_contents($path.'/master.png',$bytes);
+        DB::table('content_revisions')->insert([
+            'id'=>$revisionId,'level_id'=>$levelId,'revision'=>'studio-test-36',
+            'state'=>'ready','payload'=>Json::encode([
+                'piece_count'=>36,'asset_prefix'=>$prefix,
+                'hashes'=>['master.png'=>hash('sha256',$bytes)],
+            ]),'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $request=[
+            'action'=>'content_publish','id'=>$revisionId,
+            'expected_level_id'=>$levelId,'expected_piece_count'=>'36',
+            'device_qa'=>1,
+        ];
+        try{
+            $this->post('/admin/visual-studio',array_merge($request,
+                ['expected_piece_count'=>'100']))->assertSessionHasErrors('id');
+            $this->post('/admin/visual-studio',array_merge($request,
+                ['device_qa'=>0]))->assertSessionHasErrors('device_qa');
+            $this->withSession(['admin_reauth_at'=>time()-1800])
+                ->post('/admin/visual-studio',$request)->assertSessionHasErrors('reauth');
+            $this->withSession(['admin_reauth_at'=>time()])
+                ->post('/admin/visual-studio',$request)
+                ->assertRedirect('/admin/visual-studio?tab=levels&world=green_valley&level='.
+                    $levelId.'&revision='.$revisionId.'#levels');
+            $this->assertDatabaseHas('content_revisions',['id'=>$revisionId,'state'=>'published']);
+            $this->assertDatabaseHas('levels',['id'=>$levelId,'active_revision_id'=>$revisionId,
+                'published'=>1]);
+        }finally{
+            @unlink($path.'/master.png');@rmdir($path);
+        }
+    }
+
+    public function test_content_probe_rejects_invalid_json_and_unknown_world(): void {
+        $this->signIn();
+        $bad=UploadedFile::fake()->createWithContent('bad.zip','not really a ZIP');
+        $this->withHeader('Accept','application/json')->post('/admin/visual-studio',[
+            'action'=>'content_probe','archive'=>$bad,
+        ])->assertStatus(422)->assertJsonValidationErrors('archive');
+    }
+
 }

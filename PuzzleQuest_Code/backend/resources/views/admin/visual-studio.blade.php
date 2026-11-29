@@ -5,7 +5,7 @@
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <title>إدارة اللعبة المرئية · PuzzleQuest</title>
 <link rel="stylesheet" href="{{ asset('admin.css') }}">
-<link rel="stylesheet" href="{{ asset('visual-studio.css') }}">
+<link rel="stylesheet" href="{{ asset('visual-studio.css') }}?v={{ filemtime(public_path('visual-studio.css')) }}">
 </head>
 <body class="visual-studio">
 <aside>
@@ -39,6 +39,11 @@
   <button type="button" class="vs-tab" data-tab="assets">🖼️ مكتبة الصور</button>
   <button type="button" class="vs-tab" data-tab="villages">🏘️ القرى والمباني</button>
   <button type="button" class="vs-tab" data-tab="publish">✅ المعاينة والنشر</button>
+</div>
+<div class="vs-level-world-toolbar">
+  <label for="level-world-filter">🌍 عالم المراحل</label>
+  <select id="level-world-filter" aria-label="اختيار العالم الذي يحتوي المراحل"></select>
+  <span class="vs-hint" id="level-world-summary">اختر العالم لعرض مراحله ورفع حزمها.</span>
 </div>
 
 <div class="vs-pane is-active" id="pane-worlds">
@@ -94,7 +99,7 @@
 
 <div class="vs-pane" id="pane-levels">
   <div class="vs-split">
-    <section><h2>مراحل العالم</h2><label>اختيار العالم<select id="level-world-filter"></select></label>
+    <section><h2>مراحل العالم</h2><p>المراحل مرتبطة بالعالم المختار أعلى الصفحة.</p>
       <div class="vs-card-list" id="level-list"></div>
       <button type="button" class="secondary" id="new-level">+ مرحلة جديدة</button>
     </section>
@@ -125,12 +130,50 @@
   <section><h2>معاينة الصورة الأصلية والإصدار</h2>
     <div class="vs-level-preview">
       <figure><img id="level-master" alt="الصورة الرئيسية للمرحلة" /><figcaption id="level-image-caption">اختر مرحلة تحتوي إصدارًا مصورًا</figcaption></figure>
-      <div><h3>الإصدارات الحالية</h3><div id="level-revisions" class="vs-card-list"></div>
+      <div>
+        <div class="vs-revision-head"><h3>الإصدارات الحالية</h3>
+          <label>عرض حسب عدد القطع
+            <select id="level-piece-filter" aria-label="اختيار إصدار 16 أو 36 أو 64 أو 100 قطعة">
+              <option value="">كل الأعداد</option><option value="16">16 قطعة</option>
+              <option value="36">36 قطعة</option><option value="64">64 قطعة</option><option value="100">100 قطعة</option>
+            </select>
+          </label>
+        </div>
+        <div id="level-revisions" class="vs-card-list"></div>
+        <p id="selected-revision-info" class="vs-hint">اختر إصدارًا لمعاينة صوره واعتماده.</p>
+        <form method="post" action="/admin/visual-studio" id="level-publish-form"
+          data-confirm="هل أكملت فعليًا اختبار كل الصور والقطع على جهاز وتريد اعتماد ونشر هذا الإصدار للمرحلة المحددة؟">
+          @csrf<input type="hidden" name="action" value="content_publish">
+          <input type="hidden" name="id" id="publish-revision-id">
+          <input type="hidden" name="expected_level_id" id="publish-level-id">
+          <input type="hidden" name="expected_piece_count" id="publish-piece-count">
+          <label class="check"><input type="checkbox" name="device_qa" value="1" id="publish-device-qa" required> تم اختبار هذا الإصدار (الصورة والقطع والأقنعة) على جهاز فعلي</label>
+          <button type="submit" id="publish-level-btn" disabled>✅ اعتماد ونشر الإصدار المحدد</button>
+          <p class="vs-hint">النشر يفعّل هذه النسخة للاعبين الجدد فقط بعد تأكيد كلمة مرور الإدارة خلال آخر 10 دقائق.</p>
+        </form>
+        <details><summary>تأكيد كلمة المرور قبل النشر</summary>
+          <form method="post" action="/admin/reauth" class="inline">
+            @csrf<label>كلمة مرور الإدارة<input type="password" name="password" autocomplete="current-password" required></label>
+            <button class="secondary">تأكيد الهوية</button>
+          </form>
+        </details>
         <p>رفع حزمة ZIP صحيحة يحافظ على كل صور القطع والأقنعة بنظام مراجعة غير قابل للتغيير.</p>
-        <form method="post" action="/admin/visual-studio" enctype="multipart/form-data">
+        <form method="post" action="/admin/visual-studio" enctype="multipart/form-data" id="level-upload-form">
           @csrf<input type="hidden" name="action" value="content_upload">
-          <label>رفع ZIP المرحلة (level.json + manifest.json + master.png + pieces)<input type="file" name="archive" accept=".zip,application/zip" required></label>
-          <button>فحص الحزمة وإنشاء إصدار جاهز</button>
+          <input type="hidden" name="expected_level_id" id="upload-level-id">
+          <input type="hidden" name="expected_world_id" id="upload-world-id">
+          <label>عدد قطع الحزمة
+            <select name="expected_piece_count" id="upload-piece-count" required>
+              <option value="auto">كشف تلقائي من ملف ZIP</option>
+              <option value="16">16 قطعة</option><option value="36">36 قطعة</option>
+              <option value="64">64 قطعة</option><option value="100">100 قطعة</option>
+            </select>
+          </label>
+          <label>رفع ZIP المرحلة (level.json + manifest.json + master.png + pieces)
+            <input type="file" id="upload-level-archive" name="archive" accept=".zip,application/zip" required>
+          </label>
+          <p id="upload-probe-status" class="vs-upload-status" role="status" aria-live="polite">سيتم اكتشاف العالم والمرحلة وعدد القطع من الحزمة ومراجعة المطابقة قبل الاستيراد.</p>
+          <button type="submit" id="upload-level-button">فحص الحزمة وإنشاء إصدار جاهز</button>
         </form>
       </div>
     </div>
@@ -299,5 +342,5 @@
 <footer>Draft-first · Assets are referenced by immutable identifiers · No changes to player balances or progress · {{ now()->utc()->format('Y-m-d H:i') }} UTC</footer>
 </main>
 <template id="vs-data">{!! $studioDataJson !!}</template>
-<script src="{{ asset('visual-studio.js') }}" defer></script>
+<script src="{{ asset('visual-studio.js') }}?v={{ filemtime(public_path('visual-studio.js')) }}" defer></script>
 </body></html>

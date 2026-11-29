@@ -72,3 +72,21 @@
 .vs-pieces figure{margin:0;padding:8px;border-radius:12px;background:#1a1537;border:1px solid #55437a;text-align:center}
 .vs-pieces img{width:100%;aspect-ratio:1;object-fit:contain}
 .vs-pieces figcaption{font-size:11px;color:#c8b8de;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Keep the active world visible across all content tabs, including long galleries. */
+.vs-level-world-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;
+  padding:10px 16px;margin:0 0 14px;background:#231a49;border:1px solid #59447c;border-radius:14px}
+.vs-level-world-toolbar label{font-size:14px;font-weight:700;white-space:nowrap}
+.vs-level-world-toolbar select{min-width:220px;max-width:450px;flex:1;margin:0}
+.vs-level-world-toolbar .vs-hint{max-width:unset}
+.vs-revision-head{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.vs-revision-head label{font-size:12px;min-width:165px}
+.vs-revision-head select{min-height:36px;margin:0}
+#level-publish-form{border-color:#447a5b;background:rgba(25,75,41,.19)}
+#level-publish-form button:disabled,#upload-level-button:disabled{opacity:.5;cursor:not-allowed}
+.vs-upload-status{display:block;color:#a9efbc;padding:9px 12px;background:#172f27;
+  border:1px solid #386a52;border-radius:10px;font-size:13px}
+.vs-upload-status.is-error{color:#ffd2cd;background:#39202f;border-color:#a34c56}
+@media(max-width:760px){.vs-level-world-toolbar{align-items:stretch;flex-direction:column}
+  .vs-level-world-toolbar select{width:100%;max-width:none}
+  .vs-revision-head label{width:100%}}

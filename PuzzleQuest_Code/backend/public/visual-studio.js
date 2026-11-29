@@ -3,6 +3,7 @@
   'use strict';
   const E=id=>document.getElementById(id);
   const data=JSON.parse(E('vs-data').content.textContent);
+  const deepLink=new URLSearchParams(location.search);
   const worlds=data.worlds,levels=data.levels,docs=data.documents,media=data.media,revisions=data.revisions;
   document.querySelectorAll('form[data-confirm]').forEach(form=>{
     form.addEventListener('submit',event=>{
@@ -31,8 +32,13 @@
   const worldOptions=worlds.map(w=>({value:w.id,label:name(w)+' ('+w.id+')'}));
   const imageOptions=media.filter(a=>a.available!==false)
     .map(a=>({value:a.id,label:(a.label_ar||a.label_en||a.id.slice(0,25))+' · '+a.mime.replace('image/','')}));
-  for(const id of ['scene-world','level-world','level-world-filter'])
-    selectOptions(id,worldOptions,id==='level-world-filter'?'كل العوالم':null);
+  for(const id of ['scene-world','level-world'])
+    selectOptions(id,worldOptions,null);
+  // Only worlds with actual stages appear in the primary world picker.
+  const stageWorldOptions=worldOptions.filter(w=>levels.some(l=>l.world_id===w.value));
+  selectOptions('level-world-filter',stageWorldOptions,null);
+  if(stageWorldOptions.some(w=>w.value===deepLink.get('world')))
+    E('level-world-filter').value=deepLink.get('world');
   for(const id of ['scene-bg','art-cover','art-background'])
     selectOptions(id,imageOptions,'بدون صورة');
   const panes=Array.from(document.querySelectorAll('.vs-pane'));
@@ -53,7 +59,7 @@
     span.append(strong,small);b.append(span);
     b.addEventListener('click',onClick);return b;
   };
-  let chosenWorld=null,chosenLevel=null;
+  let chosenWorld=null,chosenLevel=null,selectedRevision=null;
   const paintArt=()=>{
     for(const [field,picture] of [['art-cover','world-cover-preview'],['art-background','world-bg-preview']]){
       const src=image(E(field).value);
@@ -102,11 +108,15 @@
   E('art-background').addEventListener('change',paintArt);
   if(worlds.length)openWorld(worlds[0]);else worldsList();
 
-  const relevantLevels=()=>levels.filter(l=>!E('level-world-filter').value||l.world_id===E('level-world-filter').value);
+  const relevantLevels=()=>levels.filter(l=>l.world_id===E('level-world-filter').value);
   const levelsList=()=>{
-    clear(E('level-list'),relevantLevels().length?'':'لا توجد مراحل هنا');
-    for(const l of relevantLevels())E('level-list').append(listButton(l.display_code+' · '+name(l),
+    const available=relevantLevels();
+    clear(E('level-list'),available.length?'':'لا توجد مراحل في هذا العالم');
+    for(const l of available)E('level-list').append(listButton(l.display_code+' · '+name(l),
       l.published?'منشور':'مسودة',()=>openLevel(l),chosenLevel?.id===l.id));
+    const world=worlds.find(w=>w.id===E('level-world-filter').value);
+    E('level-world-summary').textContent=world
+      ?name(world)+' · '+available.length+' مرحلة':'لا توجد عوالم تحتوي مراحل بعد';
   };
   const levelPredecessors=()=>{
     const old=E('level-previous').value;
@@ -115,53 +125,95 @@
     E('level-previous').value=old;
   };
   let pieceRequest=0;
+  const resetRevision=()=>{
+    selectedRevision=null;++pieceRequest;
+    E('level-master').removeAttribute('src');
+    E('level-image-caption').textContent='لا يوجد إصدار مطابق لهذا الاختيار';
+    E('publish-revision-id').value='';
+    E('publish-level-id').value='';
+    E('publish-piece-count').value='';
+    E('publish-device-qa').checked=false;
+    E('publish-level-btn').disabled=true;
+    E('selected-revision-info').textContent='ارفع حزمة جديدة أو اختر عدد قطع آخر.';
+    E('level-piece-summary').textContent='لا توجد قطع للعرض';
+    clear(E('level-pieces'),'لا توجد صور قطع للمعاينة');
+  };
   const showRevision=async revision=>{
     const serial=++pieceRequest;
+    selectedRevision=revision;
+    E('level-revisions').querySelectorAll('[data-revision-id]').forEach(b=>{
+      b.classList.toggle('is-selected',b.dataset.revisionId===revision.id);
+    });
     E('level-master').src='/admin/visual-studio/master/'+encodeURIComponent(revision.id);
-    E('level-image-caption').textContent=(revision.state==='published'?'منشور':'مسودة')+' · '+revision.level_id;
+    E('level-image-caption').textContent=(revision.state==='published'?'منشور':'مسودة جاهزة')+
+      ' · '+revision.piece_count+' قطعة · '+revision.level_id;
+    E('publish-revision-id').value=revision.id;
+    E('publish-level-id').value=chosenLevel.id;
+    E('publish-piece-count').value=revision.piece_count;
+    E('publish-device-qa').checked=false;
+    E('publish-level-btn').disabled=revision.state!=='ready';
+    E('selected-revision-info').textContent='الإصدار المحدد: '+revision.piece_count+
+      ' قطعة · '+revision.state+' · '+revision.revision.slice(0,24)+
+      (revision.state==='ready'?' · قابل للاعتماد بعد الاختبار':' · منشور بالفعل');
     clear(E('level-pieces'),'جاري جلب توزيع صور القطع...');
     E('level-piece-summary').textContent='معاينة الإصدار '+revision.revision;
     try{
       const response=await fetch('/admin/visual-studio/revision-assets/'+encodeURIComponent(revision.id),
         {credentials:'same-origin',headers:{'Accept':'application/json'}});
       if(!response.ok)throw new Error('HTTP '+response.status);
-      const data=await response.json();
+      const result=await response.json();
       if(serial!==pieceRequest)return;
-      clear(E('level-pieces'),data.pieces.length?'':'لا توجد صور قطع متاحة لهذا الإصدار.');
-      E('level-piece-summary').textContent='المرحلة '+data.level_id+' · '+data.piece_count+
-        ' قطعة · '+data.state+' (المعاينة للإدارة فقط)';
-      for(const piece of data.pieces){
+      clear(E('level-pieces'),result.pieces.length?'':'لا توجد صور قطع متاحة لهذا الإصدار.');
+      E('level-piece-summary').textContent='المرحلة '+result.level_id+' · '+result.piece_count+
+        ' قطعة · '+result.state+' (المعاينة للإدارة فقط)';
+      for(const piece of result.pieces){
         const card=document.createElement('figure');
-        const image=document.createElement('img');
-        image.loading='lazy';image.alt='قطعة '+piece.id;
-        image.src='/admin/visual-studio/piece/'+encodeURIComponent(revision.id)+'/'+piece.path;
+        const img=document.createElement('img');
+        img.loading='lazy';img.alt='قطعة '+piece.id;
+        img.src='/admin/visual-studio/piece/'+encodeURIComponent(revision.id)+'/'+piece.path;
         const label=document.createElement('figcaption');label.textContent=piece.id;
-        card.append(image,label);E('level-pieces').append(card);
+        card.append(img,label);E('level-pieces').append(card);
       }
     }catch(error){
-      if(serial===pieceRequest){
-        clear(E('level-pieces'),'تعذر تحميل صور قطع الإصدار: '+error.message);
-      }
+      if(serial===pieceRequest)clear(E('level-pieces'),'تعذر تحميل صور قطع الإصدار: '+error.message);
     }
   };
-  const openLevel=l=>{
-    chosenLevel=l;E('level-id').value=l.id;E('level-id').readOnly=true;
+  const renderRevisions=preferredId=>{
+    const size=E('level-piece-filter').value;
+    const list=revisions.filter(r=>r.level_id===chosenLevel?.id&&(!size||String(r.piece_count)===size));
+    clear(E('level-revisions'),list.length?'':'لا توجد حزمة لهذا العدد من القطع');
+    for(const rev of list){
+      const btn=listButton((rev.state==='published'?'✅ منشور':'🟠 جاهز')+' · '+rev.piece_count+' قطعة',
+        rev.revision.slice(0,25),()=>showRevision(rev),false);
+      btn.dataset.revisionId=rev.id;E('level-revisions').append(btn);
+    }
+    if(!list.length){resetRevision();return;}
+    showRevision(list.find(r=>r.id===preferredId)||
+      list.find(r=>r.id===chosenLevel?.active_revision_id)||list[0]);
+  };
+  const openLevel=(l,revisionId=null)=>{
+    chosenLevel=l;
+    E('level-world-filter').value=l.world_id;
+    E('level-id').value=l.id;E('level-id').readOnly=true;
     E('level-world').value=l.world_id;E('level-code').value=l.display_code;E('level-code').readOnly=true;
     E('level-ar').value=l.title?.ar||'';E('level-en').value=l.title?.en||'';
     E('level-position').value=l.position;
     E('unpublish-level-id').value=l.id;
     E('level-hide-form').querySelector('button').disabled=!l.published;
-    levelPredecessors();
-    E('level-previous').value=l.previous_level_id||'';
-    const list=revisions.filter(r=>r.level_id===l.id);
-    clear(E('level-revisions'),list.length?'':'لا توجد أصول صور للمرحلة');
-    for(const rev of list)E('level-revisions').append(listButton(rev.state,
-      rev.revision.slice(0,25),()=>showRevision(rev),rev.id===l.active_revision_id));
-    if(list.length)showRevision(list.find(r=>r.id===l.active_revision_id)||list[0]);
-    else E('level-master').removeAttribute('src');
+    E('upload-level-id').value=l.id;E('upload-world-id').value=l.world_id;
+    E('upload-level-button').disabled=false;
+    levelPredecessors();E('level-previous').value=l.previous_level_id||'';
+    const selected=revisions.find(r=>r.id===revisionId&&r.level_id===l.id);
+    E('level-piece-filter').value=selected?String(selected.piece_count):'';
+    renderRevisions(revisionId);
     levelsList();
   };
-  E('level-world-filter').addEventListener('change',levelsList);
+  E('level-world-filter').addEventListener('change',()=>{
+    const first=relevantLevels()[0];
+    if(first)openLevel(first);
+    else{chosenLevel=null;resetRevision();levelsList();}
+  });
+  E('level-piece-filter').addEventListener('change',()=>renderRevisions(null));
   E('level-world').addEventListener('change',levelPredecessors);
   E('new-level').addEventListener('click',()=>{
     chosenLevel=null;E('level-form').reset();E('level-id').readOnly=false;E('level-code').readOnly=false;
@@ -169,11 +221,71 @@
     const position=levels.filter(l=>l.world_id===E('level-world').value).length+1;
     const w=worlds.find(w=>w.id===E('level-world').value);
     E('level-position').value=position;E('level-code').value=(w?.position||1)+'-'+position;
-    E('unpublish-level-id').value='';
+    E('unpublish-level-id').value='';E('upload-level-id').value='';E('upload-world-id').value='';
+    E('upload-level-button').disabled=true;
     E('level-hide-form').querySelector('button').disabled=true;
-    levelPredecessors();levelsList();E('level-id').focus();
+    resetRevision();levelPredecessors();levelsList();E('level-id').focus();
   });
-  if(levels.length)openLevel(levels[0]);else levelsList();
+  const opening=levels.find(l=>l.id===deepLink.get('level'))||
+    relevantLevels()[0]||levels[0];
+  if(opening)openLevel(opening,deepLink.get('revision'));
+  else{resetRevision();levelsList();E('upload-level-button').disabled=true;}
+
+  // Preview metadata only, through an authenticated CSRF-protected request.
+  // The full Content::validate quality gate still runs during actual import.
+  const uploadForm=E('level-upload-form'),uploadFile=E('upload-level-archive');
+  const uploadSize=E('upload-piece-count'),uploadStatus=E('upload-probe-status');
+  let probeSerial=0,probed=null;
+  const checkUploadMatch=()=>{
+    if(!probed)return;
+    const match=chosenLevel?.id===probed.level_id&&chosenLevel?.world_id===probed.world_id&&
+      (uploadSize.value==='auto'||Number(uploadSize.value)===probed.piece_count);
+    uploadStatus.classList.toggle('is-error',!match);
+    uploadStatus.textContent=(match?'✅ حزمة مطابقة: ':'⛔ عدد القطع أو المرحلة غير مطابق: ')+
+      probed.display_code+' · '+(probed.title?.ar||probed.level_id)+' · '+probed.piece_count+' قطعة';
+    E('upload-level-button').disabled=!match;
+  };
+  uploadSize.addEventListener('change',checkUploadMatch);
+  uploadFile.addEventListener('change',async()=>{
+    const serial=++probeSerial;probed=null;
+    if(!uploadFile.files.length){
+      uploadStatus.textContent='اختر حزمة ZIP للفحص';return;
+    }
+    uploadStatus.classList.remove('is-error');
+    uploadStatus.textContent='جارٍ اكتشاف العالم والمرحلة وعدد القطع من الحزمة...';
+    E('upload-level-button').disabled=true;
+    const body=new FormData();
+    body.append('_token',document.querySelector('meta[name="csrf-token"]').content);
+    body.append('action','content_probe');
+    body.append('archive',uploadFile.files[0]);
+    try{
+      const response=await fetch('/admin/visual-studio',{
+        method:'POST',body,credentials:'same-origin',headers:{'Accept':'application/json'},
+      });
+      const result=await response.json();
+      if(serial!==probeSerial)return;
+      if(!response.ok)throw new Error(result.errors?.archive?.[0]||'تعذر فحص ZIP: HTTP '+response.status);
+      const matching=levels.find(l=>l.id===result.level_id&&l.world_id===result.world_id);
+      if(!matching)throw new Error('المرحلة الموجودة في الحزمة غير مسجلة في لوحة الإدارة');
+      probed=result;
+      openLevel(matching);
+      uploadSize.value=String(result.piece_count);
+      checkUploadMatch();
+    }catch(error){
+      if(serial!==probeSerial)return;
+      uploadStatus.classList.add('is-error');uploadStatus.textContent='⛔ '+error.message;
+      E('upload-level-button').disabled=true;
+    }
+  });
+  uploadForm.addEventListener('submit',event=>{
+    if(!chosenLevel||!uploadFile.files.length||!E('upload-level-id').value){
+      event.preventDefault();uploadStatus.textContent='اختر مرحلة مسجلة وحزمة ZIP صالحة.';return;
+    }
+    if(probed && (probed.level_id!==chosenLevel.id||
+      (uploadSize.value!=='auto'&&Number(uploadSize.value)!==probed.piece_count))){
+      event.preventDefault();checkUploadMatch();
+    }
+  });
   const mediaCard=(a,click)=>{
     const b=document.createElement('button');b.type='button';b.className='vs-media-card';
     const img=document.createElement('img');
