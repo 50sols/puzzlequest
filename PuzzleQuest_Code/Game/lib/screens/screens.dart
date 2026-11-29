@@ -701,7 +701,7 @@ class _ScreenPageState extends State<ScreenPage> {
           child: Stack(children: [
             Positioned.fill(child: ColorFiltered(
               colorFilter:ColorFilter.mode(
-                PQWorldCardLighting.artworkTint(available: available),
+                PQWorldCardLighting.artworkTint(available: available)??Colors.white,
                 BlendMode.modulate),
               child:_verifiedStudioArtwork(
                 (_publishedWorldArt(worldId)['cover_asset_id']??'').toString(),
