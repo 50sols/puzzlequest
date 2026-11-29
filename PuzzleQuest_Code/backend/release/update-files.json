@@ -1,9 +1,10 @@
 {
-  "from_version": "1.0.11",
-  "version": "1.0.12",
+  "from_version": "1.0.12",
+  "version": "1.0.13",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
+    "app/Http/Controllers/AdminPushTestController.php",
     "app/Http/Controllers/AuthController.php",
     "app/Http/Controllers/ContentAssetController.php",
     "app/Http/Controllers/GameController.php",
@@ -33,5 +34,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "v1.0.11→v1.0.12: independently selectable published worlds, remove earlier-world completion gate in Laravel, preserve only same-world stage progression, align player world cards and owner-locked launch rules. Seed stage prerequisites are reset for future Setup ZIP builds only; updater deliberately excludes database/seeders, preserving existing production records. No migration or dependencies change. Existing progress/rewards and immutable content untouched; trusted signing and cPanel staging required."
+  "notes": "v1.0.12→v1.0.13: owner-only targeted test Push; collapsible update history; optional one-click all-levels import/QA-attested publish for new worlds. Existing drafts and live worlds preserved, no migrations or Composer changes. Requires trusted Ed25519 signing, backup and staging acceptance."
 }
