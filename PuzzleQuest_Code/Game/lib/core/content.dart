@@ -59,7 +59,26 @@ class ContentStore {
       try {
         final response = await _client.get(target).timeout(const Duration(seconds:25));
         if (response.statusCode == 200) {
-      
+          final b = response.bodyBytes;
+          if (sha256.convert(b).toString() != digest) {
+            throw const FormatException('Content integrity check failed');
+          }
+          final temporary = File('${file.path}.partial');
+          await temporary.writeAsBytes(b,flush:true);
+          await temporary.rename(file.path);
+          return b;
+        }
+        lastFailure = HttpException('Content download failed: $relativePath (HTTP ${response.statusCode})');
+        if (response.statusCode != 408 && response.statusCode != 429 &&
+            response.statusCode < 500 && (gateway == null || target == gateway)) break;
+      } on FormatException {
+        rethrow;
+      } on SocketException catch (e) { lastFailure=e;
+      } on http.ClientException catch (e) { lastFailure=e;
+      } on TimeoutException catch (e) { lastFailure=e; }
+      if (attempt<3) await Future<void>.delayed(Duration(milliseconds:400*math.pow(2,attempt).toInt()));
+    }
+    throw StateError('Content download failed: $relativePath ($lastFailure)');
   }
   Future<Uint8List> master(LevelSpec level) async {
     if (!level.downloadable) return bytes(level,'master.png',bundledPath:level.bundledMaster);
