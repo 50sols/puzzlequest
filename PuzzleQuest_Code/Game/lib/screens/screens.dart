@@ -24,6 +24,8 @@ import '../widgets/world_card_lighting.dart';
 import '../widgets/avatar_picker.dart';
 import '../widgets/published_village_scene.dart';
 import '../game/gameplay.dart';
+import '../core/content.dart';
+import 'dart:typed_data';
 
 const _screenTitles=<int, List<String>>{
   1:['شاشة البداية','Splash'],2:['قريتي','My Village'],3:['العوالم','Worlds'],
@@ -1304,7 +1306,11 @@ class _ScreenPageState extends State<ScreenPage> {
             for (final level in levels) _collectionTile(level, confirmed.contains(level.id)),
           ]),
         const SizedBox(height: 20),
-        _previewPanel(minHeight: 88, child: Row(children: [
+        _previewPanel(minHeight: 110, child: Row(children: [
+          ClipRRect(borderRadius:BorderRadius.circular(12),
+            child:SizedBox(width:108,height:90,child:Image.asset(
+              'assets/design/art/backgrounds/village_clean.png',fit:BoxFit.cover))),
+          const SizedBox(width:12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(s.tr('مجموعة الوادي الأخضر', 'Green Valley Collection'),
               style: Theme.of(context).textTheme.titleMedium),
@@ -1314,15 +1320,58 @@ class _ScreenPageState extends State<ScreenPage> {
             Text('$collected / ${levels.length}', textDirection: TextDirection.ltr),
           ])),
           IconButton(tooltip: s.tr('صندوق المكافأة', 'Reward Chest'), onPressed: () => _navigate(16),
-            icon: _previewArt('treasure_chest', 58)),
+            icon: _previewArt('treasure_chest', 48)),
         ])),
       ],
     ]));
   });
 
+  Future<void> _shareCompletedWallpaper(LevelSpec level) async {
+    try {
+      final store=ContentStore();
+      late final Uint8List bytes;
+      try { bytes=await store.master(level); }
+      finally { store.dispose(); }
+      final directory=await getTemporaryDirectory();
+      final file=File('${directory.path}/puzzlequest-wallpaper-${level.id}.png');
+      await file.writeAsBytes(bytes,flush:true);
+      if(!mounted)return;
+      await SharePlus.instance.share(ShareParams(
+        files:[XFile(file.path,mimeType:'image/png')],
+        subject:s.tr('خلفية من PuzzleQuest','PuzzleQuest wallpaper'),
+      ));
+    } catch(e) {
+      if(mounted)_showError(e);
+    }
+  }
+
+  Future<void> _openCompletedPicture(LevelSpec level) async {
+    await showDialog<void>(context:context,builder:(ctx)=>Dialog(
+      backgroundColor:PQColors.surface,
+      child:Padding(padding:const EdgeInsets.all(16),child:Column(
+        mainAxisSize:MainAxisSize.min,children:[
+          Text(s.tr('صورة المرحلة ${level.code}','Level ${level.code} picture'),
+            style:Theme.of(ctx).textTheme.titleMedium),
+          const SizedBox(height:12),
+          AspectRatio(aspectRatio:1,child:ClipRRect(
+            borderRadius:BorderRadius.circular(12),
+            child:VerifiedLevelImage(level:level,fit:BoxFit.contain))),
+          const SizedBox(height:12),
+          FilledButton.icon(onPressed:(){
+            Navigator.pop(ctx);
+            unawaited(_shareCompletedWallpaper(level));
+          },icon:const Icon(Icons.wallpaper),
+            label:Text(s.tr('حفظ أو تعيين كخلفية','Save or set as wallpaper'))),
+          TextButton(onPressed:()=>Navigator.pop(ctx),
+            child:Text(s.tr('إغلاق','Close'))),
+        ])),
+      )));
+  }
+
   Widget _collectionTile(LevelSpec level, bool collected) => Semantics(
     label: s.tr('المرحلة ${level.code}', 'Level ${level.code}'),
-    child: Container(
+    child: InkWell(onTap:collected?()=>_openCompletedPicture(level):null,
+      child:Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(color: PQColors.surface, borderRadius: BorderRadius.circular(16),
         border: Border.all(color: collected ? PQColors.gold : PQColors.muted.withValues(alpha: .45), width: 2)),
@@ -1333,7 +1382,7 @@ class _ScreenPageState extends State<ScreenPage> {
             child: Icon(Icons.check_circle, color: PQColors.success))
         else Center(child: _levelGridIcon('lock', 25)),
       ]),
-    ),
+    )),
   );
 
   Widget _leaderboard()=>_data('leaderboard/weekly',(data)=>_scroll(_stack([
@@ -1346,19 +1395,48 @@ class _ScreenPageState extends State<ScreenPage> {
     if(arr(data['rows']).isEmpty)PQEmpty(text:s.tr('لا يوجد ترتيب منشور بعد','No leaderboard results yet')),
     PQCard(child:Text(s.tr('الضيف والحساب الخاص لا يظهران في الترتيب العام.','Guest and private accounts are not listed publicly.'))),
   ])));
+  String _offerTitle(String id) {
+    switch(id) {
+      case 'hint_pack': return s.tr('حزمة التلميحات','Hint pack');
+      case 'shuffle_pack': return s.tr('حزمة خلط القطع','Shuffle pack');
+      case 'full_image': return s.tr('عرض الصورة الكاملة','Full image preview');
+      case 'starter_pack': return s.tr('حزمة البداية','Starter pack');
+      default: return id.replaceAll('_',' ');
+    }
+  }
+  String _offerArt(String id) {
+    switch(id) {
+      case 'hint_pack': return 'assets/design/art/rewards/puzzle_piece.png';
+      case 'shuffle_pack': return 'assets/design/art/rewards/puzzle_piece.png';
+      case 'full_image': return 'assets/design/art/worlds/green_valley_puzzle_thumb.png';
+      case 'starter_pack': return 'assets/design/art/rewards/treasure_chest.png';
+      default: return 'assets/design/art/rewards/coins_stack.png';
+    }
+  }
   Widget _shop()=>_data('shop',(data)=>_scroll(_stack([
     PQCard(child:Text('${s.tr('رصيدك','Balance')} 🪙 ${s.coins}  •  💡 ${s.hints}')),
     for(final item in arr(data['offers']))
-      PQCard(child:PQWalletPurchase(
-        title:'${obj(item)['id']}',price:number(obj(item)['price_coins']),
-        availableCoins:s.coins,state:PQPurchaseState.confirm,
-        onConfirm:()=>_confirmPurchase(obj(item)))),
+      PQCard(child:Row(children:[
+        Image.asset(_offerArt('${obj(item)['id']}'),width:94,height:94,
+          fit:BoxFit.contain),
+        const SizedBox(width:12),
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,
+          children:[
+            Text(_offerTitle('${obj(item)['id']}'),
+              style:Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height:8),
+            Text('${number(obj(item)['price_coins'])} 🪙'),
+            const SizedBox(height:8),
+            FilledButton(onPressed:()=>_confirmPurchase(obj(item)),
+              child:Text(s.tr('تأكيد الشراء','Confirm purchase'))),
+          ])),
+      ])),
     if(arr(data['offers']).isEmpty)PQEmpty(text:s.tr('لا توجد منتجات متاحة','No offers available')),
   ])));
   Future<void> _confirmPurchase(Map<String,dynamic> offer)async{
     final yes=await showDialog<bool>(context:context,builder:(ctx)=>PuzzleDialog(
       title:Text(s.tr('تأكيد الشراء','Confirm purchase')),
-      content:Text('${offer['id']} — ${offer['price_coins']} Coins'),
+      content:Text('${_offerTitle('${offer['id']}')} — ${offer['price_coins']} Coins'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:Text(s.tr('إلغاء','Cancel'))),
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:Text(s.tr('شراء','Buy')))],
     ));
