@@ -75,7 +75,7 @@ final class VisualStudioTest extends TestCase {
             'world_id'=>'magic_forest','display_code'=>'8-1',
             'title_ar'=>'البداية','title_en'=>'Welcome',
             'position'=>1,
-        ])->assertRedirect('/admin/visual-studio');
+        ])->assertRedirect('/admin/visual-studio?tab=levels&world=magic_forest&level=magic_level_001#levels');
         $this->assertDatabaseHas('levels',[
             'id'=>'magic_level_001','world_id'=>'magic_forest','published'=>0,
         ]);
@@ -540,7 +540,7 @@ final class VisualStudioTest extends TestCase {
         $this->post('/admin/visual-studio',[
             'action'=>'world_visibility','id'=>'hidden_world',
             'published'=>1,'content_qa_approved'=>1,
-        ])->assertSessionHasErrors('published');
+        ])->assertSessionHasErrors('first_level_id');
         $this->assertDatabaseHas('worlds',['id'=>'hidden_world','published'=>0]);
         $this->post('/admin/visual-studio',[
             'action'=>'level_unpublish','id'=>'green_valley_house_001',
