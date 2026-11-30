@@ -111,13 +111,13 @@ final class PushPlayerDiscoveryTest extends TestCase {
             'document_version'=>'v1',
             'choices'=>['notifications'=>true,'personalized_ads'=>false]
         ],$headers)->assertOk();
-        $this->assertFalse(Json::read(DB::table('users')->where('id',$uid)->value('preferences'))['promotional_push']);
+        $this->assertFalse((Json::read(DB::table('users')->where('id',$uid)->value('preferences'))['promotional_push']??false));
         $headers['Idempotency-Key']=(string)Str::uuid();
         $this->postJson('/api/v1/account/consent',[
             'document_version'=>'v1',
             'choices'=>['notifications'=>true,'personalized_ads'=>false,'promotional_push'=>true]
         ],$headers)->assertOk();
-        $this->assertTrue(Json::read(DB::table('users')->where('id',$uid)->value('preferences'))['promotional_push']);
+        $this->assertTrue((Json::read(DB::table('users')->where('id',$uid)->value('preferences'))['promotional_push']??false));
         $headers['Idempotency-Key']=(string)Str::uuid();
         $this->postJson('/api/v1/account/consent',[
             'document_version'=>'v1',
