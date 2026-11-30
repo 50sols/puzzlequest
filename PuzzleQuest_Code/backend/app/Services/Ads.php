@@ -14,12 +14,18 @@ final class Ads {
         },3);
     }
     public function request(int $uid,string $attempt,string $type,string $platform='android'): array {
-        if(!in_array($type,['hint','full_image'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);$units=config('puzzlequest.ad_units');$configured=$this->adConfig->unit($platform,'rewarded');if($configured)$units=[$configured];if(!$units)Json::fail('admob_not_configured',503);
-        $a=$this->game->owned($uid,$attempt);if($a->offline||!in_array($a->state,['playing','paused'],true))Json::fail('attempt_not_eligible',409);
+        if(!in_array($type,['hint','full_image','bonus_coins'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);$units=config('puzzlequest.ad_units');$configured=$this->adConfig->unit($platform,'rewarded');if($configured)$units=[$configured];if(!$units)Json::fail('admob_not_configured',503);
+        $a=$this->game->owned($uid,$attempt);
+        if($a->offline||($type==='bonus_coins'?$a->state!=='completed':!in_array($a->state,['playing','paused'],true)))Json::fail('attempt_not_eligible',409);
+        if($type==='bonus_coins'){
+            $original=DB::table('ledger')->where('user_id',$uid)->where('reference','first:'.$a->level_id)->first();
+            if(!$original||(Json::read($original->metadata)['attempt_id']??null)!==$attempt)Json::fail('bonus_only_for_first_completion',409);
+            if(DB::table('reward_requests')->where('attempt_id',$attempt)->where('type','bonus_coins')->where('state','granted')->exists())Json::fail('bonus_already_claimed',409);
+        }
         if(DB::table('reward_requests')->where('user_id',$uid)->where('state','pending')->where('expires_at','>',now())->exists())Json::fail('ad_request_pending',409);
         if($type==='hint'){
             if(DB::table('reward_requests')->where('attempt_id',$attempt)->where('type','hint')->where('state','granted')->exists()||DB::table('reward_requests')->where('user_id',$uid)->where('type','hint')->where('state','granted')->where('updated_at','>=',now()->startOfDay())->count()>=3)Json::fail('rewarded_hint_limit',409);
-        }else if(DB::table('preview_entitlements')->where('attempt_id',$attempt)->whereIn('state',['granted','active','paused'])->exists())Json::fail('preview_already_available',409);
+        }elseif($type==='full_image'&&DB::table('preview_entitlements')->where('attempt_id',$attempt)->whereIn('state',['granted','active','paused'])->exists())Json::fail('preview_already_available',409);
         $id=(string)Str::uuid();DB::table('reward_requests')->insert(['id'=>$id,'user_id'=>$uid,'attempt_id'=>$attempt,'type'=>$type,'ad_unit'=>$units[0],'expires_at'=>now()->addDay(),'created_at'=>now(),'updated_at'=>now()]);
         return ['reward_request_id'=>$id,'ad_unit'=>$units[0],'ssv'=>['user_id'=>(string)$uid,'custom_data'=>$id],'state'=>'pending','expires_at'=>now()->addDay()->toIso8601String()];
     }
@@ -42,6 +48,11 @@ final class Ads {
             if($r->type==='hint'){
                 if(DB::table('reward_requests')->where('attempt_id',$r->attempt_id)->where('type','hint')->where('state','granted')->exists()||DB::table('reward_requests')->where('user_id',$r->user_id)->where('type','hint')->where('state','granted')->where('updated_at','>=',now()->startOfDay())->count()>=3)Json::fail('rewarded_hint_limit',409);
                 $this->wallet->change($r->user_id,'ad:'.$r->id,['hints'=>1]);
+            }elseif($r->type==='bonus_coins'){
+                $attempt=DB::table('attempts')->where('id',$r->attempt_id)->where('user_id',$r->user_id)->first();
+                $first=$attempt?DB::table('ledger')->where('user_id',$r->user_id)->where('reference','first:'.$attempt->level_id)->first():null;
+                if(!$first||(Json::read($first->metadata)['attempt_id']??null)!==$r->attempt_id||DB::table('reward_requests')->where('attempt_id',$r->attempt_id)->where('type','bonus_coins')->where('state','granted')->exists())Json::fail('bonus_already_claimed',409);
+                $this->wallet->change($r->user_id,'ad:'.$r->id,['coins'=>500],['reward'=>'first_completion_bonus']);
             }else DB::table('preview_entitlements')->insert(['id'=>(string)Str::uuid(),'user_id'=>$r->user_id,'attempt_id'=>$r->attempt_id,'source'=>'rewarded','remaining_ms'=>10000,'created_at'=>now(),'updated_at'=>now()]);
             DB::table('reward_requests')->where('id',$r->id)->update(['state'=>'granted','provider_transaction_id'=>$query['transaction_id'],'updated_at'=>now()]);return ['accepted'=>true];
         },3);
