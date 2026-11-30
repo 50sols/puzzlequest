@@ -75,7 +75,6 @@ class _ScreenPageState extends State<ScreenPage> {
   late final PageController _homeScenePages;
   late final PageController _homeCollectionPages;
   late final PageController _collectionWorldPages;
-  int _missionPage=0;
   String? _selectedBuilding;
   final _gameplayKey = GlobalKey<PuzzleGameplayState>();
   PuzzleSession get s=>widget.session;
@@ -1232,7 +1231,7 @@ class _ScreenPageState extends State<ScreenPage> {
                 // artwork is assigned, the SHA-pinned puzzle master is shown.
                 _verifiedStudioArtwork(imageId,fallback:master,fit:BoxFit.cover),
                 ColoredBox(color:Colors.black.withValues(
-                  alpha:playable?.25:.64)),
+                  alpha:playable ? 0.25 : 0.64)),
                 DecoratedBox(decoration:BoxDecoration(gradient:LinearGradient(
                   begin:Alignment.topCenter,end:Alignment.bottomCenter,
                   colors:[Colors.transparent,
@@ -1252,7 +1251,7 @@ class _ScreenPageState extends State<ScreenPage> {
                     ?Icon(Icons.play_circle_fill_rounded,
                         color:lighting.iconColor,size:23)
                     :_levelGridIcon('lock',20)),
-              ])),
+              ]),
             ),
           ),
         ),
