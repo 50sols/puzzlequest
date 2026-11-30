@@ -57,6 +57,7 @@ flutter:
     - assets/puzzles/level_005_autumn_tree/
     - assets/puzzles/level_005_autumn_tree/100_pieces/
     - assets/config/
+    - assets/sounds/
   fonts:
     - family: Tajawal
       fonts:
