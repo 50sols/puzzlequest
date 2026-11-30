@@ -195,3 +195,128 @@ jobs:
           path: PuzzleQuest_Code/Game/dist/
           retention-days: 30
           if-no-files-found: error
+
+  # NOT a Play Store release: same original applicationId and Firebase
+  # project, but Android debug signing is deliberately isolated from the
+  # publisher's private signing assets. Run on a separate clean device only.
+  build-original-firebase-diagnostic:
+    name: Original Firebase FCM APK (diagnostic, test-signed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: PuzzleQuest_Code/Game
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v4
+
+      - name: Fetch original game assets from Git LFS
+        working-directory: .
+        run: |
+          git lfs install --local
+          git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/Game/android/app/src/main/res/**" --exclude=""
+          python3 - <<'PY'
+          from pathlib import Path
+          assert Path('PuzzleQuest_Code/Game/assets/ui/buttons/primary_normal.png').read_bytes().startswith(bytes.fromhex('89504e470d0a1a0a'))
+          PY
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter 3.47.6 stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.6'
+
+      - name: Validate original Android Firebase client and install identity
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          c=json.loads(Path('android/app/google-services.json').read_text(encoding='utf-8'))
+          assert c['project_info']['project_id']=='puzzlequest50sols'
+          assert any(x.get('client_info',{}).get('android_client_info',{}).get('package_name') ==
+                     'com.puzzlequest50sols.com' for x in c.get('client',[]))
+          assert not any(x.get('client_info',{}).get('android_client_info',{}).get('package_name') ==
+                         'com.puzzlequest50sols.com.qa' for x in c.get('client',[]))
+          print('Real original Android Firebase client and original package verified')
+          PY
+          python3 tool/check_source_integrity.py
+          python3 tool/verify_doc03.py
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Verify original app notification consent behavior
+        run: flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
+
+      - name: Build original-Firebase diagnostic APK
+        run: |
+          set -euo pipefail
+          echo 'originalFirebaseDiagnostic=true' >> android/gradle.properties
+          # Explicitly do not apply localTestRelease=true (adds .qa suffix).
+          ! grep -q '^localTestRelease=true$' android/gradle.properties
+          flutter build apk --release --no-pub --dart-define=PUSH_CONFIGURED=true --dart-define=ADS_TEST_MODE=true --dart-define=ADMOB_CONFIGURED=false
+
+      - name: Verify exact original app ID, Firebase app and diagnostic signature
+        run: |
+          set -euo pipefail
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$APK"
+          TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$TOOLS/apksigner" verify --verbose "$APK"
+          "$TOOLS/aapt" dump badging "$APK" | grep "package: name='com.puzzlequest50sols.com'"
+          "$TOOLS/aapt" dump xmltree "$APK" AndroidManifest.xml | grep 'ca-app-pub-3940256099942544~3347511713'
+          # Gradle plugin must have consumed real Firebase configuration.
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          c=json.loads(Path('android/app/google-services.json').read_text())
+          assert c['project_info']['project_id']=='puzzlequest50sols'
+          assert c['client'][0]['client_info']['android_client_info']['package_name']=='com.puzzlequest50sols.com'
+          PY
+          SHORT="$(echo "$GITHUB_SHA" | cut -c 1-12)"
+          mkdir -p dist-original-firebase
+          cp "$APK" "dist-original-firebase/PuzzleQuest-OriginalFirebase-Diagnostic-$SHORT.apk"
+          (cd dist-original-firebase && sha256sum *.apk > SHA256SUMS.txt)
+          python3 - <<'PY'
+          import json,os,pathlib
+          path=pathlib.Path('dist-original-firebase')
+          info={
+              'product':'PuzzleQuest',
+              'type':'ORIGINAL_FIREBASE_DIAGNOSTIC_NOT_STORE_RELEASE',
+              'git_sha':os.environ['GITHUB_SHA'],
+              'package_id':'com.puzzlequest50sols.com',
+              'firebase_project_id':'puzzlequest50sols',
+              'push_configured':True,
+              'ads_test_mode':True,
+              'admob_app_id':'ca-app-pub-3940256099942544~3347511713',
+              'paid_ads_enabled':False,
+              'signing':'TEST ONLY: ephemeral Android debug key',
+              'cannot_update_existing_play_store_install':True,
+              'backend_url':'https://puzzlequest.50sols.com',
+              'server_service_account_required_for_sending':True,
+              'physical_device_fcm_delivery_verified':False,
+          }
+          (path/'BUILD_INFO.json').write_text(json.dumps(info,indent=2)+'\\n')
+          (path/'INSTALL_WARNING.txt').write_text(
+              'Original production application ID but signed with test-only debug certificate.\\n'
+              'Cannot install over the Play Store application. Do NOT uninstall the Play Store app\\n'
+              'to try this build without an independent verified data backup. Use a separate clean\\n'
+              'test phone or Android emulator. Firebase FCM registration can be tested after explicit\\n'
+              'notification consent, but remote delivery requires server Service Account and device tests.\\n')
+          PY
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Upload original Firebase diagnostic (not a Play Store update)
+        uses: actions/upload-artifact@v4
+        with:
+          name: PuzzleQuest-OriginalFirebase-Diagnostic-APK
+          path: PuzzleQuest_Code/Game/dist-original-firebase/
+          retention-days: 30
+          if-no-files-found: error
