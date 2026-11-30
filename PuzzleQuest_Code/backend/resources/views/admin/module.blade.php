@@ -21,7 +21,17 @@
 <label>{{ $label }}<input dir="ltr" name="{{ $field }}" value="{{ $ad['units'][$field]??'' }}" placeholder="ca-app-pub-XXXXXXXXXXXXXXXX/YYYYYYYYYY" maxlength="80" autocomplete="off"></label>
 @endforeach
 </div><p>إعلانات الإنتاج متوقفة افتراضيًا حتى اكتمال موافقة النشر. مطلوب تأكيد هوية المالك قبل الحفظ. لا تضع App ID الذي يحتوي على ~ في خانة وحدة إعلانية تحتوي على /.</p>
-<button>حفظ سياسة الإعلانات ووحدات الإنتاج</button>
+<button>حفظ سياسة الإعلانات ووحدات الإنتاج (يعطل التشغيل حتى إعادة الاعتماد)</button>
+</form>
+<hr>
+<p>حالة إعلانات الإنتاج: <strong>{{ $ad['production_live']?'مفعّلة':'متوقفة' }}</strong>. تفعيل الإعلانات لا يعني أن Google وافقت على التطبيق أو أن SSV اختُبر فعليًا. لا تفعلها إلا بعد ضبط وحدات AdMob، إعداد GDPR/UMP، وربط Rewarded SSV بالمكافأة item=puzzle_reward وamount=1 واختبار إشعار فعلي.</p>
+<form method="post" action="/admin/module/9">@csrf
+<input type="hidden" name="action" value="ad_live">
+<label>الإجراء <select name="live" required><option value="0">إيقاف الإعلانات فورًا</option><option value="1">اعتماد وتفعيل إعلانات Production</option></select></label>
+<label class="check"><input type="checkbox" name="privacy_confirmed" value="1">راجعت رسالة موافقة UMP والخصوصية والجمهور المستهدف 13+</label>
+<label class="check"><input type="checkbox" name="ssv_confirmed" value="1">تحققت من إعداد Google AdMob SSV وربط الوحدة الفعلية وتحقق المكافأة</label>
+<label class="check"><input type="checkbox" name="confirm" value="1" required>أؤكد تنفيذ الإجراء بصفتي مالك النظام وبعد إعادة المصادقة</label>
+<button>تطبيق قرار تشغيل/إيقاف إعلانات Production</button>
 </form></section>
 @endif
 @if($module===12&&$admin->role==='owner')

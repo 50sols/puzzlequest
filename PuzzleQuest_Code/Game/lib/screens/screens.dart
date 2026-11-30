@@ -225,7 +225,7 @@ class _ScreenPageState extends State<ScreenPage> {
   // The ad is placed BELOW the page footer, never on puzzle gameplay,
   // overlays, confirmation dialogs or the completion result.
   bool get _bannerAllowed => const [2,3,4,8,9,11].contains(id) &&
-    !s.offline && PuzzleAdPolicy.instance.bannerEnabled &&
+    s.authenticated && !s.offline && PuzzleAdPolicy.instance.bannerEnabled &&
     PuzzleAdPolicy.instance.unit('banner')!=null;
 
   Widget _villageHomeButton() => IconButton(
@@ -2496,6 +2496,11 @@ class _ScreenPageState extends State<ScreenPage> {
       title:Text(s.tr('إظهار النتائج في الترتيب العام','Public Leaderboard Profile')),
       onChanged:(v)=>_perform(()async{await s.saveProfile({'visibility':v?'public':'private'});}))),
     PQAction(label:s.tr('تغيير البريد الإلكتروني','Change Email'),outlined:true,onPressed:_changeEmail),
+    if(PuzzleAdPolicy.instance.privacyOptionsRequired)
+      PQAction(label:s.tr('إعدادات خصوصية الإعلانات','Ad Privacy Choices'),
+        outlined:true,onPressed:()=>_perform(()async{
+          await PuzzleAdPolicy.instance.showPrivacyOptions();
+        })),
     const PQSectionTitle(text:'Signed-in Devices'),
     _dataInlineDevices(),
     PQAction(label:s.tr('تسجيل خروج بقية الأجهزة','Log Out Other Devices'),outlined:true,onPressed:()=>_perform(()async{

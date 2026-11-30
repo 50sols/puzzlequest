@@ -1,7 +1,14 @@
 name: PuzzleQuest | Play Store Signed AAB
 
-# Explicit manual publisher build; no push/PR or automatic Play upload.
+# Owner-authorized one-off live-ads build on signing branch, plus manual dispatch.
+# Push is limited to modifications of this workflow; job checks commit subject.
+# No automatic upload to Google Play.
 on:
+  push:
+    branches:
+      - feat/puzzlequest-play-aab-signing-20261130
+    paths:
+      - .github/workflows/puzzlequest-play-aab.yml
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -11,12 +18,12 @@ on:
       version_name:
         description: "SemVer versionName"
         required: true
-        default: "1.2.1"
+        default: "1.2.2"
         type: string
       version_code:
         description: "Unused Google Play versionCode"
         required: true
-        default: "7"
+        default: "8"
         type: string
       enable_push:
         description: "Enable real FCM only after device/backend QA"
@@ -38,6 +45,9 @@ concurrency:
 
 jobs:
   signed-aab:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'ci(play): owner-authorized live AAB'))
     name: Exact-SHA QA and signed original-package AAB
     runs-on: ubuntu-latest
     timeout-minutes: 65
@@ -53,9 +63,9 @@ jobs:
 
       - name: Guard source SHA and version
         env:
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
-          VERSION_NAME: ${{ inputs.version_name }}
-          VERSION_CODE: ${{ inputs.version_code }}
+          EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
+          VERSION_NAME: ${{ inputs.version_name || '1.2.2' }}
+          VERSION_CODE: ${{ inputs.version_code || '8' }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -142,6 +152,15 @@ jobs:
           flutter analyze --no-fatal-infos
           flutter test
           flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
+          flutter test --dart-define=ADS_TEST_MODE=false --dart-define=ADMOB_CONFIGURED=true test/ad_production_policy_test.dart
+
+      - name: PHP syntax checks for live-ads backend contract
+        working-directory: .
+        run: |
+          set -euo pipefail
+          php -l PuzzleQuest_Code/backend/app/Services/AdConfiguration.php
+          php -l PuzzleQuest_Code/backend/app/Services/Ads.php
+          php -l PuzzleQuest_Code/backend/app/Http/Controllers/AdminController.php
 
       - name: Decode upload key only into temporary runner filesystem
         env:
@@ -169,10 +188,10 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          VERSION_NAME: ${{ inputs.version_name }}
-          VERSION_CODE: ${{ inputs.version_code }}
-          PUSH_CONFIGURED: ${{ inputs.enable_push }}
-          LIVE_ADS: ${{ inputs.enable_paid_ads }}
+          VERSION_NAME: ${{ inputs.version_name || '1.2.2' }}
+          VERSION_CODE: ${{ inputs.version_code || '8' }}
+          PUSH_CONFIGURED: ${{ inputs.enable_push || false }}
+          LIVE_ADS: ${{ github.event_name == 'push' && 'true' || inputs.enable_paid_ads }}
         run: |
           set -euo pipefail
           echo "playStoreRelease=true" >> android/gradle.properties
@@ -184,10 +203,10 @@ jobs:
 
       - name: Verify signed AAB and record hashes
         env:
-          VERSION_NAME: ${{ inputs.version_name }}
-          VERSION_CODE: ${{ inputs.version_code }}
-          PUSH_CONFIGURED: ${{ inputs.enable_push }}
-          LIVE_ADS: ${{ inputs.enable_paid_ads }}
+          VERSION_NAME: ${{ inputs.version_name || '1.2.2' }}
+          VERSION_CODE: ${{ inputs.version_code || '8' }}
+          PUSH_CONFIGURED: ${{ inputs.enable_push || false }}
+          LIVE_ADS: ${{ github.event_name == 'push' && 'true' || inputs.enable_paid_ads }}
         run: |
           set -euo pipefail
           BUNDLE="build/app/outputs/bundle/release/app-release.aab"
