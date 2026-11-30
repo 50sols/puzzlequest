@@ -24,7 +24,7 @@ puzzles/level-001-36.zip</pre>
 <form id="bulk-form" enctype="multipart/form-data">@csrf
 <label for="bulk-file">ارفع الباكدج ZIP كاملة</label>
 <input id="bulk-file" name="bundle" type="file" accept=".zip,application/zip" required>
-<p class="muted">حتى 40 مرحلة و512MB للباكدج، وقد تتطلب استضافتك تعديل PHP upload_max_filesize وpost_max_size من cPanel.</p>
+<p class="muted">حتى 40 مرحلة و512MB للباكدج، وقد تتطلب استضافتك تعديل PHP upload_max_filesize وpost_max_size من cPanel. يُرفع الملف مرة واحدة عند المعاينة، ثم تُعالج كل مرحلة بطلب قصير قابل للاستكمال؛ لا تُعد تحميل الملف عند الاستيراد.</p>
 <button type="button" id="bulk-preview">🔎 فحص ومعاينة</button>
 <div id="bulk-result" role="status" aria-live="polite"></div>
 <div id="bulk-approval" hidden>
@@ -37,6 +37,13 @@ puzzles/level-001-36.zip</pre>
 </div>
 <label class="consent"><input type="checkbox" id="bulk-draft-confirm"> أوافق على استيراد الحزم كمسودات دون نشرها أو منح مكافآت؛ سأجري QA قبل الاعتماد.</label>
 <button type="button" id="bulk-import" disabled>📥 Import All as Drafts</button>
+<div id="bulk-job-status" class="bulk-job-status" hidden role="status" aria-live="polite">
+  <label for="bulk-progress">تقدم الاستيراد — يتم تجهيز المراحل واحدة تلو الأخرى</label>
+  <progress id="bulk-progress" value="0" max="100"></progress>
+  <strong id="bulk-progress-text">0%</strong>
+  <p>في حال انقطاع الاتصال، يمكنك استكمال العملية دون إعادة رفع ZIP، ولن يتم نشر مراحل ناقصة.</p>
+  <button type="button" id="bulk-resume" hidden>↻ فحص الحالة واستكمال الاستيراد</button>
+</div>
 @if($canPublish)
 <div class="bulk-live-publish">
 <h3>🚀 استيراد + تفعيل + نشر العالم بالكامل</h3>

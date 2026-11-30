@@ -2,3 +2,5 @@ body.world-bulk{margin:0;background:#f4f7f5;color:#182b22;font:16px system-ui,Ta
 body.world-bulk .bulk-live-publish{margin-top:22px;padding:18px;border:1px solid #89c6a0;background:#f0fbf3;border-radius:12px}body.world-bulk .bulk-live-publish button{background:#116838;width:100%;min-height:48px}
 
 body.world-bulk .bulk-update-notice{padding:14px;border:1px solid #e6bd66;background:#fff8e8;border-radius:10px;color:#795200}
+
+body.world-bulk .bulk-job-status{margin:18px 0;padding:14px;border-radius:10px;border:1px solid #87bfa0;background:#f2fbf4}body.world-bulk .bulk-job-status progress{display:block;width:100%;height:20px;margin:10px 0}body.world-bulk .bulk-job-status button{background:#145a36}
