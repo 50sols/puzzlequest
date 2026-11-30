@@ -42,6 +42,30 @@ final class PushPlayerDiscoveryTest extends TestCase {
             ->assertSee('نتائج البحث: 0');
     }
 
+    public function test_guest_can_opt_in_and_register_a_device_through_real_api(): void {
+        $guest=app(Identity::class)->guest([
+            'device_name'=>'Test phone','platform'=>'android',
+            'device_id'=>(string)Str::uuid(),
+        ]);
+        $uid=$guest['player']['id'];
+        $headers=['Authorization'=>'Bearer '.$guest['access_token'],
+            'Idempotency-Key'=>(string)Str::uuid()];
+        $this->postJson('/api/v1/account/consent',[
+            'document_version'=>'v1',
+            'choices'=>['notifications'=>true,'personalized_ads'=>false],
+        ],$headers)->assertOk()->assertJsonPath('saved',true);
+        $token='realistic-fcm-registration-test-token-67890';
+        $headers['Idempotency-Key']=(string)Str::uuid();
+        $this->postJson('/api/v1/push/devices',[
+            'token'=>$token,'platform'=>'android','permission'=>true,
+        ],$headers)->assertOk()->assertJsonPath('effective_permission',true)
+            ->assertDontSee($token);
+        $this->assertSame(1,DB::table('push_devices')->where('user_id',$uid)
+            ->where('active',true)->where('permission',true)->count());
+        $this->assertSame(true,Json::read(DB::table('users')
+            ->where('id',$uid)->value('preferences'))['push']);
+    }
+
     public function test_opted_in_guest_is_selectable_without_leaking_fcm_token(): void {
         $guest=app(Identity::class)->guest([
             'device_name'=>'Test phone','platform'=>'android',
