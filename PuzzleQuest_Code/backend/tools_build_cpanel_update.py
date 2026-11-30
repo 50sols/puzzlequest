@@ -58,10 +58,13 @@ def decode_b64(name: str) -> bytes:
         raise ValueError(f"{name} is not valid base64") from exc
 
 
-def build(output: Path) -> Path:
+def build(output: Path, from_version: str | None = None) -> Path:
     spec = json.loads(SPEC.read_text(encoding="utf-8"))
-    old = spec["from_version"]
+    old = from_version or spec["from_version"]
     new = spec["version"]
+    supported = spec.get("supported_from_versions", [spec["from_version"]])
+    if old not in supported:
+        raise ValueError("Unsupported source version for this signed release: " + old)
     if not VERSION.fullmatch(old) or not VERSION.fullmatch(new):
         raise ValueError("Invalid semantic version")
     if tuple(map(int, new.split("."))) <= tuple(map(int, old.split("."))):
@@ -114,7 +117,8 @@ def build(output: Path) -> Path:
         names[bundle_name] = content
         checksums[logical_name] = hashlib.sha256(content).hexdigest()
 
-    notes_path = ROOT / "release" / ("RELEASE_NOTES_" + new + ".md")
+    notes_path = ROOT / "release" / ("RELEASE_NOTES_" + new
+        + ("_FROM_" + old if old != spec["from_version"] else "") + ".md")
     notes = notes_path.read_text(encoding="utf-8")
     manifest = {
         "product": "PuzzleQuest",
@@ -140,7 +144,9 @@ def build(output: Path) -> Path:
     names["release.sig"] = base64.b64encode(signature) + b"\n"
 
     output.mkdir(parents=True, exist_ok=True)
-    target = output / ("PuzzleQuest-Update-v" + new + ".zip")
+    package_name = ("PuzzleQuest-Update-v" + new
+        + ("-from-v" + old if old != spec["from_version"] else "") + ".zip")
+    target = output / package_name
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=7) as archive:
         for name, body in sorted(names.items()):
             item = zipfile.ZipInfo(name)
@@ -188,5 +194,7 @@ def build(output: Path) -> Path:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
+    parser.add_argument("--from-version", default=None,
+                        help="Explicit previously shipped version, restricted by release/update-files.json")
     args = parser.parse_args()
-    build(args.out.resolve())
+    build(args.out.resolve(), args.from_version)
