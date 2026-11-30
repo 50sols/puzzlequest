@@ -39,7 +39,7 @@ class WorldContentDownloads extends ChangeNotifier {
       if(_disposed)return;
       await _download('__all__',stages);
       if(stateFor('__all__').finished)_warmedCatalogKey=key;
-    }().whenComplete(()=>_jobs.remove('__all__'));
+    }().whenComplete(() { _jobs.remove('__all__'); });
     _jobs['__all__']=future;
     return future;
   }
