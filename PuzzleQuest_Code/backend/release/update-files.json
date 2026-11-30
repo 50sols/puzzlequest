@@ -8,10 +8,11 @@
     "app/Http/Controllers/GameController.php",
     "app/Services/AdConfiguration.php",
     "app/Services/Ads.php",
+    "app/Services/Game.php",
     "config/admin_forms.php",
     "config/puzzlequest.php",
     "resources/views/admin/module.blade.php",
     "routes/api.php"
   ],
-  "notes": "v1.0.16 -> v1.0.17: QA-only AdMob sample creatives in Flutter, owner-configured production Banner / Interstitial / Rewarded unit IDs, server-authoritative nonintrusive interstitial policy (3 levels, 8 minutes, rolling-30-minute cap), and browser dashboard controls. Ads are not enabled for paid production by merely saving IDs; owner/publisher legal and SSV acceptance remain required. Zero data-destructive migrations."
+  "notes": "v1.0.16 -> v1.0.17: QA-only AdMob sample creatives in Flutter, owner-configured production Banner / Interstitial / Rewarded unit IDs, server-authoritative nonintrusive interstitial policy (3 levels, 8 minutes, rolling-30-minute cap), and browser dashboard controls. Ads are not enabled for paid production by merely saving IDs; owner/publisher legal and SSV acceptance remain required. Zero data-destructive migrations. Includes opt-in 500-coin first-completion bonus only after signed SSV (one grant per attempt, no QA grants)."
 }
