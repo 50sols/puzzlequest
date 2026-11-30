@@ -137,19 +137,12 @@ jobs:
                   manifest = json.loads(archive.read('release.json'))
                   assert manifest['git_sha'] == os.environ['GITHUB_SHA']
                   assert manifest['deployment_layout'] == 'cpanel_fixed_subdomain_v1'
-                  assert manifest['from_version'] == '1.0.19'
-                  assert manifest['version'] == '1.0.20'
-                  assert 'app/Http/Controllers/AdminController.php' in manifest['files']
-                  assert 'app/Http/Controllers/AdminPushTestController.php' in manifest['files']
-                  assert 'app/Services/Fcm.php' in manifest['files']
-                  assert 'app/Services/Notifications.php' in manifest['files']
-                  assert 'app/Services/WorldNotificationImage.php' in manifest['files']
-                  assert 'app/Http/Controllers/AccountController.php' in manifest['files']
-                  assert 'config/admin_forms.php' in manifest['files']
-                  assert 'app/Services/Game.php' in manifest['files']
-                  assert 'app/Services/Rewards.php' in manifest['files']
-                  assert 'app/Http/Controllers/GameController.php' in manifest['files']
-                  assert 'resources/views/admin/module.blade.php' in manifest['files']
+                  assert manifest['from_version'] == '1.0.20'
+                  assert manifest['version'] == '1.0.21'
+                  spec = json.loads(Path('release/update-files.json').read_text(encoding='utf-8'))
+                  assert all(name in manifest['files'] for name in spec['files'])
+                  assert 'app/Services/WorldBulkImport.php' in manifest['files']
+                  assert 'public/world-bulk.js' in manifest['files']
                   assert 'database/seeders/DatabaseSeeder.php' not in manifest['files']
               subprocess.run(['sha256sum', '-c', 'SHA256SUMS.txt'],
                              cwd=directory, check=True)
@@ -160,18 +153,18 @@ jobs:
         if: ${{ success() }}
         run: |
           {
-            echo '### v1.0.20 Laravel update source validation passed'
+            echo '### v1.0.21 Laravel update source validation passed'
             echo 'The temporary test key and ZIP were discarded, and no deployable package was published.'
             echo 'For a trusted release, use Actions → PuzzleQuest | Signed Admin ZIP Update → Run workflow'
             echo 'after configuring the persistent Ed25519 release signing secrets.'
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish-signed-update:
-    name: Publish trusted v1.0.20 Admin ZIP
-    # Only the explicitly requested v1.0.20 release marker commit signs on push.
+    name: Publish trusted v1.0.21 Admin ZIP
+    # Only the explicitly requested v1.0.21 release marker commit signs on push.
     # Routine code pushes validate only, never produce a deployable artifact.
     if: >-
-      ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/level-content-download-cpanel-20261126' && github.event.head_commit.message == 'release(puzzlequest): one-time signed v1.0.20 artifact') }}
+      ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/level-content-download-cpanel-20261126' && github.event.head_commit.message == 'release(puzzlequest): one-time signed v1.0.21 artifact') }}
     needs: validate-update
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -233,17 +226,17 @@ jobs:
               assert archive.testzip() is None
               manifest=json.loads(archive.read('release.json'))
               assert manifest['git_sha']==os.environ['GITHUB_SHA']
-              assert manifest['version']=='1.0.20'
-              assert manifest['from_version']=='1.0.19'
+              assert manifest['version']=='1.0.21'
+              assert manifest['from_version']=='1.0.20'
               assert manifest['deployment_layout']=='cpanel_fixed_subdomain_v1'
           PY
 
       - name: Build and inspect full clean-install ZIP from exact commit
         run: |
-          python3 tools_build_cpanel_setup.py --output dist/PuzzleQuest-Setup-v1.0.20.zip
+          python3 tools_build_cpanel_setup.py --output dist/PuzzleQuest-Setup-v1.0.21.zip
           python3 - <<'PY'
           import hashlib,io,json,os,pathlib,zipfile
-          name=pathlib.Path('dist/PuzzleQuest-Setup-v1.0.20.zip')
+          name=pathlib.Path('dist/PuzzleQuest-Setup-v1.0.21.zip')
           assert name.is_file() and name.stat().st_size>1000000
           with zipfile.ZipFile(name) as z:
               assert z.testzip() is None
@@ -253,7 +246,7 @@ jobs:
               assert 'puzzlequest_app/vendor/autoload.php' in names
               manifest=json.loads(z.read('puzzlequest_app/SETUP_MANIFEST.json'))
               assert manifest['git_sha']==os.environ['GITHUB_SHA']
-              assert manifest['release_label']=='v1.0.20-subdomain'
+              assert manifest['release_label']=='v1.0.21-subdomain'
               assert all(not p.endswith('/.env') and not p.endswith('/install.key')
                          and '/dist/' not in p for p in names)
               for info in z.infolist():
@@ -269,7 +262,7 @@ jobs:
       - name: Publish verified signed update artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PuzzleQuest-Release-v1.0.20-Setup-and-Update
+          name: PuzzleQuest-Release-v1.0.21-Setup-and-Update
           path: PuzzleQuest_Code/backend/dist/
           retention-days: 30
           if-no-files-found: error
