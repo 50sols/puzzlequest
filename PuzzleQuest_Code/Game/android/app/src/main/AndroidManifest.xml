@@ -7,6 +7,10 @@
         <!-- Do not auto-register FCM or collect Firebase analytics before consent. -->
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>
         <meta-data android:name="firebase_analytics_collection_enabled" android:value="false"/>
+        <!-- FCM background notifications use the same high-importance channel
+             that foreground messages post to when the player explicitly opts in. -->
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="puzzlequest_push"/>
         <!-- Google SDK test app ID only. Replace with publisher App ID before enabling production ads. -->
         <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="${ADMOB_APP_ID}"/>
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"

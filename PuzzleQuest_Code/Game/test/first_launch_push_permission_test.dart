@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -37,6 +38,30 @@ void main() {
       expect(requestCount,1);
       expect((await SharedPreferences.getInstance()).getBool(PushService.choiceKey),isTrue);
     }
+  });
+
+  test('foreground message uses native channel only in production', () async {
+    SharedPreferences.setMockInitialValues({});
+    debugDefaultTargetPlatformOverride=TargetPlatform.android;
+    addTearDown((){debugDefaultTargetPlatformOverride=null;});
+    var shown=0;
+    const channel=MethodChannel('puzzlequest/notifications');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel,(call) async {
+          if(call.method=='status')return true;
+          if(call.method=='showForeground'){
+            shown++;
+            expect(call.arguments,containsPair('title','PuzzleQuest'));
+            return true;
+          }
+          return false;
+        });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+        .defaultBinaryMessenger.setMockMethodCallHandler(channel,null));
+    final result=await PushService.showForegroundOnAndroid(
+      title:'PuzzleQuest',body:'Test alert');
+    expect(result,PushService.enabledInBuild);
+    expect(shown,PushService.enabledInBuild?1:0);
   });
 
   testWidgets('only production app offers first-launch notification opt-in',
