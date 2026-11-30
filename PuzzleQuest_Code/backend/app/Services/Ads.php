@@ -13,8 +13,8 @@ final class Ads {
             else DB::table('ad_sessions')->where('user_id',$uid)->update(['last_activity_at'=>now()]);
         },3);
     }
-    public function request(int $uid,string $attempt,string $type): array {
-        if(!in_array($type,['hint','full_image'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);$units=config('puzzlequest.ad_units');$configured=$this->adConfig->unit('android','rewarded');if($configured)$units=[$configured];if(!$units)Json::fail('admob_not_configured',503);
+    public function request(int $uid,string $attempt,string $type,string $platform='android'): array {
+        if(!in_array($type,['hint','full_image'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);$units=config('puzzlequest.ad_units');$configured=$this->adConfig->unit($platform,'rewarded');if($configured)$units=[$configured];if(!$units)Json::fail('admob_not_configured',503);
         $a=$this->game->owned($uid,$attempt);if($a->offline||!in_array($a->state,['playing','paused'],true))Json::fail('attempt_not_eligible',409);
         if(DB::table('reward_requests')->where('user_id',$uid)->where('state','pending')->where('expires_at','>',now())->exists())Json::fail('ad_request_pending',409);
         if($type==='hint'){
@@ -37,7 +37,7 @@ final class Ads {
             $u=DB::table('users')->find($r->user_id);if(!$u||$u->status!=='active')Json::fail('reward_identity_unavailable',409);
             $normalize=fn($id)=>str_contains($id,'/')?substr($id,strrpos($id,'/')+1):$id;
             $time=(int)$query['timestamp']/1000;$issued=CarbonImmutable::parse($r->created_at)->getTimestamp();
-            if($r->state!=='pending'||now()->gte($r->expires_at)||$query['user_id']!==(string)$r->user_id||$normalize($query['ad_unit'])!==$normalize($r->ad_unit)||$query['reward_amount']!=='1'||$query['reward_item']!==$r->type||$time<$issued-300||$time>now()->getTimestamp()+300)Json::fail('invalid_ssv_binding',400);
+            if($r->state!=='pending'||now()->gte($r->expires_at)||$query['user_id']!==(string)$r->user_id||$normalize($query['ad_unit'])!==$normalize($r->ad_unit)||$query['reward_amount']!=='1'||!in_array($query['reward_item'],['puzzle_reward',$r->type],true)||$time<$issued-300||$time>now()->getTimestamp()+300)Json::fail('invalid_ssv_binding',400);
             if(DB::table('reward_requests')->where('provider_transaction_id',$query['transaction_id'])->exists())Json::fail('ssv_transaction_reused',409);
             if($r->type==='hint'){
                 if(DB::table('reward_requests')->where('attempt_id',$r->attempt_id)->where('type','hint')->where('state','granted')->exists()||DB::table('reward_requests')->where('user_id',$r->user_id)->where('type','hint')->where('state','granted')->where('updated_at','>=',now()->startOfDay())->count()>=3)Json::fail('rewarded_hint_limit',409);
