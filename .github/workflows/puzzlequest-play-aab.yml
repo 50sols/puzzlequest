@@ -120,14 +120,21 @@ jobs:
           print("Original package, target API 36 and Firebase project verified")
           PY
 
-      - name: Restore dependencies without changing resolved lockfile
+      - name: Restore and pin audited Flutter 3.47.6 dependency resolution
         run: |
           set -euo pipefail
+          # Reviewed lockfile from successful exact-source QA run 46393539784,
+          # artifact 15364763143, using Flutter 3.47.6 / Dart 3.13.5.
+          # The checked-in lockfile is older; reject dependency drift rather
+          # than silently accepting arbitrary newer package resolution.
           flutter pub get
-          if ! git diff --quiet -- pubspec.lock; then
-            echo "::error::pubspec.lock changed; review and commit resolved dependencies first"
+          EXPECTED="ceb79f3250cd040b6d86c2ac37be22717682d8240d209dc6d44c9b788185b76d"
+          ACTUAL="$(sha256sum pubspec.lock | awk '{print $1}')"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "::error::Resolved pubspec.lock differs from QA-audited SHA-256. Review and update the release lockfile before building."
             exit 1
           fi
+          echo "Verified SHA-256 of QA-audited resolved dependencies: $ACTUAL"
 
       - name: Flutter analysis and tests
         run: |
