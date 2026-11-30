@@ -66,6 +66,19 @@ jobs:
         run: |
           python3 tool/check_source_integrity.py
           python3 tool/verify_doc03.py
+          python3 - <<'PY'
+          import json,plistlib
+          from pathlib import Path
+          android=json.loads(Path('android/app/google-services.json').read_text(encoding='utf-8'))
+          ios=plistlib.loads(Path('ios/Runner/GoogleService-Info.plist').read_bytes())
+          assert android['project_info']['project_id']=='puzzlequest50sols'
+          assert ios['PROJECT_ID']==android['project_info']['project_id']
+          assert ios['GCM_SENDER_ID']==android['project_info']['project_number']
+          assert ios['BUNDLE_ID']=='com.puzzlequest50sols.com'
+          assert any(c['client_info']['android_client_info']['package_name']=='com.puzzlequest50sols.com'
+                     for c in android['client'])
+          print('Owner Firebase production Android/iOS client configs match project and bundle')
+          PY
 
       - name: Install Flutter packages
         run: flutter pub get
@@ -114,45 +127,42 @@ jobs:
               Path('android/app/google-services.json'),
               Path('../03_HANDOFF/MOBILE_CONFIG_REFERENCES/google-services.json'),
           ]
-          found=next((p for p in allowed if p.is_file()),None)
-          if found:
-              raw=found.read_text(encoding='utf-8')
-              source='existing project file'
-          else:
-              raw=os.environ.get('FIREBASE_QA_JSON','')
-              source='Actions secret'
-          if not raw:
+          candidates=[(str(path),path.read_text(encoding='utf-8'))
+                      for path in allowed if path.is_file()]
+          secret=os.environ.get('FIREBASE_QA_JSON','')
+          if secret:
+              candidates.append(('Actions secret',secret))
+          selected=None
+          for label,raw in candidates:
+              if len(raw)>100000:raise SystemExit('Firebase QA client file exceeds limit')
+              try:
+                  data=json.loads(raw)
+              except ValueError:
+                  raise SystemExit('Invalid Firebase Android client JSON')
+              if data.get('project_info',{}).get('project_id')!='puzzlequest50sols':
+                  continue
+              client=next((c for c in data.get('client',[])
+                  if c.get('client_info',{}).get('android_client_info',{}).get('package_name')
+                      =='com.puzzlequest50sols.com.qa'),None)
+              if client is None:continue
+              mobile=client.get('client_info',{}).get('mobilesdk_app_id','')
+              api_keys=client.get('api_key',[])
+              if not re.fullmatch(r'1:[0-9]+:android:[a-fA-F0-9]+',mobile) or not any(
+                      k.get('current_key','').startswith('AIza') for k in api_keys):
+                  raise SystemExit('Firebase QA client has an invalid mobile app ID or API key')
+              selected=(label,raw)
+              break
+          if selected is None:
               raise SystemExit(
-                  'Missing Firebase Android QA client in checked-out project '
-                  'and in Actions secret PUZZLEQUEST_FIREBASE_ANDROID_QA_JSON. '
-                  'The original GitHub uploader excluded both mobile client files.')
-          if len(raw)>100000:
-              raise SystemExit('Firebase QA client config exceeds limit')
-          try:
-              data=json.loads(raw)
-          except ValueError:
-              raise SystemExit('Invalid Firebase Android client JSON')
-          project=data.get('project_info',{})
-          if project.get('project_id')!='puzzlequest50sols':
-              raise SystemExit('Firebase client project does not match puzzlequest50sols')
-          client=next((c for c in data.get('client',[])
-              if c.get('client_info',{}).get('android_client_info',{}).get('package_name')
-                  =='com.puzzlequest50sols.com.qa'),None)
-          if not client:
-              raise SystemExit(
-                  'Existing Firebase config is not registered for '
-                  'com.puzzlequest50sols.com.qa. A production package config '
-                  'cannot be used in a different QA package; choose its '
-                  'matching Firebase Android client.')
-          mobile=client.get('client_info',{}).get('mobilesdk_app_id','')
-          api_keys=client.get('api_key',[])
-          if not re.fullmatch(r'1:[0-9]+:android:[a-fA-F0-9]+',mobile) or not any(
-                  k.get('current_key','').startswith('AIza') for k in api_keys):
-              raise SystemExit('Firebase Android client has no valid app ID/API key')
+                  'No matching Firebase client for com.puzzlequest50sols.com.qa. '
+                  'The checked-in production client uses com.puzzlequest50sols.com. '
+                  'For side-by-side QA provide a .qa client from the same Firebase '
+                  'project via PUZZLEQUEST_FIREBASE_ANDROID_QA_JSON.')
+          source,raw=selected
           target=Path('android/app/google-services.json')
           target.write_text(raw,encoding='utf-8')
           target.chmod(0o600)
-          print(f'Validated real Firebase QA client from {source}; no secrets printed')
+          print(f'Validated Firebase client matching QA package from {source}; no keys printed')
           PY
           else
             # Legacy no-Push QA remains available for testing UI and AdMob.

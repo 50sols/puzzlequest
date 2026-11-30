@@ -12,11 +12,13 @@ require a real, opted-in FCM token sent through authenticated `POST /api/v1/push
 
 The original PuzzleQuest handoff documented Android `google-services.json`
 and iOS `GoogleService-Info.plist` under mobile configuration references.
-The public GitHub uploader explicitly excluded both filenames; the current
-tracked `main` and `fix/level-content-download-cpanel-20261126` trees do not
-contain them. The QA workflow's placeholder JSON is **not** one of the
-original Firebase client files. Do not replace original mobile credentials
-with placeholder values, and do not ask for a new Firebase project.
+The public GitHub uploader initially excluded both filenames. The owner
+subsequently supplied both original client files, now restored as tracked
+Android and iOS production configs on `fix/level-content-download-cpanel-20261126`.
+Their Git blob hashes were verified against the uploaded originals. The QA
+workflow's placeholder JSON is **not** one of the original Firebase client
+files. Do not replace original mobile credentials with placeholder values,
+and do not ask for a new Firebase project.
 
 The server's **Service Account JSON** is entered from
 **Dashboard → System Settings → Firebase Android / Firebase iOS**.
@@ -38,9 +40,11 @@ mobile client configuration bundled into each Android/iOS application.
 2. On an authorized build workspace with the original matching client file,
    the workflow uses `Game/android/app/google-services.json`, or the handoff's
    `03_HANDOFF/MOBILE_CONFIG_REFERENCES/google-services.json`.
-   Those files are **not present on GitHub Actions' checkout today**.
-   Alternatively, the same original matching QA client JSON can be placed
-   in a GitHub Actions secret named
+   The checked-in Android file is present now, but it is the **production**
+   client, not a match for the `.qa` application. The workflow skips a
+   nonmatching production client when looking for QA configuration.
+   Alternatively, a matching QA client JSON from the same Firebase project
+   can be placed in a GitHub Actions secret named
    `PUZZLEQUEST_FIREBASE_ANDROID_QA_JSON` (one-time provisioning),
    because the uploader intentionally excluded this client file.
    Never place a Firebase service-account private key inside a mobile APK.
