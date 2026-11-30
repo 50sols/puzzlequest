@@ -158,9 +158,10 @@ jobs:
         run: |
           set -euo pipefail
           composer install --no-interaction --prefer-dist --no-progress
-          cp .env.example .env
-          php artisan key:generate --force
-          DB_CONNECTION=sqlite DB_DATABASE=:memory: php artisan test --filter=AdPolicyTest
+          # No production .env or secrets in the repository; generate an
+          # ephemeral CI-only APP_KEY and use SQLite in memory.
+          export APP_KEY="base64:$(openssl rand -base64 32 | tr -d '\n')"
+          APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE=:memory: php artisan test --filter=AdPolicyTest
 
       - name: Flutter analysis and tests
         run: |
