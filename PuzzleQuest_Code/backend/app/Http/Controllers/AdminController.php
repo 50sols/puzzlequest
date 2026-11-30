@@ -1,6 +1,6 @@
 <?php
 namespace App\Http\Controllers;
-use App\Services\{Settings,Content,Backups,Updates,Notifications,AdConfiguration};
+use App\Services\{Settings,Content,Backups,Updates,Notifications,AdConfiguration,WorldNotificationImage};
 use App\Support\Json;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB,Hash,Storage};
