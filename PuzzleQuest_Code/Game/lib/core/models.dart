@@ -12,14 +12,16 @@ String localized(dynamic value, bool arabic) {
 
 class PuzzlePieceSpec {
   const PuzzlePieceSpec({required this.id, required this.imagePath,
-    required this.target, required this.anchor});
+    required this.target, required this.anchor, this.maskPath = ''});
   final String id;
   final String imagePath;
+  final String maskPath;
   final List<double> target;
   final List<double> anchor;
   factory PuzzlePieceSpec.fromMap(Map<String,dynamic> data) => PuzzlePieceSpec(
     id: '${data['id']}',
     imagePath: '${data['image_path']}',
+    maskPath: '${data['mask_path'] ?? ''}',
     target: arr(data['target_rect_px']).map((x)=>(x as num).toDouble()).toList(),
     anchor: arr(data['snap_anchor_px']).map((x)=>(x as num).toDouble()).toList(),
   );
@@ -37,6 +39,9 @@ class PuzzleManifest {
   );
   bool get valid => pieces.isNotEmpty && boardSize > 0 && threshold > 0 &&
       pieces.every((p)=>p.id.isNotEmpty && !p.imagePath.contains('..') &&
+        (p.maskPath.isEmpty || (p.maskPath.endsWith('.svg') &&
+          !p.maskPath.contains('..') && !p.maskPath.startsWith('/') &&
+          !p.maskPath.contains('\\'))) &&
         p.target.length == 4 && p.target[2] > 0 && p.target[3] > 0 &&
         p.anchor.length == 2 && p.anchor.every((v)=>v.isFinite && v>=0 && v<boardSize) &&
         p.target.every((v)=>v.isFinite)) &&
