@@ -2070,6 +2070,8 @@ class _ScreenPageState extends State<ScreenPage> {
     if(calendar.isEmpty)return _unavailableRewardData('rewards/daily');
     final day = number(data['next_day']);
     final claimed = data['claimed_today'] == true;
+    final completedCycleDays=number(data['completed_days_in_cycle']);
+    final totalClaims=number(data['total_claims']);
     // The calendar GET reports the next day, including after today's claim.
     // Server-approved day survives app restarts and does not move backward.
     final serverClaimedDay=number(data['claimed_day']);
@@ -2089,6 +2091,10 @@ class _ScreenPageState extends State<ScreenPage> {
               Text(s.tr('تقويم مكافآت ٧ أيام', '7-Day Reward Calendar'),
                 textAlign: TextAlign.center, style: const TextStyle(
                   color: Color(0xFFFFDA69), fontWeight: FontWeight.bold, fontSize: 23)),
+              if(totalClaims>0)Text(
+                s.tr('إجمالي أيام التحصيل: $totalClaims',
+                  'Total days claimed: $totalClaims'),
+                style:const TextStyle(color:PQColors.white,fontSize:12)),
               const SizedBox(height: 24),
               _previewArt('treasure_chest', 160),
               const SizedBox(height: 24),
@@ -2100,17 +2106,19 @@ class _ScreenPageState extends State<ScreenPage> {
                     Container(
                       padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
-                        color: index + 1 == claimedDay ? const Color(0xFF245C45) : const Color(0xFF3C2C81),
+                        color: index+1 <= completedCycleDays
+                          ?const Color(0xFF245C45):const Color(0xFF3C2C81),
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: index + 1 == claimedDay
-                            ? PQColors.success : index + 1 == day && !claimed
-                              ? PQColors.gold : const Color(0xFF7770AF)),
+                        border: Border.all(color:index+1 <= completedCycleDays
+                            ?PQColors.success:index+1==day && !claimed
+                              ?PQColors.gold:const Color(0xFF7770AF)),
                       ),
                       child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Column(children: [
                         Text(s.tr('يوم ${index + 1}', 'Day ${index + 1}'),
                           style: const TextStyle(fontWeight: FontWeight.bold)),
                         const SizedBox(height: 3),
-                        if (index + 1 == claimedDay)
+                        if (index+1 <= completedCycleDays ||
+                            index+1==claimedDay && claimed)
                           Icon(Icons.check_circle, size: 22, color: PQColors.success,
                             semanticLabel: s.tr('تم الاستلام', 'Claimed'))
                         else if (index == 6) _levelRatingStar(22, earned: true)

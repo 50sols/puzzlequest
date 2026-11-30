@@ -46,8 +46,9 @@ final class Rewards {
             return [
                 'claimed_today'=>$claimedToday,
                 'claimed_day'=>$claimedDay,
-                'last_claimed_date'=>$last?->reference,
+                'last_claimed_date'=>$claim?$today:$last?->reference,
                 'total_claims'=>$historyCount,
+                'completed_days_in_cycle'=>$claimedToday?$claimedDay:($next===1?0:$next-1),
                 'next_day'=>$next,
                 'calendar'=>$calendar,
                 'next_reset_at'=>now('UTC')->addDay()->startOfDay()->toIso8601String(),
