@@ -1,6 +1,10 @@
 package com.puzzlequest50sols.com
 
+import android.Manifest
+import android.app.NotificationManager
 import android.app.WallpaperManager
+import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
@@ -8,8 +12,50 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private val notificationPermissionCode = 5187
+    private var pendingNotificationResult: MethodChannel.Result? = null
+
+    private fun notificationsEnabled(): Boolean {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return manager.areNotificationsEnabled()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == notificationPermissionCode) {
+            pendingNotificationResult?.success(
+                grantResults.isNotEmpty() &&
+                    grantResults[0] == PackageManager.PERMISSION_GRANTED &&
+                    notificationsEnabled()
+            )
+            pendingNotificationResult = null
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "puzzlequest/notifications")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "status" -> result.success(notificationsEnabled())
+                    "request" -> {
+                        if (Build.VERSION.SDK_INT < 33 || notificationsEnabled()) {
+                            result.success(notificationsEnabled())
+                        } else if (pendingNotificationResult != null) {
+                            result.error("PERMISSION_BUSY", "Permission request is already in progress", null)
+                        } else {
+                            pendingNotificationResult = result
+                            requestPermissions(
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                notificationPermissionCode
+                            )
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "puzzlequest/wallpaper")
             .setMethodCallHandler { call, result ->
                 if (call.method != "setWallpaper") {
