@@ -103,39 +103,56 @@ jobs:
           set -euo pipefail
           echo 'localTestRelease=true' >> android/gradle.properties
           if [ "$REQUEST_PUSH" = 'true' ]; then
-            # A repository Actions secret is required; never ship fake Firebase
-            # config with PUSH_CONFIGURED=true or commit the JSON to public Git.
-            if [ -z "$FIREBASE_QA_JSON" ]; then
-              echo "::error::Missing Actions secret PUZZLEQUEST_FIREBASE_ANDROID_QA_JSON. Add the real Firebase Android client for com.puzzlequest50sols.com.qa."
-              exit 1
-            fi
+            # Prefer original Firebase client files from the checked-out
+            # project whenever the authorized build workspace includes them.
+            # The public GitHub export intentionally excluded these files.
+            # A repository Action secret is fallback, not a second Firebase app.
             python3 - <<'PY'
           import json,os,re
           from pathlib import Path
-          raw=os.environ['FIREBASE_QA_JSON']
+          allowed=[
+              Path('android/app/google-services.json'),
+              Path('../03_HANDOFF/MOBILE_CONFIG_REFERENCES/google-services.json'),
+          ]
+          found=next((p for p in allowed if p.is_file()),None)
+          if found:
+              raw=found.read_text(encoding='utf-8')
+              source='existing project file'
+          else:
+              raw=os.environ.get('FIREBASE_QA_JSON','')
+              source='Actions secret'
+          if not raw:
+              raise SystemExit(
+                  'Missing Firebase Android QA client in checked-out project '
+                  'and in Actions secret PUZZLEQUEST_FIREBASE_ANDROID_QA_JSON. '
+                  'The original GitHub uploader excluded both mobile client files.')
           if len(raw)>100000:
               raise SystemExit('Firebase QA client config exceeds limit')
           try:
               data=json.loads(raw)
           except ValueError:
-              raise SystemExit('Invalid JSON in Firebase QA repository secret')
+              raise SystemExit('Invalid Firebase Android client JSON')
           project=data.get('project_info',{})
           if project.get('project_id')!='puzzlequest50sols':
-              raise SystemExit('Firebase QA client must use the configured puzzlequest50sols project')
+              raise SystemExit('Firebase client project does not match puzzlequest50sols')
           client=next((c for c in data.get('client',[])
               if c.get('client_info',{}).get('android_client_info',{}).get('package_name')
                   =='com.puzzlequest50sols.com.qa'),None)
           if not client:
-              raise SystemExit('Firebase QA JSON must include Android package com.puzzlequest50sols.com.qa')
+              raise SystemExit(
+                  'Existing Firebase config is not registered for '
+                  'com.puzzlequest50sols.com.qa. A production package config '
+                  'cannot be used in a different QA package; choose its '
+                  'matching Firebase Android client.')
           mobile=client.get('client_info',{}).get('mobilesdk_app_id','')
           api_keys=client.get('api_key',[])
           if not re.fullmatch(r'1:[0-9]+:android:[a-fA-F0-9]+',mobile) or not any(
                   k.get('current_key','').startswith('AIza') for k in api_keys):
-              raise SystemExit('Firebase QA JSON must include a real Android app ID and API key')
+              raise SystemExit('Firebase Android client has no valid app ID/API key')
           target=Path('android/app/google-services.json')
           target.write_text(raw,encoding='utf-8')
           target.chmod(0o600)
-          print('Valid Firebase QA client provisioned; no Firebase credentials printed')
+          print(f'Validated real Firebase QA client from {source}; no secrets printed')
           PY
           else
             # Legacy no-Push QA remains available for testing UI and AdMob.
