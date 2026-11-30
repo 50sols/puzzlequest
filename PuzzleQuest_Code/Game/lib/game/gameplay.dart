@@ -17,6 +17,7 @@ import '../core/offline_journal.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import 'puzzle_board.dart';
+import 'piece_tray_order.dart';
 import '../widgets/component_library.dart';
 import 'timed_preview.dart';
 import '../widgets/game_art_button.dart';
@@ -184,6 +185,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       setState((){
         _manifest=manifest;_pieceImages=images;_master=master;
         _attemptId=id;_journal=journal;_board=game;
+        // Each attempt receives a shuffled visual tray, without consuming
+        // server-authoritative paid Shuffle assistance or touching positions.
+        _trayOrder=initialPuzzleTrayOrder(
+          manifest.pieces.map((piece)=>piece.id).toList(),id);
         if(!widget.practice)widget.session.registerGameplayAttempt(id);
         _loading=false;_loadProgress=1;_elapsed=math.max(number(activeAttempt['elapsed_ms']),journal.elapsedMs);
         _offlineTicket=activeAttempt['offline']==true;
@@ -715,11 +720,16 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           );
         })));
       })),
-      SizedBox(height: 100, child: Directionality(textDirection: TextDirection.ltr, child: Row(children: [
+      SizedBox(height: 168, child: Directionality(textDirection: TextDirection.ltr, child: Row(children: [
         IconButton(tooltip: s.tr('القطع السابقة', 'Previous pieces'),
           onPressed: () => _moveTray(-1), icon: const Icon(Icons.chevron_left_rounded, size: 32)),
-        Expanded(child: ListView.builder(controller: _trayScroll, scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(vertical: 8),
+        Expanded(child: GridView.builder(
+          key:const ValueKey('puzzle-piece-tray-two-rows'),
+          controller:_trayScroll,scrollDirection:Axis.horizontal,
+          padding:const EdgeInsets.symmetric(vertical:6,horizontal:4),
+          gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount:2,mainAxisSpacing:4,crossAxisSpacing:4,
+            childAspectRatio:1.0),
         itemCount:_remainingPieces.length,itemBuilder:(ctx,index){
           final piece=_remainingPieces[index];
           final image=_pieceImages[piece.id]!;
