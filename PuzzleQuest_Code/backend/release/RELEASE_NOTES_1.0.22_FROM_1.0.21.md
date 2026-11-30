@@ -13,3 +13,6 @@ This is the **trusted signed incremental upgrade for an installed 1.0.21 system*
 - Signed Ed25519 manifest binds full Git SHA and SHA-256 of every payload file, and preserves `.env`, user uploads, settings and databases.
 - Use Dashboard → System Updates → Upload ZIP → Verify → Backup → Install only after backup verification and staging upgrade/recovery rehearsal.
 - This ZIP does not install automatically and is not evidence of a production upgrade or a real-device test.
+
+## Verified delivery boundary
+The matching signed ZIP is published as an Action artifact only after Laravel tests and both upgrade-manifest validation checks succeed on the same commit. Staging and live installation remain separate gates.
