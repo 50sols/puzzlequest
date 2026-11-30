@@ -34,14 +34,14 @@ class PushService {
   /// Only show a local Android notification for an explicitly opted-in player.
   /// iOS uses native foreground presentation options without duplicates.
   static Future<bool> showForegroundOnAndroid({
-    required String title, required String body,
+    required String title, required String body,String? imageUrl,
   }) async {
     if(!enabledInBuild || defaultTargetPlatform!=TargetPlatform.android)return false;
     if(title.trim().isEmpty && body.trim().isEmpty)return false;
     if(!await hasSystemPermission())return false;
     try {
       return await _native.invokeMethod<bool>('showForeground',{
-        'title':title.trim(),'body':body.trim(),
+        'title':title.trim(),'body':body.trim(),'image_url':imageUrl,
       })??false;
     } on PlatformException {return false;}
       on MissingPluginException {return false;}
@@ -76,7 +76,7 @@ class PushService {
         if(notification==null)return;
         unawaited(showForegroundOnAndroid(
           title:notification.title??'PuzzleQuest',
-          body:notification.body??'',
+          body:notification.body??'',imageUrl:event.data['image_url'],
         ));
       });
       final token=await messaging.getToken();

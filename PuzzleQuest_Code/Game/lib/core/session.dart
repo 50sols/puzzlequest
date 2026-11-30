@@ -595,7 +595,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   }
   /// Remembers a first-launch or Settings decision; a refusal never opens
   /// the OS prompt. Consent and native authorization are distinct.
-  Future<bool> setNotificationChoice(bool allow, {bool? personalizedAds}) async {
+  Future<bool> setNotificationChoice(bool allow, {bool? personalizedAds,bool? promotionalPush}) async {
     // QA never invokes the native permission sheet or changes the owner's
     // production server-side notifications consent on a shared player account.
     if(!PushService.enabledInBuild)return false;
@@ -605,11 +605,14 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     if(authenticated && !offline){
       final current=obj(player['preferences']);
       final ads=personalizedAds??(current['personalized_ads']==true);
+      final promotions=permitted && (promotionalPush??(current['promotional_push']==true));
       await api.post('account/consent',{
         'document_version':'v1',
-        'choices':{'notifications':permitted,'personalized_ads':ads},
+        'choices':{'notifications':permitted,'personalized_ads':ads,
+          'promotional_push':promotions},
       });
-      player={...player,'preferences':{...current,'push':permitted,'personalized_ads':ads}};
+      player={...player,'preferences':{...current,'push':permitted,
+          'personalized_ads':ads,'promotional_push':promotions}};
       await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
       notifyListeners();
     }
@@ -638,7 +641,8 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
         await api.post('account/consent',{
           'document_version':'v1',
           'choices':{'notifications':permitted,
-            'personalized_ads':current['personalized_ads']==true},
+            'personalized_ads':current['personalized_ads']==true,
+            'promotional_push':current['promotional_push']==true},
         });
         player={...player,'preferences':{...current,'push':permitted}};
         await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));

@@ -2739,7 +2739,7 @@ class _ScreenPageState extends State<ScreenPage> {
     action: () => _navigate(3),
   );
 
-  bool _push=false,_personalizedAds=false,_consentLoaded=false;
+  bool _push=false,_promotionalPush=false,_personalizedAds=false,_consentLoaded=false;
   String _pushRegistrationLabel(){
     switch(s.pushRegistrationState){
       case 'registered':return s.tr(
@@ -2779,6 +2779,7 @@ class _ScreenPageState extends State<ScreenPage> {
     if(!_consentLoaded){
       final prefs=obj(s.player['preferences']);
       _push=prefs['push']==true;
+      _promotionalPush=prefs['promotional_push']==true;
       _personalizedAds=prefs['personalized_ads']==true;
       _consentLoaded=true;
     }
@@ -2786,6 +2787,13 @@ class _ScreenPageState extends State<ScreenPage> {
     const PQSectionTitle(text:'Privacy Consent'),
     PQCard(child:SwitchListTile(title:Text(s.tr('الإشعارات الاختيارية','Optional notifications')),
       value:_push,onChanged:(v)=>setState(()=>_push=v))),
+    PQCard(child:SwitchListTile(
+      title:Text(s.tr('عروض وصور العوالم الجديدة (اختياري)',
+        'New world previews and promotional alerts (optional)')),
+      subtitle:Text(s.tr('موافقة منفصلة يمكن إلغاؤها من هنا',
+        'Separate consent; disable at any time')),
+      value:_push && _promotionalPush,
+      onChanged:_push?(v)=>setState(()=>_promotionalPush=v):null)),
     PQCard(child:SwitchListTile(title:Text(s.tr('إعلانات مخصصة','Personalized ads')),
       value:_personalizedAds,onChanged:(v)=>setState(()=>_personalizedAds=v))),
     PQCard(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -2808,8 +2816,12 @@ class _ScreenPageState extends State<ScreenPage> {
     PQCard(child:Text(s.tr('التتبع والتسويق والتحليلات غير الضرورية مغلقة افتراضيًا.','Non-essential tracking, marketing and analytics are off by default.'))),
     PQAction(label:s.tr('حفظ الخيارات','Save Choices'),onPressed:()=>_perform(()async{
       final requested=_push;
-      final granted=await s.setNotificationChoice(requested,personalizedAds:_personalizedAds);
-      if(mounted)setState(()=>_push=granted);
+      final granted=await s.setNotificationChoice(requested,
+          personalizedAds:_personalizedAds,promotionalPush:_promotionalPush);
+      if(mounted)setState((){
+          _push=granted;
+          if(!granted)_promotionalPush=false;
+        });
       if(requested && !granted) _notice(s.tr(
         'الإشعارات غير مسموحة على الجهاز. يمكنك تغييرها من إعدادات الهاتف.',
         'Notifications are disabled on this device. You can change this in system settings.'));

@@ -9,14 +9,20 @@ import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.net.Uri
+import java.net.HttpURLConnection
+import java.net.URL
+import java.io.ByteArrayOutputStream
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
-    private val pushChannelId = "puzzlequest_push"
+    private val pushChannelId = "puzzlequest_adventure_v2"
     private val notificationPermissionCode = 5187
     private var notificationSequence = 0
 
@@ -27,34 +33,72 @@ class MainActivity : FlutterActivity() {
                 pushChannelId, "PuzzleQuest notifications",
                 NotificationManager.IMPORTANCE_HIGH
             )
-            channel.description = "Game updates and opted-in test notifications"
+            channel.description = "Opted-in PuzzleQuest worlds, gameplay news and rewards"
+            val sound=Uri.parse("android.resource://"+packageName+"/"+R.raw.puzzlequest_chime)
+            val attrs=AudioAttributes.Builder().setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION).build()
+            channel.setSound(sound,attrs)
             manager.createNotificationChannel(channel)
         }
     }
 
-    private fun showForegroundNotification(title: String, body: String): Boolean {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (!notificationsEnabled()) return false
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+    // Small icons must be monochrome Android status icons. Full-colour
+    // official game branding is provided by the launcher icon as large icon.
+    private fun loadWorldPicture(url:String?):Bitmap?{
+        if(url.isNullOrBlank()||url.length>2048)return null
+        val uri=Uri.parse(url)
+        if(uri.scheme!="https"||uri.host!="puzzlequest.50sols.com"||
+            uri.port!=-1||uri.encodedPath?.startsWith("/studio-media/")!=true||
+            !uri.userInfo.isNullOrEmpty())return null
+        var connection:HttpURLConnection?=null
+        return try{
+            connection=(URL(url).openConnection() as HttpURLConnection).apply{
+                instanceFollowRedirects=false
+                connectTimeout=3000;readTimeout=3000
+                setRequestProperty("Accept","image/png,image/jpeg,image/webp")
+            }
+            if(connection.responseCode!=200||connection.contentLengthLong>1_500_000)return null
+            val out=ByteArrayOutputStream()
+            connection.inputStream.use{input->
+                val buffer=ByteArray(8192)
+                while(true){
+                    val read=input.read(buffer)
+                    if(read<0)break
+                    if(out.size()+read>1_500_000)return null
+                    out.write(buffer,0,read)
+                }
+            }
+            val bytes=out.toByteArray()
+            val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+            BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+            if(bounds.outWidth<=0||bounds.outHeight<=0||
+                bounds.outWidth.toLong()*bounds.outHeight.toLong()>12_000_000)return null
+            BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+        }catch(_:Exception){null}finally{connection?.disconnect()}
+    }
+    private fun showForegroundNotification(title:String,body:String,photo:Bitmap?):Boolean{
+        val manager=getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if(!notificationsEnabled())return false
+        val intent=Intent(this,MainActivity::class.java).apply{
+            flags=Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
-        val requestCode = (++notificationSequence) and 0x7fffffff
-        val pending = PendingIntent.getActivity(
-            this, requestCode, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            Notification.Builder(this, pushChannelId)
-        else Notification.Builder(this)
-        builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+        val requestCode=(++notificationSequence) and 0x7fffffff
+        val pending=PendingIntent.getActivity(this,requestCode,intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder=if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.O)
+            Notification.Builder(this,pushChannelId) else Notification.Builder(this)
+        builder.setSmallIcon(R.drawable.ic_stat_puzzlequest)
+            .setLargeIcon(BitmapFactory.decodeResource(resources,R.mipmap.ic_launcher))
             .setContentTitle(title).setContentText(body)
-            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setStyle(if(photo!=null)Notification.BigPictureStyle().bigPicture(photo)
+                else Notification.BigTextStyle().bigText(body))
             .setAutoCancel(true).setContentIntent(pending)
             .setCategory(Notification.CATEGORY_MESSAGE)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        if(Build.VERSION.SDK_INT<Build.VERSION_CODES.O){
             builder.setPriority(Notification.PRIORITY_HIGH)
+            builder.setSound(Uri.parse("android.resource://"+packageName+"/"+R.raw.puzzlequest_chime))
         }
-        manager.notify(requestCode, builder.build())
+        manager.notify(requestCode,builder.build())
         return true
     }
     private var pendingNotificationResult: MethodChannel.Result? = null
@@ -92,14 +136,17 @@ class MainActivity : FlutterActivity() {
                     "showForeground" -> {
                         val title = call.argument<String>("title")?.take(100) ?: ""
                         val body = call.argument<String>("body")?.take(300) ?: ""
+                        val imageUrl = call.argument<String>("image_url")
                         if ((title.isBlank() && body.isBlank()) || !notificationsEnabled()) {
                             result.success(false)
                         } else {
-                            try {
-                                result.success(showForegroundNotification(title, body))
-                            } catch (error: SecurityException) {
-                                result.success(false)
-                            }
+                            Thread {
+                                val photo=loadWorldPicture(imageUrl)
+                                runOnUiThread{
+                                    try{result.success(showForegroundNotification(title,body,photo))}
+                                    catch(_:SecurityException){result.success(false)}
+                                }
+                            }.start()
                         }
                     }
                     "request" -> {
