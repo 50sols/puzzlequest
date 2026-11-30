@@ -329,8 +329,24 @@ class _ScreenPageState extends State<ScreenPage> {
             Text(s.tr('جارٍ التحميل…', 'Loading…'),
               style: TextStyle(fontSize: 12 * scale)),
             const SizedBox(height: 8),
-            if (!s.reduceMotion && !MediaQuery.disableAnimationsOf(context))
-              const LinearProgressIndicator(color: PQColors.gold),
+            Semantics(
+              label:s.tr('تقدم تحميل التطبيق','App startup progress'),
+              value:'${(s.startupProgress*100).round()}%',
+              child:ClipRRect(borderRadius:BorderRadius.circular(8),
+                child:TweenAnimationBuilder<double>(
+                  tween:Tween<double>(begin:0,end:s.startupProgress),
+                  duration:s.reduceMotion || MediaQuery.disableAnimationsOf(context)
+                    ?Duration.zero:const Duration(milliseconds:180),
+                  builder:(context,value,_)=>LinearProgressIndicator(
+                    key:const ValueKey('splash-loading-progress'),
+                    value:value,minHeight:7,color:PQColors.gold,
+                    backgroundColor:PQColors.background),
+                )),
+            ),
+            Text('${(s.startupProgress*100).round()}%',
+              key:const ValueKey('splash-loading-percent'),
+              textDirection:TextDirection.ltr,
+              style:TextStyle(fontSize:12*scale,fontWeight:FontWeight.bold)),
           ]))),
       ]),
     ));

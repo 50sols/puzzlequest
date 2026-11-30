@@ -24,6 +24,13 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   final _secure = const FlutterSecureStorage();
   static const String tokenKey = 'puzzlequest.v1.token';
   bool ready = false, busy = false, offline = false, offlineGuest = false, arabic = true;
+  /// The splash reports REAL initialization milestones and stops at 100%
+  /// only when the online/offline startup outcome is fully settled.
+  double startupProgress = 0;
+  void _startupStep(double fraction) {
+    startupProgress=fraction.clamp(0.0,1.0).toDouble();
+    notifyListeners();
+  }
   /// Null: checking, true: API reachable, false: unreachable. Never used for rewards.
   bool? serverReachable;
   Timer? _statusTimer;
@@ -261,9 +268,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> initialize() async {
-    ready=false;offline=false;status=null;notifyListeners();
+    ready=false;offline=false;status=null;_startupStep(0);
     try {
       final prefs=await SharedPreferences.getInstance();
+      _startupStep(.08);
       arabic=prefs.getBool('puzzlequest.arabic')??true;
       reduceMotion=prefs.getBool('puzzlequest.reduce_motion')??false;
       soundEnabled=prefs.getBool('puzzlequest.sound_enabled')??true;
@@ -271,10 +279,13 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       offlineGuest=prefs.getBool('puzzlequest.offline_guest')??false;
       selectedWorldId=prefs.getString('puzzlequest.selected_world')??'green_valley';
       selectedVillageId=prefs.getString('puzzlequest.selected_village');
+      _startupStep(.20);
       _bundledLevels=await LocalCatalog.load();
+      _startupStep(.35);
       for(final key in const ['missions','collections','village','shop','rewards/daily','leaderboard/weekly']){
         final raw=await _secure.read(key:'puzzlequest.cache.$key');
         if(raw!=null){try{_cache[key]=obj(jsonDecode(raw));}catch(_){}}
+        _startupStep((startupProgress+.035).clamp(.35,.58).toDouble());
       }
       final cached=prefs.getString('puzzlequest.catalog');
       if(cached!=null){
@@ -285,12 +296,15 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
         try{player=obj(jsonDecode(savedPlayer));}catch(_){}
       }
       api.token=await _secure.read(key:tokenKey);
+      _startupStep(.68);
       if(api.token!=null){
         offlineGuest=false;
         try {
           player=await api.get('me');
+          _startupStep(.79);
           await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
           await refreshCatalog();
+          _startupStep(.92);
           await _flushPendingAvatar();
         }on ApiException catch(error){
           offline=true;status=error.message;_useBundledLevels();
@@ -308,7 +322,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     }catch(error){
       offline=true;status='$error';
       if(_bundledLevels.isNotEmpty)_useBundledLevels();
-    }finally{ready=true;notifyListeners();}
+    }finally{_startupStep(1);ready=true;notifyListeners();}
     unawaited(syncStoredNotificationChoice());
     unawaited(PuzzleAdPolicy.instance.refresh(api));
   }

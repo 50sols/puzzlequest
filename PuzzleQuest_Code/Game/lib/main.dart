@@ -29,6 +29,8 @@ class PuzzleQuestApp extends StatefulWidget {
 class _PuzzleQuestAppState extends State<PuzzleQuestApp> {
   final _navigator=GlobalKey<NavigatorState>();
   bool _firstLaunchChecked=false;
+  bool _startupComplete=false;
+  bool _startupFinishScheduled=false;
 
   Future<void> _offerNotifications() async {
     if(!PushService.enabledInBuild)return; // Never prompt in the QA APK.
@@ -61,7 +63,16 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> {
     animation:Listenable.merge([widget.session,PuzzleAdPolicy.instance]),
     builder:(context,_){
       final session=widget.session;
-      if(session.ready && PushService.enabledInBuild && !_firstLaunchChecked){
+      // Show the actually completed 100% state briefly before showing Home.
+      if(session.ready && !_startupComplete && !_startupFinishScheduled){
+        _startupFinishScheduled=true;
+        WidgetsBinding.instance.addPostFrameCallback((_){
+          Future<void>.delayed(const Duration(milliseconds:320),(){
+            if(mounted)setState(()=>_startupComplete=true);
+          });
+        });
+      }
+      if(session.ready && _startupComplete && PushService.enabledInBuild && !_firstLaunchChecked){
         _firstLaunchChecked=true;
         WidgetsBinding.instance.addPostFrameCallback((_){
           if(mounted) _offerNotifications();
@@ -81,9 +92,11 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> {
     builder:(context,child)=>Directionality(textDirection:session.arabic?TextDirection.rtl:TextDirection.ltr,
       child:PQBackdrop(child:child??const SizedBox())),
     home:ScreenPage(
-      key: ValueKey(session.ready ? ((session.authenticated || session.offlineGuest) ? 2 : 18) : 1),
+      key: ValueKey(session.ready && _startupComplete
+        ? ((session.authenticated || session.offlineGuest) ? 2 : 18) : 1),
       session: session,
-      id: session.ready ? ((session.authenticated || session.offlineGuest) ? 2 : 18) : 1,
+      id: session.ready && _startupComplete
+        ? ((session.authenticated || session.offlineGuest) ? 2 : 18) : 1,
       extra: const {'startup': true},
     ),
   );
