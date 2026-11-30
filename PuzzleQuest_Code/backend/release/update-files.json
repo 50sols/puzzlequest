@@ -1,21 +1,13 @@
 {
-  "from_version": "1.0.19",
-  "version": "1.0.20",
+  "from_version": "1.0.20",
+  "version": "1.0.21",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
-    "app/Http/Controllers/AccountController.php",
-    "app/Http/Controllers/AdminController.php",
-    "app/Http/Controllers/AdminPushTestController.php",
-    "app/Http/Controllers/GameController.php",
-    "app/Services/Fcm.php",
-    "app/Services/Game.php",
-    "app/Services/Notifications.php",
-    "app/Services/Rewards.php",
-    "app/Services/WorldNotificationImage.php",
-    "config/admin_forms.php",
-    "config/puzzlequest.php",
-    "resources/views/admin/module.blade.php"
+    "app/Services/WorldBulkImport.php",
+    "public/world-bulk.js",
+    "resources/views/admin/world-bulk.blade.php",
+    "resources/product/world-bulk-chatgpt-prompt.md"
   ],
-  "notes": "v1.0.19 → v1.0.20: authoritative selected-piece hints with no wallet charge for invalid or unselected pieces; durable per-account seven-day reward cycle and explicit claimed history; corresponding Flutter fully outlined board grid, red/green whole-board placement feedback, full-photo level tiles, compact vertically scrolling missions, automatic background prefetch of published world/stage/shop artwork and immutable SHA-pinned puzzle files. No migrations or Composer dependency changes."
+  "notes": "v1.0.20 → v1.0.21: When a NEW bulk world requests an occupied world position, reserve the first available position at or above it, and reconcile staged puzzle display_code metadata. Existing World IDs retain their canonical server order. No published world/stage or original ZIP is mutated. Preview discloses requested/effective order, with regression coverage for direct and resumable import. No migrations, Composer dependency changes or production data reseeding."
 }
