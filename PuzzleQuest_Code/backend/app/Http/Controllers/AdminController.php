@@ -29,13 +29,29 @@ final class AdminController extends Controller {
             case 12:$data['records']=DB::table('push_campaigns')->orderByDesc('created_at')->limit(100)->get(['id','category','state','local_wall_time','expires_at','created_at']);$data['deliveries']=DB::table('push_deliveries')->orderByDesc('updated_at')->limit(40)->get(['campaign_id','user_id','timezone','original_due_at','due_at','state','reason']);
                 if($r->attributes->get('admin')->role==='owner'){
                     $search=mb_substr(trim((string)$r->query('user_q','')),0,100);
-                    $users=DB::table('users')->where('is_guest',false)->where('status','active')
-                        ->whereExists(fn($query)=>$query->selectRaw('1')->from('push_devices')
-                            ->whereColumn('push_devices.user_id','users.id')
-                            ->where('push_devices.active',true)->where('push_devices.permission',true));
-                    if($search!=='')$users->where(fn($query)=>$query->where('name','like','%'.$search.'%')
-                        ->orWhere('email','like','%'.$search.'%'));
-                    $data['push_test_users']=$users->orderBy('name')->limit(150)->get(['id','name','email']);
+                    // Discovery lists ALL active players; delivery requires explicit opt-in and an active device.
+                    $users=DB::table('users')->where('status','active');
+                    if($search!==''){
+                        $users->where(function($query)use($search){
+                            $query->where('name','like','%'.$search.'%')
+                                ->orWhere('email','like','%'.$search.'%');
+                            if(ctype_digit($search))$query->orWhere('id',(int)$search);
+                        });
+                    }
+                    $found=$users->orderByDesc('id')->limit(150)->get(['id','name','email','is_guest','preferences']);
+                    $permitted=DB::table('push_devices')->whereIn('user_id',$found->pluck('id'))
+                        ->where('active',true)->where('permission',true)->distinct()->pluck('user_id')->all();
+                    $deviceIds=array_fill_keys($permitted,true);
+                    $data['push_test_users']=$found->map(function($user)use($deviceIds){
+                        $user->push_ready=(Json::read($user->preferences?:'{}')['push']??false)===true
+                            &&isset($deviceIds[$user->id]);
+                        $user->push_status=$user->push_ready?'جاهز للإرسال':
+                            (isset($deviceIds[$user->id])?'لم يوافق على الإشعارات':'لا يوجد جهاز Push مسجل');
+                        if($user->is_guest)$user->email=null;
+                        unset($user->preferences);
+                        return $user;
+                    });
+                    $data['push_test_ready']=$data['push_test_users']->where('push_ready',true)->count();
                     $data['push_test_query']=$search;
                 }
                 break;
