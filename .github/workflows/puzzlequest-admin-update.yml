@@ -149,7 +149,29 @@ jobs:
                   assert 'database/seeders/DatabaseSeeder.php' not in manifest['files']
               subprocess.run(['sha256sum', '-c', 'SHA256SUMS.txt'],
                              cwd=directory, check=True)
-              print('CI-only signed ZIP contract validation: PASS')
+              # The already-deployed dashboard is v1.0.21: the second ZIP
+              # must be independently signed and version-locked to that source.
+              destination = Path(directory) / 'upgrade-from-v1.0.21'
+              subprocess.run([sys.executable, 'tools_build_cpanel_update.py',
+                              '--from-version', '1.0.21', '--out', str(destination)],
+                             check=True, env=env)
+              upgrade = destination / 'PuzzleQuest-Update-v1.0.22-from-v1.0.21.zip'
+              with zipfile.ZipFile(upgrade) as archive:
+                  assert archive.testzip() is None
+                  payload = archive.read('release.json')
+                  signature = base64.b64decode(archive.read('release.sig').strip(), validate=True)
+                  key.verify_key.verify(payload, signature)
+                  manifest = json.loads(payload)
+                  assert manifest['from_version'] == '1.0.21'
+                  assert manifest['min_supported_version'] == '1.0.21'
+                  assert manifest['version'] == '1.0.22'
+                  assert manifest['git_sha'] == os.environ['GITHUB_SHA']
+                  assert all(name in manifest['files'] for name in spec['files'])
+                  assert 'app/Services/WorldDisplayOrder.php' in manifest['files']
+                  assert 'database/seeders/DatabaseSeeder.php' not in manifest['files']
+              subprocess.run(['sha256sum', '-c', 'SHA256SUMS.txt'],
+                             cwd=destination, check=True)
+              print('Two source-specific signed ZIP contracts validated with CI-only key: PASS')
           PY
 
       - name: Record release gate status
@@ -217,21 +239,34 @@ jobs:
       - name: Build and cryptographically verify signed ZIP
         run: |
           python3 tools_build_cpanel_update.py --out dist
+          python3 tools_build_cpanel_update.py --from-version 1.0.21 --out dist/upgrade-from-v1.0.21
           (cd dist && sha256sum -c SHA256SUMS.txt)
+          (cd dist/upgrade-from-v1.0.21 && sha256sum -c SHA256SUMS.txt)
 
       - name: Verify release manifest matches exact commit and version
         run: |
           python3 - <<'PY'
-          import json,os,pathlib,zipfile
+          import hashlib,json,os,pathlib,zipfile
           packages=list(pathlib.Path('dist').glob('PuzzleQuest-Update-v*.zip'))
-          assert len(packages)==1, f'Expected one update ZIP, got {len(packages)}'
-          with zipfile.ZipFile(packages[0]) as archive:
-              assert archive.testzip() is None
-              manifest=json.loads(archive.read('release.json'))
-              assert manifest['git_sha']==os.environ['GITHUB_SHA']
-              assert manifest['version']=='1.0.22'
-              assert manifest['from_version']=='1.0.20'
-              assert manifest['deployment_layout']=='cpanel_fixed_subdomain_v1'
+          assert len(packages)==1, f'Expected one default update ZIP, got {len(packages)}'
+          alternate=pathlib.Path('dist/upgrade-from-v1.0.21/PuzzleQuest-Update-v1.0.22-from-v1.0.21.zip')
+          assert alternate.is_file(), 'Missing installed-v1.0.21 compatible update'
+          import base64
+          from nacl.signing import VerifyKey
+          key=VerifyKey(base64.b64decode(os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64'],validate=True))
+          for package,expected_source in ((packages[0],'1.0.20'),(alternate,'1.0.21')):
+              with zipfile.ZipFile(package) as archive:
+                  assert archive.testzip() is None
+                  raw=archive.read('release.json')
+                  key.verify(raw,base64.b64decode(archive.read('release.sig').strip(),validate=True))
+                  manifest=json.loads(raw)
+                  assert manifest['git_sha']==os.environ['GITHUB_SHA']
+                  assert manifest['version']=='1.0.22'
+                  assert manifest['from_version']==expected_source
+                  assert manifest['min_supported_version']==expected_source
+                  assert manifest['deployment_layout']=='cpanel_fixed_subdomain_v1'
+                  for file,digest in manifest['files'].items():
+                      assert hashlib.sha256(archive.read('payload/'+file)).hexdigest()==digest,file
           PY
 
       - name: Build and inspect full clean-install ZIP from exact commit
@@ -265,7 +300,7 @@ jobs:
       - name: Publish verified signed update artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PuzzleQuest-Release-v1.0.22-Setup-and-Update
+          name: PuzzleQuest-Release-v1.0.22-Both-Upgrade-Paths
           path: PuzzleQuest_Code/backend/dist/
           retention-days: 30
           if-no-files-found: error
@@ -273,7 +308,8 @@ jobs:
       - name: Record publish acceptance boundary
         run: |
           {
-            echo '### Signed ZIP uploaded as workflow artifact'
+            echo '### Signed ZIPs from v1.0.20 and v1.0.21 uploaded as workflow artifact'
+            echo 'The v1.0.21-compatible ZIP is inside upgrade-from-v1.0.21/.'
             echo 'This is not a production deployment or staging upgrade certification.'
             echo 'Install only through PuzzleQuest Admin → System Updates after staging verification.'
           } >> "$GITHUB_STEP_SUMMARY"
