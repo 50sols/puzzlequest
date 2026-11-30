@@ -53,6 +53,42 @@ class RewardedAdsService {
     }
   }
 
+  /// Explicit QA preview: bypasses frequency caps but never records an
+  /// authorization or grants a reward. This action is unavailable in paid builds.
+  static Future<void> previewTestInterstitial() async {
+    if(!canPreviewTestAd)throw StateError('QA-only ad preview');
+    final unit=PuzzleAdPolicy.instance.unit('interstitial');
+    if(unit==null)throw StateError('Google demo interstitial unavailable');
+    final loaded=Completer<InterstitialAd?>();
+    await MobileAds.instance.initialize();
+    await InterstitialAd.load(adUnitId:unit,request:const AdRequest(),
+      adLoadCallback:InterstitialAdLoadCallback(
+        onAdLoaded:(ad){
+          if(loaded.isCompleted)unawaited(ad.dispose());
+          else loaded.complete(ad);
+        },
+        onAdFailedToLoad:(error){
+          if(!loaded.isCompleted)loaded.completeError(StateError('$error'));
+        },
+      ),
+    );
+    final ad=await loaded.future.timeout(const Duration(seconds:20));
+    if(ad==null)return;
+    final finished=Completer<void>();
+    ad.fullScreenContentCallback=FullScreenContentCallback<InterstitialAd>(
+      onAdDismissedFullScreenContent:(_){
+        if(!finished.isCompleted)finished.complete();
+      },
+      onAdFailedToShowFullScreenContent:(_,error){
+        if(!finished.isCompleted)finished.completeError(StateError('$error'));
+      },
+    );
+    try{
+      await ad.show();
+      await finished.future.timeout(const Duration(minutes:2));
+    }finally{await ad.dispose();}
+  }
+
   /// Only the deliberate Next Level action may call this method.
   /// No interstitial is shown on opening the app, during puzzle play or exit.
   static Future<void> showBetweenLevels(PuzzleSession session,String attemptId) async {
