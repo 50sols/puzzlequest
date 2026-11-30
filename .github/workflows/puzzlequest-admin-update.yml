@@ -253,7 +253,7 @@ jobs:
           assert alternate.is_file(), 'Missing installed-v1.0.21 compatible update'
           import base64
           from nacl.signing import VerifyKey
-          key=VerifyKey(base64.b64decode(os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64'],validate=True))
+          key=VerifyKey(base64.b64decode(os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64'].strip(),validate=True))
           for package,expected_source in ((packages[0],'1.0.20'),(alternate,'1.0.21')):
               with zipfile.ZipFile(package) as archive:
                   assert archive.testzip() is None
