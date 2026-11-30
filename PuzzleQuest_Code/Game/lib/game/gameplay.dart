@@ -492,7 +492,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(yes!=true)return;
     _watchingAd=true;
     await _pause(fromLifecycle:true);
-    try{await RewardedAdsService(widget.session).showRewarded(attemptId:_attemptId!,kind:'hint');}
+    try{
+      final answer=await RewardedAdsService(widget.session).showRewarded(attemptId:_attemptId!,kind:'hint');
+      if(answer['test_ad']==true) _showError(widget.session.tr(
+        'هذا إعلان تجريبي فقط؛ لا تُمنح تلميحات إلا بعد تحقق Google من إعلان إنتاجي.',
+        'Demo ad only. Real hints are granted only after verified production SSV.'));
+    }
     catch(e){_showError(e);}
     finally{_watchingAd=false;await _resume();}
   }
@@ -554,7 +559,11 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       await _pause(fromLifecycle:true);
       try {
         final status=await RewardedAdsService(widget.session).showRewarded(attemptId:_attemptId!,kind:'full_image');
-        if (status['test_ad'] == true) return;
+        if (status['test_ad'] == true) {
+          _showError(widget.session.tr('إعلان تجريبي بدون مكافأة معتمدة.',
+            'Test ad only; no verified preview entitlement was awarded.'));
+          return;
+        }
         final entitlements=arr(status['entitlements']);
         final usable=entitlements.where((e)=>obj(e)['state']=='granted' && obj(e)['source']=='rewarded');
         if(usable.isEmpty)throw StateError('Verified preview entitlement not yet available');
