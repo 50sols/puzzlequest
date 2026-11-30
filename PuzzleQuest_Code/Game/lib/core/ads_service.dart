@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'session.dart';
+import 'ad_policy.dart';
 import 'models.dart';
 
 /// Ads never grant resources locally. Only a signed Google SSV callback to
@@ -10,15 +11,13 @@ class RewardedAdsService {
   RewardedAdsService(this.session);
   final PuzzleSession session;
   static const bool buildConfigured = bool.fromEnvironment('ADMOB_CONFIGURED',defaultValue:false);
-  static const bool testAds = true;
-  static bool get canPreviewTestAd => testAds && !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
+  static bool get testAds => PuzzleAdPolicy.testMode;
+  static bool get canPreviewTestAd => testAds && PuzzleAdPolicy.supportedMobile;
 
   static Future<void> previewTestAd() async {
     if (!canPreviewTestAd) throw StateError('Test ads require a mobile debug build');
-    final adUnit = defaultTargetPlatform == TargetPlatform.android
-        ? 'ca-app-pub-3940256099942544/5224354917'
-        : 'ca-app-pub-3940256099942544/1712485313';
+    final adUnit=PuzzleAdPolicy.instance.unit('rewarded');
+    if(adUnit==null)throw StateError('Test rewarded ad unit unavailable');
     await MobileAds.instance.initialize();
     final loaded = Completer<RewardedAd>();
     await RewardedAd.load(adUnitId: adUnit, request: const AdRequest(),
@@ -54,12 +53,60 @@ class RewardedAdsService {
     }
   }
 
+  /// Only the deliberate Next Level action may call this method.
+  /// No interstitial is shown on opening the app, during puzzle play or exit.
+  static Future<void> showBetweenLevels(PuzzleSession session,String attemptId) async {
+    final policy=PuzzleAdPolicy.instance;
+    if(!policy.interstitialEnabled || !policy.canServe ||
+       !session.authenticated || session.offline)return;
+    final unit=policy.unit('interstitial');
+    if(unit==null)return;
+    try {
+      final decision=await session.api.post('ads/interstitial/authorize',
+          {'attempt_id':attemptId});
+      if(decision['eligible']!=true)return;
+      final loaded=Completer<InterstitialAd?>();
+      await MobileAds.instance.initialize();
+      await InterstitialAd.load(adUnitId:unit,request:const AdRequest(),
+        adLoadCallback:InterstitialAdLoadCallback(
+          onAdLoaded:(ad){
+            if(loaded.isCompleted){unawaited(ad.dispose());}
+            else loaded.complete(ad);
+          },
+          onAdFailedToLoad:(_){
+            if(!loaded.isCompleted)loaded.complete(null);
+          },
+        ),
+      );
+      final ad=await loaded.future.timeout(const Duration(seconds:6),
+        onTimeout:()=>null);
+      if(ad==null)return;
+      final done=Completer<void>();
+      ad.fullScreenContentCallback=FullScreenContentCallback<InterstitialAd>(
+        onAdDismissedFullScreenContent:(_){
+          if(!done.isCompleted)done.complete();
+        },
+        onAdFailedToShowFullScreenContent:(_,__){
+          if(!done.isCompleted)done.complete();
+        },
+      );
+      try {
+        await ad.show();
+        await done.future.timeout(const Duration(minutes:2));
+      } finally {await ad.dispose();}
+    }catch(_){
+      // No network/ad fill: continue to the requested next stage normally.
+    }
+  }
+
   Future<Map<String,dynamic>> showRewarded({required String attemptId,required String kind}) async {
+    if(!PuzzleAdPolicy.instance.rewardedEnabled)throw StateError('Rewarded ads disabled');
     if (testAds) {
       await previewTestAd();
       return {'test_ad': true};
     }
-    if (!buildConfigured) throw StateError('AdMob App IDs are not configured for this build');
+    if (!buildConfigured || !PuzzleAdPolicy.instance.canServe)
+      throw StateError('Production AdMob has not passed the go-live gate');
     final request=await session.api.post('ads/requests',{'attempt_id':attemptId,'type':kind});
     final rewardId='${request['reward_request_id']}';
     final ssv=obj(request['ssv']);
