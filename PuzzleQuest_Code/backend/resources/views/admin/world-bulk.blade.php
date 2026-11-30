@@ -19,6 +19,7 @@ images/level-001.png
 puzzles/level-001-16.zip
 puzzles/level-001-36.zip</pre>
 <p>يجب أن تحتوي كل حزمة بازل فعلية على level.json وmanifest.json وmaster.png وقطع PNG وأقنعة SVG صحيحة.</p>
+<p>يمكن استخدام ترتيب موجود في ZIP لعالم جديد: سيختار النظام أول ترتيب متاح تلقائيًا، ويعرض الرقم الفعلي في المعاينة، دون تغيير العوالم الحالية أو الملفات الأصلية.</p>
 </section>
 <section><h2>2. Verify &amp; Preview</h2>
 <form id="bulk-form" enctype="multipart/form-data">@csrf
