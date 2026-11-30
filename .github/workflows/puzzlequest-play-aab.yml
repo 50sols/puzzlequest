@@ -146,6 +146,22 @@ jobs:
           fi
           echo "Verified SHA-256 of QA-audited resolved dependencies: $ACTUAL"
 
+      - name: Set up PHP 8.4 for Laravel Ads policy checks
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sqlite3, fileinfo, openssl, zip
+          tools: composer:v2
+
+      - name: Backend AdMob authorization regression tests
+        working-directory: PuzzleQuest_Code/backend
+        run: |
+          set -euo pipefail
+          composer install --no-interaction --prefer-dist --no-progress
+          cp .env.example .env
+          php artisan key:generate --force
+          DB_CONNECTION=sqlite DB_DATABASE=:memory: php artisan test --filter=AdPolicyTest
+
       - name: Flutter analysis and tests
         run: |
           set -euo pipefail
