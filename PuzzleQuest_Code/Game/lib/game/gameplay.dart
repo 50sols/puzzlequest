@@ -18,6 +18,7 @@ import '../core/session.dart';
 import '../core/theme.dart';
 import 'puzzle_board.dart';
 import 'piece_tray_order.dart';
+import '../widgets/puzzle_board_guides.dart';
 import '../widgets/component_library.dart';
 import 'timed_preview.dart';
 import '../widgets/game_art_button.dart';
@@ -71,7 +72,17 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   final Stopwatch _stopwatch=Stopwatch();
   Timer? _ticker;
   String? _selected,_hintPieceId;
+  Color? _boardFlash;
+  Timer? _boardFlashTimer;
   List<String> _trayOrder=[];
+  void _flashBoard(Color color){
+    _boardFlashTimer?.cancel();
+    if(!mounted)return;
+    setState(()=>_boardFlash=color);
+    _boardFlashTimer=Timer(const Duration(milliseconds:550),(){
+      if(mounted)setState(()=>_boardFlash=null);
+    });
+  }
   @override
   void initState(){
     super.initState();
@@ -95,7 +106,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     widget.session.leaveGameplay();
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     WidgetsBinding.instance.removeObserver(this);
-    _ticker?.cancel();_stopwatch.stop();_content.dispose();_trayScroll.dispose();
+    _ticker?.cancel();_boardFlashTimer?.cancel();
+    _stopwatch.stop();_content.dispose();_trayScroll.dispose();
     super.dispose();
   }
   int get _activeMs=>_elapsed+_stopwatch.elapsedMilliseconds;
@@ -372,7 +384,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         : Offset(piece.anchor[0] + cell / 2, piece.anchor[1] + cell / 2);
     if ((candidate - expected).distance > manifest.threshold) {
       if(widget.session.hapticsEnabled)unawaited(HapticFeedback.selectionClick());
-      _showError(widget.session.tr('قرّب القطعة من موضعها الصحيح','Move the piece closer to its correct position'));
+      _flashBoard(Colors.redAccent);
       return;
     }
     setState(()=>_submitting=true);
@@ -380,6 +392,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _journal!.elapsedMs = _activeMs;
       await _journal!.add(piece);
       await _board!.place(piece);
+      _flashBoard(Colors.greenAccent);
       if(_hintPieceId==piece.id)_hintPieceId=null;
       if(widget.session.hapticsEnabled)unawaited(HapticFeedback.lightImpact());
       if(widget.session.soundEnabled)unawaited(SystemSound.play(SystemSoundType.click));
@@ -447,6 +460,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     setState((){
       _loading=true;_loadProgress=0;_loadStage='Preparing puzzle';_error=null;_board=null;_journal=null;_attemptId=null;
       _master=null;_manifest=null;_pieceImages={};_selected=null;_hintPieceId=null;
+      _boardFlashTimer?.cancel();_boardFlash=null;
       _trayOrder=[];_elapsed=0;
       _finished=false;_paused=false;_exiting=false;_localComplete=false;_syncPending=false;_pendingSave=false;
       _practice=false;
@@ -470,16 +484,20 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     catch(e){_showError(e);}
   }
   Future<void> _hint() async {
-    if(_terminal)return;
+    if(_terminal||_attemptId==null||_manifest==null)return;
+    final selected=_selected;
+    if(selected==null || !_remainingPieces.any((p)=>p.id==selected)){
+      _showError(widget.session.tr(
+        'اختار قطعة من سطر قطع البازل الأول، وبعدها اضغط تلميح.',
+        'Select a puzzle piece from the tray before using Hint.'));
+      return; // Never debit the wallet without an explicit selection.
+    }
     try{
-      final r=await widget.session.mutate('attempts/$_attemptId/assistance',{'type':'hint'});
-      final pieceId='${r['piece_id']}';_hintPieceId=pieceId;setState((){});
-      final piece=_manifest!.pieces.firstWhere((p)=>p.id==pieceId);
-      if(mounted) {showDialog<void>(context:context,builder:(ctx)=>PuzzleDialog(
-        title:Text(widget.session.tr('تلميح','Hint')),
-        content:Text('${widget.session.tr('القطعة','Piece')}: ${piece.id} — (${piece.anchor[0].round()}, ${piece.anchor[1].round()})'),
-        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('OK'))],
-      ));}
+      final r=await widget.session.mutate('attempts/$_attemptId/assistance',
+        {'type':'hint','piece_id':selected});
+      if(r['piece_id']?.toString()!=selected)
+        throw const FormatException('Unexpected hint piece');
+      if(mounted)setState(()=>_hintPieceId=selected);
     }catch(e){
       if(widget.session.hints==0 && _attemptId!=null){
         await _rewardedHint();
@@ -691,10 +709,22 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
               child:ClipRRect(borderRadius:BorderRadius.circular(14),child:Stack(fit:StackFit.expand,children:[
                 const ColoredBox(color: Color(0xFF191842)),
                 if (_master != null)
-                  IgnorePointer(child: Opacity(opacity: .25,
+                  IgnorePointer(child: Opacity(opacity: .28,
                     child: Image.memory(_master!, fit: BoxFit.fill,
                       gaplessPlayback: true, excludeFromSemantics: true))),
+                IgnorePointer(child:CustomPaint(
+                  painter:PuzzleBoardGuides(pieceCount:manifest.pieces.length),
+                  child:const SizedBox.expand())),
                 GameWidget(game:board),
+                if(_boardFlash!=null)
+                  Positioned.fill(child:IgnorePointer(child:AnimatedContainer(
+                    key:const ValueKey('puzzle-board-result-flash'),
+                    duration:const Duration(milliseconds:120),
+                    decoration:BoxDecoration(
+                      color:_boardFlash!.withValues(alpha:.36),
+                      border:Border.all(color:_boardFlash!,width:4),
+                    ),
+                  ))),
                 if(_hintPieceId!=null)...[
                   Builder(builder:(context){
                     final piece=manifest.pieces.where((p)=>p.id==_hintPieceId);

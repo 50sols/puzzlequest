@@ -10,31 +10,36 @@ class PQMissionClaimButton extends StatelessWidget {
     required this.claimed,
     required this.arabic,
     this.onClaim,
+    this.compact=false,
   });
 
   final bool eligible, claimed, arabic;
   final VoidCallback? onClaim;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final canClaim = eligible && !claimed && onClaim != null;
-    final title = claimed
-        ? (arabic ? 'تم تحصيل المكافأة' : 'Reward collected')
-        : canClaim
-            ? (arabic ? 'تحصيل المكافأة' : 'Collect reward')
-            : (arabic ? 'أكمل المهمة للتحصيل' : 'Complete to collect');
+    final title = compact
+      ? claimed?(arabic?'تم':'Claimed')
+        :canClaim?(arabic?'تحصيل':'Claim'):(arabic?'مقفل':'Locked')
+      :claimed?(arabic?'تم تحصيل المكافأة':'Reward collected')
+        :canClaim?(arabic?'تحصيل المكافأة':'Collect reward')
+        :(arabic?'أكمل المهمة للتحصيل':'Complete to collect');
     return SizedBox(
-      width: double.infinity,
+      width: compact?91:double.infinity,
       child: FilledButton.icon(
         onPressed: canClaim ? onClaim : null,
         icon: Icon(
           claimed ? Icons.check_circle_rounded
               : canClaim ? Icons.redeem_rounded : Icons.lock_outline_rounded,
-          size: 20,
+          size: compact?15:20,
         ),
         label: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         style: FilledButton.styleFrom(
-          minimumSize: const Size(48, 48),
+          minimumSize: Size(compact?74:48,compact?38:48),
+          padding:compact?const EdgeInsets.symmetric(horizontal:5):null,
+          textStyle:compact?const TextStyle(fontSize:11,fontWeight:FontWeight.bold):null,
           backgroundColor: PQColors.actionGreen,
           foregroundColor: PQColors.background,
           disabledBackgroundColor: PQColors.surface,
