@@ -62,6 +62,7 @@ class _ScreenPageState extends State<ScreenPage> {
   final StudioArtworkStore _shopArtStore=StudioArtworkStore();
   final Map<String,Future<File?>> _shopArtLoads={};
   bool _completionPending = false;
+  bool _bonusCoinsClaimed = false;
   LevelSpec? _pinnedGameplayLevel;
   bool? _pinnedPracticeMode;
   int _levelPage = 0;
@@ -1451,7 +1452,28 @@ class _ScreenPageState extends State<ScreenPage> {
                 _resultStat('stars_three', '$rating / 3', s.tr('التقييم', 'Rating')),
                 _resultStat('puzzle_piece', s.tr('الصورة', 'Picture'), s.tr('المجموعة', 'Collection')),
               ]),
-
+              if(number(result['coins_awarded'])>0 && !_bonusCoinsClaimed &&
+                 result['bonus_coins_claimed']!=true &&
+                 !s.offline && PuzzleAdPolicy.instance.rewardedEnabled)
+                Padding(padding:const EdgeInsets.only(top:14),
+                  child:PQAction(
+                    label:s.tr('ضاعف عملات المرحلة بإعلان اختياري (+500)',
+                               'Double stage coins with an optional ad (+500)'),
+                    onPressed:()=>_perform(()async{
+                      final attempt='${result['id']??''}';
+                      if(attempt.isEmpty)return;
+                      final watched=await RewardedAdsService(s).showRewarded(
+                        attemptId:attempt,kind:'bonus_coins');
+                      if(watched['test_ad']==true){
+                        _notice(s.tr('إعلان تجريبي: لن تضاف عملات فعلية.',
+                                     'Test ad: no real coins were awarded.'));
+                        return;
+                      }
+                      if(mounted)setState(()=>_bonusCoinsClaimed=true);
+                      _notice(s.tr('تم اعتماد المكافأة بعد تحقق Google.',
+                                   'Bonus confirmed by Google SSV.'));
+                    }),
+                  )),
             ],
           ]),
         )),
