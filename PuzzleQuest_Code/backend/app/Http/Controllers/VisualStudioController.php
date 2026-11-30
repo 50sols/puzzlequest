@@ -1,10 +1,10 @@
 <?php
 namespace App\Http\Controllers;
 
-use App\Services\{Content,Settings,StudioDocuments,BundledArt};
+use App\Services\{Content,Settings,StudioDocuments,BundledArt,WorldDisplayOrder};
 use App\Support\Json;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\{DB,Cache};
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -26,7 +26,11 @@ final class VisualStudioController extends Controller {
 
     public function index(Request $request) {
         $this->actor($request);
-        $worlds=DB::table('worlds')->orderBy('position')->get()->map(fn($w)=>[
+        $order=app(WorldDisplayOrder::class);
+        $worldRows=$order->sorted(DB::table('worlds')->orderBy('position')->get());
+        $worldOrderRevision=$order->revision($order->publishedIds($worldRows));
+        $canReorderWorlds=$this->actor($request)->role==='owner';
+        $worlds=$worldRows->map(fn($w)=>[
             'id'=>$w->id,'title'=>Json::read($w->title),'position'=>(int)$w->position,
             'published'=>(bool)$w->published,
         ])->all();
@@ -75,10 +79,12 @@ final class VisualStudioController extends Controller {
             'worlds'=>$worlds,'levels'=>$levels,'revisions'=>$revisions,
             'media'=>$media,'documents'=>$documents,'shop_art'=>$shopArt,'shop_offers'=>$offers,
             'can_delete_revisions'=>$this->actor($request)->role==='owner',
+            'can_reorder_worlds'=>$canReorderWorlds,
+            'world_order_revision'=>$worldOrderRevision,
         ],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|
           JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
         return response()->view('admin.visual-studio',compact(
-            'worlds','levels','revisions','media','documents','studioDataJson','shopArt','offers',
+            'worlds','levels','revisions','media','documents','studioDataJson','shopArt','offers','canReorderWorlds',
         ))->header('Cache-Control','no-store');
     }
 
@@ -147,6 +153,37 @@ final class VisualStudioController extends Controller {
         $success='تم حفظ التغييرات بأمان.';
         try {
             switch($action) {
+                case 'world_reorder':
+                    abort_unless($actor->role==='owner',403);
+                    $d=$r->validate([
+                        'world_ids'=>'required|array|min:1|max:1000',
+                        'world_ids.*'=>'required|string|regex:/^[a-z0-9_]{3,100}$/D|distinct',
+                        'expected_revision'=>'required|regex:/^[a-f0-9]{64}$/D',
+                    ]);
+                    $this->requireReauth($r);
+                    $guard=Cache::lock('puzzlequest-published-world-display-order',30);
+                    abort_unless($guard->get(),409,'هناك إعادة ترتيب أخرى قيد الحفظ. أعد المحاولة.');
+                    try {
+                        $newIds=array_values($d['world_ids']);
+                        $result=DB::transaction(function()use($newIds,$d,$actor){
+                            $order=app(WorldDisplayOrder::class);
+                            $rows=DB::table('worlds')->orderBy('position')->lockForUpdate()->get();
+                            $current=$order->publishedIds($rows);
+                            if(!hash_equals($order->revision($current),$d['expected_revision']))
+                                throw ValidationException::withMessages(['world_ids'=>'تغيّر ترتيب العوالم أو النشر في جلسة أخرى. حدّث الصفحة ثم حاول مجددًا.']);
+                            $expected=$current;$submitted=$newIds;
+                            sort($expected,SORT_STRING);sort($submitted,SORT_STRING);
+                            if($expected!==$submitted)
+                                throw ValidationException::withMessages(['world_ids'=>'يجب إرسال جميع العوالم المنشورة مرة واحدة دون إضافة عالم مغلق أو حذف أو تكرار.']);
+                            // Display-only: never touch worlds.position, levels.display_code,
+                            // published revisions, progress, identity or live media assets.
+                            $this->settings->set(WorldDisplayOrder::KEY,$newIds);
+                            $this->settings->audit((int)$actor->id,'visual.world_reorder',null,
+                                ['before'=>$current,'after'=>$newIds]);
+                            return ['world_ids'=>$newIds,'revision'=>$order->revision($newIds)];
+                        },3);
+                    }finally{$guard->release();}
+                    return response()->json($result+['saved'=>true])->header('Cache-Control','no-store');
                 case 'world_save':
                     $title=$this->validTitle($r);
                     $d=$r->validate([
@@ -615,7 +652,7 @@ final class VisualStudioController extends Controller {
             // Publish errors must return to an editor, never to raw assets.
             if($r->expectsJson())throw $e;
             $tab=match($action){
-                'world_save','world_launch','world_visibility'=>'worlds',
+                'world_save','world_reorder','world_launch','world_visibility'=>'worlds',
                 'level_save','level_image_save','level_unpublish',
                 'content_probe','content_upload','content_delete','content_publish'=>'levels',
                 'document_save'=>in_array($r->input('kind'),['village_scene','village_item'],true)
