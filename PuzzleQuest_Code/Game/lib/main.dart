@@ -31,6 +31,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> {
   bool _firstLaunchChecked=false;
 
   Future<void> _offerNotifications() async {
+    if(!PushService.enabledInBuild)return; // Never prompt in the QA APK.
     final prefs=await SharedPreferences.getInstance();
     if(prefs.containsKey(PushService.choiceKey))return;
     if(!mounted || _navigator.currentContext==null)return;
@@ -60,7 +61,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> {
     animation:Listenable.merge([widget.session,PuzzleAdPolicy.instance]),
     builder:(context,_){
       final session=widget.session;
-      if(session.ready && !_firstLaunchChecked){
+      if(session.ready && PushService.enabledInBuild && !_firstLaunchChecked){
         _firstLaunchChecked=true;
         WidgetsBinding.instance.addPostFrameCallback((_){
           if(mounted) _offerNotifications();

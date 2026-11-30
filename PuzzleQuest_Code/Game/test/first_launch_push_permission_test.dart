@@ -23,17 +23,23 @@ void main() {
         .defaultBinaryMessenger.setMockMethodCallHandler(channel,null));
     final session=PuzzleSession();
     addTearDown(session.dispose);
-    // Even if the OS granted permission, a QA build cannot register FCM.
-    expect(session.pushRegistrationState,'build_not_configured');
-    expect(await session.setNotificationChoice(false),isFalse);
-    expect(requestCount,0);
-    expect((await SharedPreferences.getInstance()).getBool(PushService.choiceKey),isFalse);
-    expect(await session.setNotificationChoice(true),isTrue);
-    expect(requestCount,1);
-    expect((await SharedPreferences.getInstance()).getBool(PushService.choiceKey),isTrue);
+    if(!PushService.enabledInBuild){
+      expect(session.pushRegistrationState,'build_not_configured');
+      expect(await session.setNotificationChoice(false),isFalse);
+      expect(await session.setNotificationChoice(true),isFalse);
+      expect(requestCount,0);
+      expect((await SharedPreferences.getInstance()).containsKey(PushService.choiceKey),isFalse);
+    }else{
+      expect(await session.setNotificationChoice(false),isFalse);
+      expect(requestCount,0);
+      expect((await SharedPreferences.getInstance()).getBool(PushService.choiceKey),isFalse);
+      expect(await session.setNotificationChoice(true),isTrue);
+      expect(requestCount,1);
+      expect((await SharedPreferences.getInstance()).getBool(PushService.choiceKey),isTrue);
+    }
   });
 
-  testWidgets('first launch shows opt-in once, refusal allows normal play',
+  testWidgets('only production app offers first-launch notification opt-in',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final session=PuzzleSession()..ready=true;
@@ -41,13 +47,19 @@ void main() {
     await tester.pumpWidget(PuzzleQuestApp(session:session));
     await tester.pump();
     await tester.pump();
-    expect(find.text('فعّل الإشعارات'),findsOneWidget);
-    expect(find.text('السماح بالإشعارات'),findsOneWidget);
-    await tester.tap(find.text('ليس الآن'));
-    await tester.pump();
-    await tester.pump();
-    expect((await SharedPreferences.getInstance()).getBool(PushService.choiceKey),false);
-    expect(find.text('فعّل الإشعارات'),findsNothing);
+    if(PushService.enabledInBuild){
+      expect(find.text('فعّل الإشعارات'),findsOneWidget);
+      expect(find.text('السماح بالإشعارات'),findsOneWidget);
+      await tester.tap(find.text('ليس الآن'));
+      await tester.pump();
+      await tester.pump();
+      expect((await SharedPreferences.getInstance()).getBool(PushService.choiceKey),false);
+      expect(find.text('فعّل الإشعارات'),findsNothing);
+    }else{
+      expect(find.text('فعّل الإشعارات'),findsNothing);
+      expect(find.text('السماح بالإشعارات'),findsNothing);
+      expect((await SharedPreferences.getInstance()).containsKey(PushService.choiceKey),false);
+    }
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(PuzzleQuestApp(session:session));
     await tester.pump();

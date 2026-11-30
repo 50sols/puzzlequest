@@ -582,6 +582,9 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   /// Remembers a first-launch or Settings decision; a refusal never opens
   /// the OS prompt. Consent and native authorization are distinct.
   Future<bool> setNotificationChoice(bool allow, {bool? personalizedAds}) async {
+    // QA never invokes the native permission sheet or changes the owner's
+    // production server-side notifications consent on a shared player account.
+    if(!PushService.enabledInBuild)return false;
     final permitted=allow && await PushService.requestSystemPermission();
     final prefs=await SharedPreferences.getInstance();
     await prefs.setBool(PushService.choiceKey,permitted);
@@ -609,7 +612,8 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   /// Apply the installation's saved consent after guest creation, sign-in,
   /// OTP verification and cold-start recovery (without showing OS UI again).
   Future<void> syncStoredNotificationChoice() async {
-    if(!authenticated || offline)return;
+    // A QA login must never disable an existing production FCM opt-in.
+    if(!PushService.enabledInBuild || !authenticated || offline)return;
     final prefs=await SharedPreferences.getInstance();
     final saved=prefs.getBool(PushService.choiceKey);
     if(saved==null)return;
@@ -641,7 +645,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<bool> retryPushRegistration() async {
-    if(!authenticated || offline) return false;
+    if(!PushService.enabledInBuild || !authenticated || offline) return false;
     final prefs=await SharedPreferences.getInstance();
     if(prefs.getBool(PushService.choiceKey)!=true) return false;
     try {

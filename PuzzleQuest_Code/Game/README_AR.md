@@ -50,3 +50,14 @@ flutter run -t tool/component_gallery_main.dart -d emulator-5554
 - معالج iOS الكامل وGoogle OAuth وAPNs/FCM وAdMob SSV وارتباط الخادم والموافقات القانونية واختبار 100 قطعة والمطابقة البصرية من بوابات الاعتماد المفتوحة.
 
 تفاصيل عقد DOC 03 والقرارات غير المحسومة: `docs/DOC03_DESIGN_TO_DEVELOPMENT_AR.md` و`docs/DOC03_COMPONENT_MATRIX.csv`.
+
+## سياسة Firebase Push المعتمدة
+
+ملفا Firebase الأصليان محفوظان في `android/app/google-services.json` و
+`ios/Runner/GoogleService-Info.plist` لمعرّف التطبيق الأصلي
+`com.puzzlequest50sols.com`. إخطارات Push مخصصة لنسخ الإنتاج الأصلية فقط.
+نسخة QA المنفصلة `.qa` للإعلانات التجريبية واختبارات اللعبة لا تطلب الإذن
+ولا تسجل FCM ولا تحدث موافقة الإشعارات الخاصة بحساب اللاعب.
+تفعيل Push في بناء الإنتاج يتطلب `--dart-define=PUSH_CONFIGURED=true`،
+توقيع الناشر الأصلي وService Account المعتمد في الداشبورد، مع اختبار أجهزة
+Android وiOS قبل النشر.

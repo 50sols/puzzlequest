@@ -2,12 +2,6 @@ name: PuzzleQuest | QA APK
 
 on:
   workflow_dispatch:
-    inputs:
-      enable_firebase_push:
-        description: 'Use the real Firebase QA Android client secret to register Push devices (never for Play Store)'
-        type: boolean
-        default: false
-        required: true
   push:
     branches:
       - fix/level-content-download-cpanel-20261126
@@ -108,65 +102,18 @@ jobs:
       - name: Run Flutter tests including published content retry
         run: flutter test
 
-      - name: Prepare isolated test-only Android settings
-        env:
-          REQUEST_PUSH: ${{ github.event_name == 'workflow_dispatch' && inputs.enable_firebase_push && 'true' || 'false' }}
-          FIREBASE_QA_JSON: ${{ secrets.PUZZLEQUEST_FIREBASE_ANDROID_QA_JSON }}
+      - name: Verify original production notification consent UX (mock OS)
+        run: flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
+
+      - name: Prepare non-Push QA Android build
         run: |
           set -euo pipefail
           echo 'localTestRelease=true' >> android/gradle.properties
-          if [ "$REQUEST_PUSH" = 'true' ]; then
-            # Prefer original Firebase client files from the checked-out
-            # project whenever the authorized build workspace includes them.
-            # The public GitHub export intentionally excluded these files.
-            # A repository Action secret is fallback, not a second Firebase app.
-            python3 - <<'PY'
-          import json,os,re
-          from pathlib import Path
-          allowed=[
-              Path('android/app/google-services.json'),
-              Path('../03_HANDOFF/MOBILE_CONFIG_REFERENCES/google-services.json'),
-          ]
-          candidates=[(str(path),path.read_text(encoding='utf-8'))
-                      for path in allowed if path.is_file()]
-          secret=os.environ.get('FIREBASE_QA_JSON','')
-          if secret:
-              candidates.append(('Actions secret',secret))
-          selected=None
-          for label,raw in candidates:
-              if len(raw)>100000:raise SystemExit('Firebase QA client file exceeds limit')
-              try:
-                  data=json.loads(raw)
-              except ValueError:
-                  raise SystemExit('Invalid Firebase Android client JSON')
-              if data.get('project_info',{}).get('project_id')!='puzzlequest50sols':
-                  continue
-              client=next((c for c in data.get('client',[])
-                  if c.get('client_info',{}).get('android_client_info',{}).get('package_name')
-                      =='com.puzzlequest50sols.com.qa'),None)
-              if client is None:continue
-              mobile=client.get('client_info',{}).get('mobilesdk_app_id','')
-              api_keys=client.get('api_key',[])
-              if not re.fullmatch(r'1:[0-9]+:android:[a-fA-F0-9]+',mobile) or not any(
-                      k.get('current_key','').startswith('AIza') for k in api_keys):
-                  raise SystemExit('Firebase QA client has an invalid mobile app ID or API key')
-              selected=(label,raw)
-              break
-          if selected is None:
-              raise SystemExit(
-                  'No matching Firebase client for com.puzzlequest50sols.com.qa. '
-                  'The checked-in production client uses com.puzzlequest50sols.com. '
-                  'For side-by-side QA provide a .qa client from the same Firebase '
-                  'project via PUZZLEQUEST_FIREBASE_ANDROID_QA_JSON.')
-          source,raw=selected
-          target=Path('android/app/google-services.json')
-          target.write_text(raw,encoding='utf-8')
-          target.chmod(0o600)
-          print(f'Validated Firebase client matching QA package from {source}; no keys printed')
-          PY
-          else
-            # Legacy no-Push QA remains available for testing UI and AdMob.
-            cat > android/app/google-services.json <<'QA_FIREBASE'
+          # Only a temporary build-time stub for the Google Services Gradle
+          # plugin: the QA app intentionally never initializes FCM or requests
+          # notification permission. Do not publish this JSON to Git.
+          # Production's tracked google-services.json remains unchanged.
+          cat > android/app/google-services.json <<'QA_FIREBASE'
           {
             "project_info": {
               "project_number": "123456789012",
@@ -189,11 +136,9 @@ jobs:
             "configuration_version": "1"
           }
           QA_FIREBASE
-          fi
-          echo "PUSH_CONFIGURED=$REQUEST_PUSH" >> "$GITHUB_ENV"
 
-      - name: Build test-signed release mode APK
-        run: flutter build apk --release --no-pub --dart-define=PUSH_CONFIGURED=${PUSH_CONFIGURED} --dart-define=ADS_TEST_MODE=true --dart-define=ADMOB_CONFIGURED=false
+      - name: Build QA APK with notifications disabled
+        run: flutter build apk --release --no-pub --dart-define=PUSH_CONFIGURED=false --dart-define=ADS_TEST_MODE=true --dart-define=ADMOB_CONFIGURED=false
 
       - name: Verify APK signature and QA package identity
         run: |
@@ -217,11 +162,11 @@ jobs:
             'git_sha':os.environ['GITHUB_SHA'],
             'package_id':'com.puzzlequest50sols.com.qa',
             'signing':'ephemeral Android debug key',
-            'push_configured':os.environ['PUSH_CONFIGURED']=='true',
+            'push_configured':False,
             'ads_test_mode':True,
             'admob_app_id':'ca-app-pub-3940256099942544~3347511713',
             'paid_ads_enabled':False,
-            'firebase':('publisher Firebase QA client (real project; .qa package)' if os.environ['PUSH_CONFIGURED']=='true' else 'nonproduction build-only placeholder'),
+            'firebase':'build-only no-Push stub; production Firebase client files preserved in repository',
             'live_backend':'https://puzzlequest.50sols.com',
             'server_fix_deployed':False,
             'note':'Requires compatible Laravel v1.0.1 gateway deployed for full end-to-end validation.'
@@ -238,13 +183,15 @@ jobs:
           data=json.loads(Path('dist/BUILD_INFO.json').read_text())
           assert data['git_sha']==os.environ['GITHUB_SHA']
           assert data['type']=='QA_APK_NOT_PLAY_STORE'
-          assert data['push_configured']==(os.environ['PUSH_CONFIGURED']=='true')
+          assert data['push_configured'] is False
+          assert data['package_id'].endswith('.qa')
+          assert data['ads_test_mode'] is True
           PY
 
       - name: Upload APK for device testing
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PUSH_CONFIGURED == 'true' && 'PuzzleQuest-QA-Push-APK' || 'PuzzleQuest-QA-APK-NoPush' }}
+          name: PuzzleQuest-QA-APK-NoPush
           path: PuzzleQuest_Code/Game/dist/
           retention-days: 30
           if-no-files-found: error

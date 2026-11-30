@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../core/api.dart';
 import '../core/ads_service.dart';
 import '../core/ad_policy.dart';
+import '../core/push_service.dart';
 import '../widgets/app_footer_banner.dart';
 import '../core/models.dart';
 import '../core/session.dart';
@@ -2730,6 +2731,17 @@ class _ScreenPageState extends State<ScreenPage> {
     }
   }
   Widget _consent(){
+    if(!PushService.enabledInBuild){
+      // AdMob QA units are nonpersonalized demo requests. Do not expose
+      // Push controls, request OS permission, or submit consent to the
+      // production account from this separate test-signed application.
+      return _scroll(_stack([
+        const PQSectionTitle(text:'Privacy Consent'),
+        PQCard(child:Text(s.tr(
+          'هذه نسخة QA مخصصة لتجربة اللعب والإعلانات التجريبية فقط. الإشعارات وإدارة موافقتها متاحتان في التطبيق الأصلي، ولا تُغيّر هذه النسخة أي إعداد إشعارات في حسابك.',
+          'This QA build is for game testing and sample ads only. Notifications and consent are managed in the original app; this build will not change your account notification settings.'))),
+      ]));
+    }
     if(!_consentLoaded){
       final prefs=obj(s.player['preferences']);
       _push=prefs['push']==true;
