@@ -166,6 +166,40 @@ final class WorldBulkImportTest extends TestCase {
             $this->assertDatabaseHas('content_revisions',['level_id'=>$levelId,'state'=>'ready']);
             $this->assertSame(2,DB::table('studio_documents')
                 ->where('world_id',$worldId)->where('state','draft')->count());
+
+            // The same large ZIP is uploaded once for preview, not again for
+            // each stage. A disconnected browser resumes via the session.
+            $staged=$this->postJson('/admin/visual-studio/bulk',[
+                'mode'=>'preview',
+                'bundle'=>new UploadedFile($outer,'bulk-world.zip','application/zip',null,true),
+            ])->assertOk()->assertJsonPath('existing_world',true);
+            $jobId=$staged->json('job_id');
+            $this->assertNotEmpty($jobId);
+            $this->get('/admin/visual-studio/bulk/jobs/current')
+                ->assertOk()->assertJsonPath('job_id',$jobId)
+                ->assertJsonPath('phase','prepared');
+            $this->postJson('/admin/visual-studio/bulk/jobs/begin',[
+                'mode'=>'import','job_id'=>$jobId,
+                'expected_sha256'=>$staged->json('sha256'),
+                'confirm_world_id'=>$worldId,'draft_only'=>1,'update_existing'=>1,
+            ])->assertOk()->assertJsonPath('phase','working')
+                ->assertJsonPath('total_steps',3);
+            // Each request handles at most one stage (plus preparation/finalize).
+            $progress1=$this->postJson('/admin/visual-studio/bulk/jobs/'.$jobId.'/advance',[])
+                ->assertStatus(202)->assertJsonPath('completed_steps',1);
+            $this->assertSame(1,$progress1->json('completed_steps'));
+            $this->get('/admin/visual-studio/bulk/jobs/current')
+                ->assertOk()->assertJsonPath('completed_steps',1);
+            $this->postJson('/admin/visual-studio/bulk/jobs/'.$jobId.'/advance',[])
+                ->assertStatus(202)->assertJsonPath('completed_steps',2);
+            $this->postJson('/admin/visual-studio/bulk/jobs/'.$jobId.'/advance',[])
+                ->assertOk()->assertJsonPath('phase','done')
+                ->assertJsonPath('progress_percent',100)->assertJsonPath('published',false);
+            $this->postJson('/admin/visual-studio/bulk/jobs/'.$jobId.'/advance',[])
+                ->assertOk()->assertJsonPath('phase','done');
+            $this->assertSame(1,DB::table('worlds')->where('id',$worldId)->count());
+            $this->assertSame(1,DB::table('levels')->where('world_id',$worldId)->count());
+            $this->assertSame(1,DB::table('content_revisions')->where('level_id',$levelId)->count());
             $created=DB::table('studio_media')
                 ->when($oldMedia!==[],fn($q)=>$q->whereNotIn('id',$oldMedia))
                 ->pluck('relative_path')->all();
