@@ -45,7 +45,9 @@ concurrency:
 
 jobs:
   signed-aab:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'ci(play): owner-authorized one-off signed AAB'))
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'ci(play): owner-authorized one-off signed AAB'))
     name: Exact-SHA QA and signed original-package AAB
     runs-on: ubuntu-latest
     timeout-minutes: 65
