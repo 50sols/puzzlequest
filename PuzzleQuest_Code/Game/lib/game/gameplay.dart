@@ -134,10 +134,16 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       for(final piece in manifest.pieces){
         images[piece.id]=await _content.bytes(widget.level,piece.imagePath,
           bundledPath:widget.level.downloadable?null:widget.level.bundledPiece(piece));
-        // Exact SVG contours shipped with the same immutable piece revision.
-        // Legacy bundled puzzles may omit masks; never substitute an incorrect
-        // straight-line grid when their true cut geometry is unavailable.
-        if(piece.maskPath.isNotEmpty){
+        _reportLoading(0.08+0.72*images.length/manifest.pieces.length,
+          'Loading pieces (${images.length}/${manifest.pieces.length})');
+      }
+      // Fetch the exact shapes from the same checksum-verified revision as the
+      // PNGs. Cap concurrency to avoid overwhelming cPanel on 100-piece levels.
+      // Legacy bundled levels without SVGs stay playable, without false lines.
+      final masked=manifest.pieces.where((p)=>p.maskPath.isNotEmpty).toList();
+      for(var start=0;start<masked.length;start+=8){
+        final batch=masked.skip(start).take(8);
+        await Future.wait(batch.map((piece) async {
           try {
             final mask=await _content.bytes(widget.level,piece.maskPath,
               bundledPath:widget.level.downloadable?null:
@@ -145,13 +151,11 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             guideContours[piece.id]=PuzzleBoardGuides.pathFromMaskSvg(
               utf8.decode(mask),piece.target);
           } catch (_) {
-            // Published content guarantees its revision-pinned masks. An
-            // invalid/missing remote mask must not silently render bad guides.
+            // Never mistake a straight grid for the actual cut shape.
+            // The published manifest mandates SVGs; surface broken revisions.
             if(widget.level.downloadable) rethrow;
           }
-        }
-        _reportLoading(0.08+0.72*images.length/manifest.pieces.length,
-          'Loading pieces (${images.length}/${manifest.pieces.length})');
+        }));
       }
       _reportLoading(0.82, 'Loading completed image');
       final master=await _content.master(widget.level);
