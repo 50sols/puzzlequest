@@ -63,6 +63,80 @@ final class VisualStudioTest extends TestCase {
             ->assertSee('compare-draft');
     }
 
+    public function test_owner_can_drag_reorder_published_worlds_without_renumbering_puzzles(): void {
+        $this->signIn();
+        DB::table('worlds')->whereIn('id',['snow_land','desert_ruins'])
+            ->update(['published'=>true]);
+        $order=app(\App\Services\WorldDisplayOrder::class);
+        $rows=DB::table('worlds')->orderBy('position')->get();
+        $before=$order->publishedIds($rows);
+        $this->assertCount(3,$before);
+        $requested=array_reverse($before);
+        $worldPositions=DB::table('worlds')->pluck('position','id')->all();
+        $levelCodes=DB::table('levels')->pluck('display_code','id')->all();
+        $activeRevisions=DB::table('levels')->pluck('active_revision_id','id')->all();
+
+        $this->get('/admin/visual-studio?tab=worlds')
+            ->assertOk()->assertSee('id="world-order-list"',false);
+        $response=$this->postJson('/admin/visual-studio',[
+            'action'=>'world_reorder',
+            'world_ids'=>$requested,
+            'expected_revision'=>$order->revision($before),
+        ])->assertOk()->assertJsonPath('saved',true)
+            ->assertJsonPath('world_ids.0',$requested[0]);
+        $this->assertSame($order->revision($requested),$response->json('revision'));
+        $this->assertSame($requested,$order->publishedIds(
+            DB::table('worlds')->orderBy('position')->get()));
+        $this->assertSame($worldPositions,DB::table('worlds')->pluck('position','id')->all());
+        $this->assertSame($levelCodes,DB::table('levels')->pluck('display_code','id')->all());
+        $this->assertSame($activeRevisions,DB::table('levels')->pluck('active_revision_id','id')->all());
+
+        // Already-shipped Flutter builds sort API world.position, so the
+        // presentation ordinal must reflect drag order, not canonical ZIP codes.
+        $catalog=app(\App\Services\Game::class)->catalog(null)['catalog'];
+        $published=collect($catalog['worlds'])->filter(fn($w)=>$w['published'])->values();
+        $this->assertSame($requested,$published->pluck('id')->all());
+        $this->assertSame([1,2,3],$published->pluck('position')->all());
+        foreach($published as $w)$this->assertSame(
+            (int)$worldPositions[$w['id']],$w['canonical_position']);
+        $this->assertDatabaseHas('audits',['action'=>'visual.world_reorder']);
+    }
+
+    public function test_drag_reorder_rejects_stale_duplicate_closed_and_unauthorized_worlds(): void {
+        DB::table('worlds')->where('id','snow_land')->update(['published'=>true]);
+        $order=app(\App\Services\WorldDisplayOrder::class);
+        $published=$order->publishedIds(DB::table('worlds')->orderBy('position')->get());
+        $hash=$order->revision($published);
+        $this->signIn('content');
+        $this->get('/admin/visual-studio')->assertOk()
+            ->assertDontSee('id="world-order-list"',false);
+        $payload=['action'=>'world_reorder',
+            'world_ids'=>array_reverse($published),'expected_revision'=>$hash];
+        $this->postJson('/admin/visual-studio',$payload)->assertForbidden();
+        $this->signIn('owner',false);
+        $this->postJson('/admin/visual-studio',$payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('reauth');
+        $this->withSession(['admin_reauth_at'=>time()]);
+        $this->postJson('/admin/visual-studio',$payload+['ignored'=>'value'])
+            ->assertOk();
+        $this->postJson('/admin/visual-studio',$payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('world_ids');
+        $latest=$order->publishedIds(DB::table('worlds')->orderBy('position')->get());
+        $revision=$order->revision($latest);
+        foreach([
+            [$latest[0],$latest[0]],
+            [$latest[0],'desert_ruins'],
+            [$latest[0]],
+        ] as $bad){
+            $this->postJson('/admin/visual-studio',[
+                'action'=>'world_reorder','world_ids'=>$bad,
+                'expected_revision'=>$revision,
+            ])->assertUnprocessable()->assertJsonValidationErrors('world_ids');
+        }
+        $this->assertSame($latest,$order->publishedIds(
+            DB::table('worlds')->orderBy('position')->get()));
+    }
+
     public function test_world_and_level_editor_create_drafts_without_publishing(): void {
         $this->signIn();
         $this->post('/admin/visual-studio',[
