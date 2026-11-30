@@ -11,19 +11,24 @@ import 'package:uuid/uuid.dart';
 import 'package:crypto/crypto.dart';
 import '../core/ads_service.dart';
 import '../core/content.dart';
+import '../widgets/flying_puzzle_loader.dart';
 import '../core/models.dart';
 import '../core/offline_journal.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import 'puzzle_board.dart';
+import 'piece_tray_order.dart';
+import '../widgets/puzzle_board_guides.dart';
 import '../widgets/component_library.dart';
 import 'timed_preview.dart';
 import '../widgets/game_art_button.dart';
 
 class PuzzleGameplay extends StatefulWidget {
   const PuzzleGameplay({super.key, required this.level, required this.session,
-    required this.onCompleted, required this.onExit, this.onLocalCompleted, this.offlineTicket=false});
+    required this.onCompleted, required this.onExit, this.onLocalCompleted, this.offlineTicket=false, this.practice=false});
   final bool offlineTicket;
+  /// Practice never creates a server ticket or awards currency.
+  final bool practice;
   final LevelSpec level;
   final PuzzleSession session;
   final void Function(Map<String,dynamic> result) onCompleted;
@@ -39,21 +44,73 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   PuzzleBoardGame? _board;
   PlacementJournal? _journal;
   Map<String,Uint8List> _pieceImages = {};
+  Map<String,Path> _guideContours = {};
   Uint8List? _master;
   String? _attemptId;
+  int _seenRecoveryEpoch=0;
   bool _lifecyclePaused=false,_watchingAd=false;
   bool _pendingSave=false,_restoringPreview=false;
-  bool _loading=true,_paused=false,_submitting=false,_finished=false,_offlineTicket=false,_exiting=false,_localComplete=false,_syncPending=false;
+  double _loadProgress=0;
+  String _loadStage='Preparing puzzle';
+  void _reportLoading(double value, String stage) {
+    if (!mounted) return;
+    setState(() { _loadProgress=value.clamp(0.0,1.0).toDouble(); _loadStage=stage; });
+  }
+  String _loadingStageArabic(String stage) {
+    if(stage.startsWith('Loading pieces')) return 'جارٍ تحميل القطع ${stage.substring('Loading pieces'.length)}';
+    switch(stage) {
+      case 'Loading level information': return 'جارٍ تحميل بيانات المرحلة';
+      case 'Preparing puzzle pieces': return 'جارٍ تجهيز قطع البازل';
+      case 'Loading completed image': return 'جارٍ تحميل الصورة الكاملة';
+      case 'Restoring your puzzle': return 'جارٍ استعادة تقدم اللعب';
+      case 'Preparing game board': return 'جارٍ تجهيز لوحة اللعب';
+      default: return 'جارٍ تجهيز البازل';
+    }
+  }
+  bool _loading=true,_paused=false,_submitting=false,_finished=false,_offlineTicket=false,_practice=false,_exiting=false,_localComplete=false,_syncPending=false;
   String? _error;
   int _elapsed=0;
   final Stopwatch _stopwatch=Stopwatch();
   Timer? _ticker;
   String? _selected,_hintPieceId;
+  Color? _boardFlash;
+  Timer? _boardFlashTimer;
   List<String> _trayOrder=[];
+  void _flashBoard(Color color){
+    _boardFlashTimer?.cancel();
+    if(!mounted)return;
+    setState(()=>_boardFlash=color);
+    _boardFlashTimer=Timer(const Duration(milliseconds:550),(){
+      if(mounted)setState(()=>_boardFlash=null);
+    });
+  }
   @override
-  void initState(){super.initState();WidgetsBinding.instance.addObserver(this);_initialize();}
+  void initState(){
+    super.initState();
+    widget.session.enterGameplay();
+    _seenRecoveryEpoch=widget.session.recoveryEpoch;
+    widget.session.addListener(_onRecoveredSession);
+    WidgetsBinding.instance.addObserver(this);
+    _initialize();
+  }
+  void _onRecoveredSession(){
+    if(!mounted || _seenRecoveryEpoch==widget.session.recoveryEpoch)return;
+    _seenRecoveryEpoch=widget.session.recoveryEpoch;
+    if(!_practice && !_finished && (_pendingSave||_syncPending)){
+      // Gameplay owns live journals; replay here, not concurrently in Session.
+      unawaited(retryCompletion());
+    }
+  }
   @override
-  void dispose(){WidgetsBinding.instance.removeObserver(this);_ticker?.cancel();_stopwatch.stop();_content.dispose();_trayScroll.dispose();super.dispose();}
+  void dispose(){
+    widget.session.removeListener(_onRecoveredSession);
+    widget.session.leaveGameplay();
+    if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
+    WidgetsBinding.instance.removeObserver(this);
+    _ticker?.cancel();_boardFlashTimer?.cancel();
+    _stopwatch.stop();_content.dispose();_trayScroll.dispose();
+    super.dispose();
+  }
   int get _activeMs=>_elapsed+_stopwatch.elapsedMilliseconds;
   int get _remaining=>math.max(0,widget.level.limit*1000-_activeMs);
   bool get _terminal=>_finished||_remaining<=0||_localComplete;
@@ -68,20 +125,54 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
 
   Future<void> _initialize() async {
     try{
+      _reportLoading(0.02, 'Loading level information');
       final manifest=await _content.manifest(widget.level);
+      _reportLoading(0.08, 'Preparing puzzle pieces');
       if(!manifest.valid||manifest.pieces.length!=widget.level.pieceCount)throw StateError('Invalid puzzle geometry');
       final images=<String,Uint8List>{};
+      final guideContours=<String,Path>{};
       for(final piece in manifest.pieces){
         images[piece.id]=await _content.bytes(widget.level,piece.imagePath,
           bundledPath:widget.level.downloadable?null:widget.level.bundledPiece(piece));
+        _reportLoading(0.08+0.72*images.length/manifest.pieces.length,
+          'Loading pieces (${images.length}/${manifest.pieces.length})');
       }
+      // Fetch the exact shapes from the same checksum-verified revision as the
+      // PNGs. Cap concurrency to avoid overwhelming cPanel on 100-piece levels.
+      // Legacy bundled levels without SVGs stay playable, without false lines.
+      final masked=manifest.pieces.where((p)=>p.maskPath.isNotEmpty).toList();
+      for(var start=0;start<masked.length;start+=8){
+        final batch=masked.skip(start).take(8);
+        await Future.wait(batch.map((piece) async {
+          try {
+            final mask=await _content.bytes(widget.level,piece.maskPath,
+              bundledPath:widget.level.downloadable?null:
+                'assets/puzzles/${widget.level.assetFolder}/${piece.maskPath}');
+            guideContours[piece.id]=PuzzleBoardGuides.pathFromMaskSvg(
+              utf8.decode(mask),piece.target);
+          } catch (_) {
+            // Never mistake a straight grid for the actual cut shape.
+            // The published manifest mandates SVGs; surface broken revisions.
+            if(widget.level.downloadable) rethrow;
+          }
+        }));
+      }
+      _reportLoading(0.82, 'Loading completed image');
       final master=await _content.master(widget.level);
+      _reportLoading(0.90, 'Restoring your puzzle');
       // Restore an active server-authorized attempt; never mint a new attempt
       // on app restart when a resumable one already exists.
       final prefs=await SharedPreferences.getInstance();
-      final activeKey='pq.active_attempt.${widget.level.id}';
+      final activeKey=widget.practice?'pq.practice_attempt.${widget.level.id}':'pq.active_attempt.${widget.level.id}';
       final storedId=prefs.getString(activeKey);
       Map<String,dynamic>? attempt;
+      if(widget.practice){
+        // Device-local attempt. Reward/leaderboard state is never fabricated.
+        final practiceId='practice_${widget.level.id}';
+        final saved=await PlacementJournal.restore(practiceId);
+        attempt={'id':practiceId,'state':'playing','offline':false,
+          'placed_piece_ids':saved.placed.toList(),'elapsed_ms':saved.elapsedMs};
+      }else{
       if(storedId!=null){
         try {
           final found=await widget.session.api.get('attempts/$storedId');
@@ -107,6 +198,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         },operation);
         // Remove only after the attempt itself has been persisted below.
       }
+      }
       final activeAttempt = attempt;
       if (activeAttempt['state']=='completed' || activeAttempt['state']=='timed_out') {
         throw StateError('Previous attempt is already finished; return to levels to start a new one.');
@@ -120,19 +212,26 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       journal.placed.addAll(arr(activeAttempt['placed_piece_ids']).map((e)=>'$e'));
       // Mount the Flame widget before restoring sprites. Waiting for add()
       // here blocks startup because the game has no mounted component tree.
+      _reportLoading(0.97, 'Preparing game board');
       final game=PuzzleBoardGame(manifest,images,restoredPieces:
         manifest.pieces.where((p)=>journal.placed.contains(p.id)).toList());
       if(!mounted)return;
       setState((){
-        _manifest=manifest;_pieceImages=images;_master=master;
+        _manifest=manifest;_pieceImages=images;_guideContours=guideContours;_master=master;
         _attemptId=id;_journal=journal;_board=game;
-        _loading=false;_elapsed=math.max(number(activeAttempt['elapsed_ms']),journal.elapsedMs);
+        // Each attempt receives a shuffled visual tray, without consuming
+        // server-authoritative paid Shuffle assistance or touching positions.
+        _trayOrder=initialPuzzleTrayOrder(
+          manifest.pieces.map((piece)=>piece.id).toList(),id);
+        if(!widget.practice)widget.session.registerGameplayAttempt(id);
+        _loading=false;_loadProgress=1;_elapsed=math.max(number(activeAttempt['elapsed_ms']),journal.elapsedMs);
         _offlineTicket=activeAttempt['offline']==true;
-        _pendingSave=journal.events.isNotEmpty && activeAttempt['offline']!=true;
-        _localComplete = _offlineTicket && manifest.pieces.every((piece) => journal.placed.contains(piece.id));
-        _syncPending = _localComplete;
+        _practice=widget.practice;
+        _pendingSave=journal.events.isNotEmpty && activeAttempt['offline']!=true && !_practice;
+        _localComplete = (_offlineTicket || _practice) && manifest.pieces.every((piece) => journal.placed.contains(piece.id));
+        _syncPending = _localComplete && !_practice;
       });
-      if(activeAttempt['state']=='paused' && activeAttempt['offline']!=true) {
+      if(activeAttempt['state']=='paused' && activeAttempt['offline']!=true && !_practice) {
         try{await widget.session.api.post('attempts/$id/clock',{'action':'resume'});}catch(_){}
       }
       if (_localComplete) {
@@ -156,7 +255,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     sha256.convert(utf8.encode(jsonEncode(events))).toString();
 
   Future<void> _retryPendingSave() async {
-    if (_offlineTicket || _submitting || _journal==null || _attemptId==null ||
+    if (_offlineTicket || _practice || _submitting || _journal==null || _attemptId==null ||
         _journal!.events.isEmpty || _finished) {return;}
     if (mounted) setState(()=>_submitting=true);
     try {
@@ -164,7 +263,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         'attempts/$_attemptId/events',
         {'events':_journal!.events}, _batchKey(_journal!.events));
       await _handleServerEvents(result);
-    } catch (_) {
+    } catch (error) {
+      widget.session.reportTransportError(error);
       if (mounted) setState(()=>_pendingSave=true);
     } finally {
       if (mounted) setState(()=>_submitting=false);
@@ -185,7 +285,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
   Future<void> _restorePreviewIfNeeded() async {
-    if (_restoringPreview || _attemptId==null || _offlineTicket || !mounted) return;
+    if (_restoringPreview || _attemptId==null || _offlineTicket || _practice || !mounted) return;
     final prefs=await SharedPreferences.getInstance();
     final raw=prefs.getString('pq.active_preview.$_attemptId');
     if(raw==null)return;
@@ -214,7 +314,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     ));}
   }
   Future<void> retryCompletion() async {
-    if (_submitting) return;
+    if (_submitting || _practice) return;
     if (_offlineTicket) {
       setState(() => _submitting = true);
       try {
@@ -250,7 +350,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     _stopwatch.reset();
     setState(()=>_paused=true);
     if(_journal!=null){_journal!.elapsedMs=_elapsed;await _journal!.persist();}
-    if(_attemptId!=null && !_offlineTicket){
+    if(_attemptId!=null && !_offlineTicket && !_practice){
       try{await widget.session.api.post('attempts/$_attemptId/clock',{'action':'pause'});}catch(_){ /* keep local pause journal */ }
     }
     if(fromLifecycle)_lifecyclePaused=true;
@@ -259,7 +359,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   Future<void> _resume() async {
     if(_finished)return;
     _lifecyclePaused=false;
-    if(_attemptId!=null && !_offlineTicket){
+    if(_attemptId!=null && !_offlineTicket && !_practice){
       try{await widget.session.api.post('attempts/$_attemptId/clock',{'action':'resume'});}catch(_){/* retain local timing */}
     }
     _stopwatch.start();if(mounted)setState(()=>_paused=false);
@@ -289,7 +389,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       await prefs.remove('pq.active_attempt.${widget.level.id}');
       await prefs.remove('pq.attempt_snapshot.$_attemptId');
       if(mounted)widget.onCompleted(result);
-    }catch(e){_syncPending=true;if(mounted)setState((){});_showError(
+    }catch(e){widget.session.reportTransportError(e);_syncPending=true;if(mounted)setState((){});_showError(
       widget.session.tr('النتيجة تنتظر تحقق الخادم؛ لن تُمنح مكافأة الآن.','Result pending server verification; no reward has been granted.'));
     }
   }
@@ -306,7 +406,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         : Offset(piece.anchor[0] + cell / 2, piece.anchor[1] + cell / 2);
     if ((candidate - expected).distance > manifest.threshold) {
       if(widget.session.hapticsEnabled)unawaited(HapticFeedback.selectionClick());
-      _showError(widget.session.tr('قرّب القطعة من موضعها الصحيح','Move the piece closer to its correct position'));
+      _flashBoard(Colors.redAccent);
       return;
     }
     setState(()=>_submitting=true);
@@ -314,6 +414,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _journal!.elapsedMs = _activeMs;
       await _journal!.add(piece);
       await _board!.place(piece);
+      _flashBoard(Colors.greenAccent);
       if(_hintPieceId==piece.id)_hintPieceId=null;
       if(widget.session.hapticsEnabled)unawaited(HapticFeedback.lightImpact());
       if(widget.session.soundEnabled)unawaited(SystemSound.play(SystemSoundType.click));
@@ -322,7 +423,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _stopwatch.stop();
         if (mounted) widget.onLocalCompleted?.call();
       }
-      // Offline ticket: journal only; send when all pieces are placed.
+      // Local practice is intentionally never posted as a trusted attempt.
+      if(_practice)return;
       if(_offlineTicket){
         if(_remainingPieces.isEmpty){_localComplete=true;await _syncOffline();}
         return;
@@ -333,6 +435,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _batchKey(_journal!.events));
       await _handleServerEvents(response);
     }catch(e){
+      widget.session.reportTransportError(e);
       _pendingSave=true;
       // Never award locally on uncertain network result. Preserve all journal data.
       _showError(widget.session.tr('الحفظ معلّق. سنحتفظ بمحاولتك على الجهاز.',
@@ -350,7 +453,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           const SizedBox(height:8),
           ListTile(leading:const Icon(Icons.shuffle),title:Text(widget.session.tr('خلط القطع','Shuffle')),
             subtitle:Text('${widget.session.tr('المخزن','Stored')}: ${widget.session.shuffles} — 150 Coins'),
-            onTap:()async{Navigator.pop(modal);await _shuffle();}),
+            onTap:_practice?null:()async{Navigator.pop(modal);await _shuffle();}),
           ListTile(leading:const Icon(Icons.restart_alt),title:Text(widget.session.tr('إعادة المحاولة','Restart')),
             onTap:()async{
               final confirmed=await showDialog<bool>(context:modal,builder:(ctx)=>PuzzleDialog(
@@ -367,17 +470,22 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       ))));
     if(mounted&&!_finished&&!_exiting&&_paused)await _resume();
   }
+  Future<void> restartPractice() async { if(_practice)await _restart(); }
   Future<void> _restart() async {
     _stopwatch.stop();_stopwatch.reset();
     _ticker?.cancel();
     final prefs=await SharedPreferences.getInstance();
-    await prefs.remove('pq.active_attempt.${widget.level.id}');
+    await prefs.remove(_practice?'pq.practice_attempt.${widget.level.id}':'pq.active_attempt.${widget.level.id}');
+    if(_practice)await _journal?.discardAfterServerConfirmation();
+    if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     if(!mounted)return;
     setState((){
-      _loading=true;_error=null;_board=null;_journal=null;_attemptId=null;
-      _master=null;_manifest=null;_pieceImages={};_selected=null;_hintPieceId=null;
+      _loading=true;_loadProgress=0;_loadStage='Preparing puzzle';_error=null;_board=null;_journal=null;_attemptId=null;
+      _master=null;_manifest=null;_pieceImages={};_guideContours={};_selected=null;_hintPieceId=null;
+      _boardFlashTimer?.cancel();_boardFlash=null;
       _trayOrder=[];_elapsed=0;
       _finished=false;_paused=false;_exiting=false;_localComplete=false;_syncPending=false;_pendingSave=false;
+      _practice=false;
     });
     await _initialize();
   }
@@ -398,16 +506,20 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     catch(e){_showError(e);}
   }
   Future<void> _hint() async {
-    if(_terminal)return;
+    if(_terminal||_attemptId==null||_manifest==null)return;
+    final selected=_selected;
+    if(selected==null || !_remainingPieces.any((p)=>p.id==selected)){
+      _showError(widget.session.tr(
+        'اختار قطعة من سطر قطع البازل الأول، وبعدها اضغط تلميح.',
+        'Select a puzzle piece from the tray before using Hint.'));
+      return; // Never debit the wallet without an explicit selection.
+    }
     try{
-      final r=await widget.session.mutate('attempts/$_attemptId/assistance',{'type':'hint'});
-      final pieceId='${r['piece_id']}';_hintPieceId=pieceId;setState((){});
-      final piece=_manifest!.pieces.firstWhere((p)=>p.id==pieceId);
-      if(mounted) {showDialog<void>(context:context,builder:(ctx)=>PuzzleDialog(
-        title:Text(widget.session.tr('تلميح','Hint')),
-        content:Text('${widget.session.tr('القطعة','Piece')}: ${piece.id} — (${piece.anchor[0].round()}, ${piece.anchor[1].round()})'),
-        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('OK'))],
-      ));}
+      final r=await widget.session.mutate('attempts/$_attemptId/assistance',
+        {'type':'hint','piece_id':selected});
+      if(r['piece_id']?.toString()!=selected)
+        throw const FormatException('Unexpected hint piece');
+      if(mounted)setState(()=>_hintPieceId=selected);
     }catch(e){
       if(widget.session.hints==0 && _attemptId!=null){
         await _rewardedHint();
@@ -425,19 +537,60 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(yes!=true)return;
     _watchingAd=true;
     await _pause(fromLifecycle:true);
-    try{await RewardedAdsService(widget.session).showRewarded(attemptId:_attemptId!,kind:'hint');}
+    try{
+      final answer=await RewardedAdsService(widget.session).showRewarded(attemptId:_attemptId!,kind:'hint');
+      if(answer['test_ad']==true) _showError(widget.session.tr(
+        'هذا إعلان تجريبي فقط؛ لا تُمنح تلميحات إلا بعد تحقق Google من إعلان إنتاجي.',
+        'Demo ad only. Real hints are granted only after verified production SSV.'));
+    }
     catch(e){_showError(e);}
     finally{_watchingAd=false;await _resume();}
   }
+  Widget _previewChoice(BuildContext dialogContext,{
+    required String title,required String detail,
+    required IconData icon,required String choice}) => Material(
+      color:const Color(0xFF351052),borderRadius:BorderRadius.circular(16),
+      child:InkWell(onTap:()=>Navigator.pop(dialogContext,choice),
+        borderRadius:BorderRadius.circular(16),
+        child:Container(width:double.infinity,
+          padding:const EdgeInsets.symmetric(horizontal:14,vertical:16),
+          decoration:BoxDecoration(borderRadius:BorderRadius.circular(16),
+            border:Border.all(color:const Color(0xFFF5CA70),width:2)),
+          child:Row(children:[
+            Icon(icon,color:const Color(0xFFFFD876),size:28),
+            const SizedBox(width:12),
+            Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+              children:[
+                Text(title,style:const TextStyle(color:Colors.white,
+                  fontSize:16,fontWeight:FontWeight.bold)),
+                const SizedBox(height:5),
+                Text(detail,style:const TextStyle(color:Color(0xFFF4DFFB),fontSize:13)),
+              ])),
+          ])),
+      ));
   Future<void> _showFullImage() async {
     final choice=await showPuzzleSheet<String>(context:context,backgroundColor:PQColors.surface,
       builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        ListTile(title:Text(widget.session.tr('استخدام عرض 30 ثانية','Use 30-second preview')),
-          subtitle:Text('${widget.session.fullImages} ${widget.session.tr('استخدام متاح','available')}'),onTap:()=>Navigator.pop(ctx,'paid')),
-        ListTile(title:Text(widget.session.tr('مشاهدة إعلان 10 ثوانٍ','Watch ad for 10 seconds')),
-          subtitle:Text(widget.session.tr('يتطلب تحقق Google AdMob','Google AdMob verification required')),
-          onTap:()=>Navigator.pop(ctx,'ad')),
-        TextButton(onPressed:()=>Navigator.pop(ctx),child:Text(widget.session.tr('إلغاء','Cancel'))),
+        Text(widget.session.tr('عرض الصورة الكاملة','Preview completed image'),
+          textAlign:TextAlign.center,style:const TextStyle(
+            fontSize:19,fontWeight:FontWeight.bold,color:Colors.white)),
+        const SizedBox(height:16),
+        _previewChoice(ctx,
+          title:widget.session.tr('عرض الصورة لمدة 30 ثانية','Preview for 30 seconds'),
+          detail:'${widget.session.fullImages} ${widget.session.tr('استخدام متاح','available')}',
+          icon:Icons.image_outlined,choice:'paid'),
+        const SizedBox(height:12),
+        _previewChoice(ctx,
+          title:widget.session.tr('مشاهدة إعلان للحصول على عرض 10 ثوانٍ',
+            'Watch an ad for a 10-second preview'),
+          detail:widget.session.tr('يتطلب تحقق Google AdMob','Google AdMob verification required'),
+          icon:Icons.ondemand_video_rounded,choice:'ad'),
+        const SizedBox(height:14),
+        OutlinedButton(onPressed:()=>Navigator.pop(ctx),
+          style:OutlinedButton.styleFrom(foregroundColor:Colors.white,
+            side:const BorderSide(color:Color(0xFFE6B8FF),width:1.5),
+            minimumSize:const Size(double.infinity,48)),
+          child:Text(widget.session.tr('إلغاء','Cancel'))),
       ])));
     if(choice=='paid'){
       try{
@@ -451,7 +604,11 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       await _pause(fromLifecycle:true);
       try {
         final status=await RewardedAdsService(widget.session).showRewarded(attemptId:_attemptId!,kind:'full_image');
-        if (status['test_ad'] == true) return;
+        if (status['test_ad'] == true) {
+          _showError(widget.session.tr('إعلان تجريبي بدون مكافأة معتمدة.',
+            'Test ad only; no verified preview entitlement was awarded.'));
+          return;
+        }
         final entitlements=arr(status['entitlements']);
         final usable=entitlements.where((e)=>obj(e)['state']=='granted' && obj(e)['source']=='rewarded');
         if(usable.isEmpty)throw StateError('Verified preview entitlement not yet available');
@@ -476,6 +633,15 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       image:_master!,remainingMs:remainingMs,
     ));
   }
+  Future<void> _showPracticeImage() async {
+    if(!mounted || _master==null)return;
+    await showDialog<void>(context:context,builder:(ctx)=>PuzzleDialog(
+      title:Text(widget.session.tr('الصورة الأصلية','Original Picture')),
+      content:Image.memory(_master!,width:270,height:270,fit:BoxFit.contain),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),
+        child:Text(widget.session.tr('إغلاق','Close')))],
+    ));
+  }
   void _showError(Object error) {
     if (!mounted) return;
     final message = error is String ? error : widget.session.tr(
@@ -485,13 +651,50 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   @override
   Widget build(BuildContext context){
     final s=widget.session;
-    if(_loading) {return const Center(child:CircularProgressIndicator());}
-    if(_error!=null) {return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
-      Text(_error!,textAlign:TextAlign.center),
-      const SizedBox(height:16),FilledButton(onPressed:widget.onExit,child:Text(s.tr('العودة','Back'))),
-    ]));}
+    if(_loading) {return Center(child:ConstrainedBox(
+      constraints:const BoxConstraints(maxWidth:340),
+      child:Padding(padding:const EdgeInsets.symmetric(horizontal:24),child:Column(
+        mainAxisSize:MainAxisSize.min,children:[
+          FlyingPuzzleLoader(
+            reduceMotion:s.reduceMotion),
+
+          const SizedBox(height:20),
+          Text(s.tr('بنجهّز البازل ليك…','Preparing your puzzle…'),
+            textAlign:TextAlign.center,style:Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height:12),
+          ClipRRect(borderRadius:BorderRadius.circular(12),child:LinearProgressIndicator(
+            value:_loadProgress,minHeight:9,color:PQColors.gold)),
+          const SizedBox(height:10),
+          Text('${(_loadProgress*100).round()}%',
+            style:Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height:6),
+          Text(s.arabic ? _loadingStageArabic(_loadStage) : _loadStage,textAlign:TextAlign.center,
+            style:Theme.of(context).textTheme.bodySmall),
+        ]),
+      ),
+    ));}
+    if(_error!=null) {return Center(child:Padding(
+      padding:const EdgeInsets.symmetric(horizontal:24),
+      child:Column(mainAxisSize:MainAxisSize.min,children:[
+        const Icon(Icons.wifi_off_rounded,size:48,color:PQColors.gold),
+        const SizedBox(height:12),
+        Text(s.tr('تعذّر تحميل بعض ملفات المرحلة. تحقق من الاتصال ثم حاول مجددًا.',
+          'Some level files could not load. Check your connection and retry.'),
+          textAlign:TextAlign.center),
+        const SizedBox(height:16),
+        FilledButton(onPressed:(){setState((){
+          _error=null;_loading=true;_loadProgress=0;
+        });unawaited(_initialize());},
+          child:Text(s.tr('إعادة المحاولة','Retry download'))),
+        TextButton(onPressed:widget.onExit,child:Text(s.tr('العودة','Back'))),
+      ]),
+    ));}
     final manifest=_manifest!;final board=_board!;
     return PopScope(canPop:false,onPopInvokedWithResult:(didPop,result){if(!didPop)_pause();},child:Column(children:[
+       if(_practice)Padding(padding:const EdgeInsets.all(6),
+         child:Text(s.tr('لعب تدريبي دون إنترنت — لا مكافآت أو نجوم معتمدة',
+           'Offline practice — no verified coins or stars'),
+           textAlign:TextAlign.center,style:const TextStyle(color:PQColors.gold,fontSize:12))),
       Padding(padding: const EdgeInsets.fromLTRB(8, 8, 16, 6), child: Row(children: [
         BackButton(onPressed: _paused || _finished ? null : () => _pause()),
         Expanded(child: Text('${s.tr('المرحلة', 'Level')} ${widget.level.code}',
@@ -528,10 +731,23 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
               child:ClipRRect(borderRadius:BorderRadius.circular(14),child:Stack(fit:StackFit.expand,children:[
                 const ColoredBox(color: Color(0xFF191842)),
                 if (_master != null)
-                  IgnorePointer(child: Opacity(opacity: .25,
+                  IgnorePointer(child: Opacity(opacity: .28,
                     child: Image.memory(_master!, fit: BoxFit.fill,
                       gaplessPlayback: true, excludeFromSemantics: true))),
+                IgnorePointer(child:CustomPaint(
+                  painter:PuzzleBoardGuides(boardSize:manifest.boardSize,
+                     contours:_guideContours),
+                  child:const SizedBox.expand())),
                 GameWidget(game:board),
+                if(_boardFlash!=null)
+                  Positioned.fill(child:IgnorePointer(child:AnimatedContainer(
+                    key:const ValueKey('puzzle-board-result-flash'),
+                    duration:const Duration(milliseconds:120),
+                    decoration:BoxDecoration(
+                      color:_boardFlash!.withValues(alpha:.36),
+                      border:Border.all(color:_boardFlash!,width:4),
+                    ),
+                  ))),
                 if(_hintPieceId!=null)...[
                   Builder(builder:(context){
                     final piece=manifest.pieces.where((p)=>p.id==_hintPieceId);
@@ -557,11 +773,16 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           );
         })));
       })),
-      SizedBox(height: 100, child: Directionality(textDirection: TextDirection.ltr, child: Row(children: [
+      SizedBox(height: 168, child: Directionality(textDirection: TextDirection.ltr, child: Row(children: [
         IconButton(tooltip: s.tr('القطع السابقة', 'Previous pieces'),
           onPressed: () => _moveTray(-1), icon: const Icon(Icons.chevron_left_rounded, size: 32)),
-        Expanded(child: ListView.builder(controller: _trayScroll, scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(vertical: 8),
+        Expanded(child: GridView.builder(
+          key:const ValueKey('puzzle-piece-tray-two-rows'),
+          controller:_trayScroll,scrollDirection:Axis.horizontal,
+          padding:const EdgeInsets.symmetric(vertical:6,horizontal:4),
+          gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount:2,mainAxisSpacing:4,crossAxisSpacing:4,
+            childAspectRatio:1.0),
         itemCount:_remainingPieces.length,itemBuilder:(ctx,index){
           final piece=_remainingPieces[index];
           final image=_pieceImages[piece.id]!;
@@ -602,14 +823,14 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       if(_pendingSave && !_offlineTicket)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
         label:widget.session.tr('إعادة محاولة حفظ القطع','Retry Piece Sync'),onPressed:_retryPendingSave)),
       if(_syncPending)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
-        label:widget.session.tr('إعادة محاولة مزامنة النتيجة','Retry Result Sync'),onPressed:_syncOffline)),
+        label:widget.session.tr('إعادة محاولة مزامنة النتيجة','Retry Result Sync'),onPressed:retryCompletion)),
       const SizedBox(height:10),
       Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 12), child: Row(children: [
         Expanded(child: _gameTool(s.tr('تلميح', 'Hint'), 'art/rewards/hint_bulb.png',
-          _hint, badge: s.hints)),
+          _practice?()=>_showError(widget.session.tr('التلميحات تتطلب اتصالًا','Hints require an online connection')):_hint, badge: s.hints)),
         const SizedBox(width: 8),
         Expanded(child: _gameTool(s.tr('الصورة كاملة', 'Full image'), 'ui/icons/video.png',
-          _showFullImage, highlighted: true)),
+          _practice?_showPracticeImage:_showFullImage, highlighted: true)),
         const SizedBox(width: 8),
         Expanded(child: _gameTool(s.tr('إيقاف', 'Pause'), 'ui/icons/pause.png', () => _pause())),
       ])),

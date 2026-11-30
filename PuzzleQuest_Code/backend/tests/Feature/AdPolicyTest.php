@@ -1,0 +1,36 @@
+<?php
+namespace Tests\Feature;
+use App\Services\{AdConfiguration,Identity};
+use Database\Seeders\DatabaseSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\{DB,Hash};
+use Illuminate\Support\Str;
+use Tests\TestCase;
+final class AdPolicyTest extends TestCase {
+ use RefreshDatabase;
+ protected function setUp(): void {parent::setUp();$this->seed(DatabaseSeeder::class);}
+ private function owner(): int {return DB::table('admins')->insertGetId(['name'=>'Owner','email'=>'ads-owner@example.com','password'=>Hash::make('OwnerPassword-12345678'),'role'=>'owner','active'=>true,'created_at'=>now(),'updated_at'=>now()]);}
+ public function test_policy_is_owner_controlled_and_production_stays_off(): void {
+   $g=app(Identity::class)->guest(['device_name'=>'Test','platform'=>'android','device_id'=>(string)Str::uuid()]);
+   $this->getJson('/api/v1/ads/config',['Authorization'=>'Bearer '.$g['access_token']])->assertOk()->assertJsonPath('min_minutes',8)->assertJsonPath('min_levels',3)->assertJsonPath('production_live',false);
+   $input=['action'=>'ad_policy','min_minutes'=>11,'min_levels'=>4,'max_30min'=>2,'max_session'=>2,'max_utc_day'=>5,'banner_enabled'=>'1','interstitial_enabled'=>'1','rewarded_enabled'=>'1','android_banner'=>'ca-app-pub-3218037275900725/0123456789'];
+   $this->withSession(['admin_id'=>$this->owner(),'admin_reauth_at'=>time()-601])->post('/admin/module/9',$input)->assertSessionHasErrors('reauth');
+   $this->withSession(['admin_reauth_at'=>time()])->post('/admin/module/9',$input)->assertRedirect();
+   $this->getJson('/api/v1/ads/config',['Authorization'=>'Bearer '.$g['access_token']])->assertJsonPath('min_minutes',11)->assertJsonPath('units.android_banner',$input['android_banner'])->assertJsonPath('production_live',false);
+   $input['android_banner']=AdConfiguration::ANDROID_APP_ID;
+   $this->post('/admin/module/9',$input)->assertSessionHasErrors();
+   $this->assertSame('ca-app-pub-3218037275900725/0123456789',app(AdConfiguration::class)->unit('android','banner'));
+ }
+ public function test_interstitial_respects_three_levels_and_eight_minute_gate(): void {
+   $g=app(Identity::class)->guest(['device_name'=>'Test','platform'=>'android','device_id'=>(string)Str::uuid()]);
+   $uid=$g['player']['id'];
+   $attempt=(string)Str::uuid();
+   DB::table('attempts')->insert(['id'=>$attempt,'user_id'=>$uid,'level_id'=>'green_valley_house_001','revision_id'=>(string)Str::uuid(),'state'=>'completed','snapshot'=>'{}','placed'=>'[]','completed_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+   DB::table('ad_sessions')->insert(['user_id'=>$uid,'session_id'=>(string)Str::uuid(),'started_at'=>now()->subMinutes(20),'last_activity_at'=>now(),'completions'=>1,'interstitials'=>0]);
+   $headers=['Authorization'=>'Bearer '.$g['access_token'],'Idempotency-Key'=>(string)Str::uuid()];
+   $this->postJson('/api/v1/ads/interstitial/authorize',['attempt_id'=>$attempt],$headers)->assertOk()->assertJsonPath('eligible',false);
+   DB::table('ad_sessions')->where('user_id',$uid)->update(['completions'=>3]);
+   $headers['Idempotency-Key']=(string)Str::uuid();
+   $this->postJson('/api/v1/ads/interstitial/authorize',['attempt_id'=>$attempt],$headers)->assertOk()->assertJsonPath('eligible',true);
+ }
+}

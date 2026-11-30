@@ -1,6 +1,6 @@
 <?php
 namespace App\Http\Controllers;
-use App\Services\{Settings,Content,Backups,Updates,Notifications};
+use App\Services\{Settings,Content,Backups,Updates,Notifications,AdConfiguration,WorldNotificationImage};
 use App\Support\Json;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB,Hash,Storage};
@@ -23,13 +23,64 @@ final class AdminController extends Controller {
             case 6:$users=DB::table('users')->select('id','name','email','is_guest','status','visibility','email_verified_at','created_at');if($q)$users->where(fn($w)=>$w->where('email','like','%'.$q.'%')->orWhere('name','like','%'.$q.'%'));$data['records']=$users->orderByDesc('id')->limit(100)->get();if($selected)$data['ledger']=DB::table('ledger')->where('user_id',$selected)->orderByDesc('created_at')->limit(50)->get();break;
             case 7:$data['buildings']=config('puzzlequest.rules.village.buildings');$data['records']=DB::table('player_buildings')->orderByDesc('updated_at')->limit(50)->get();break;
             case 8:$data['missions']=config('puzzlequest.rules.missions');$data['badges']=config('puzzlequest.rules.achievements.entries');$data['records']=DB::table('claims')->where('type','achievement')->orderByDesc('id')->limit(30)->get(['user_id','reference','created_at']);break;
-            case 9:$data['policy']=config('puzzlequest.rules.advertising');$data['records']=DB::table('reward_requests')->orderByDesc('created_at')->limit(50)->get(['id','user_id','type','state','created_at','updated_at']);break;
+            case 9:$data['policy']=config('puzzlequest.rules.advertising');$data['ad_configuration']=app(AdConfiguration::class)->get();$data['ad_android_app_id']=AdConfiguration::ANDROID_APP_ID;$data['records']=DB::table('reward_requests')->orderByDesc('created_at')->limit(50)->get(['id','user_id','type','state','created_at','updated_at']);break;
             case 10:$data['records']=DB::table('support_tickets')->orderByDesc('updated_at')->limit(100)->get(['id','user_id','category','title','state','created_at']);if($selected){$data['ticket']=DB::table('support_tickets')->where('id',$selected)->first();$data['replies']=DB::table('support_replies')->where('ticket_id',$selected)->orderBy('id')->get();}break;
             case 11:$data['records']=DB::table('system_releases')->orderByDesc('created_at')->limit(30)->get(['id','version','state','backup_path','created_at']);$data['version']=app(Updates::class)->version();$data['backups']=collect(Storage::disk('local')->files('backups'))->filter(fn($x)=>str_ends_with($x,'.pqb'))->values();break;
-            case 12:$data['records']=DB::table('push_campaigns')->orderByDesc('created_at')->limit(100)->get(['id','category','state','local_wall_time','expires_at','created_at']);$data['deliveries']=DB::table('push_deliveries')->orderByDesc('updated_at')->limit(40)->get(['campaign_id','user_id','timezone','original_due_at','due_at','state','reason']);break;
+            case 12:$data['records']=DB::table('push_campaigns')->orderByDesc('created_at')->limit(100)->get(['id','category','state','local_wall_time','expires_at','created_at']);$data['deliveries']=DB::table('push_deliveries')->orderByDesc('updated_at')->limit(40)->get(['campaign_id','user_id','timezone','original_due_at','due_at','state','reason']);
+                if($r->attributes->get('admin')->role==='owner'){
+                    $search=mb_substr(trim((string)$r->query('user_q','')),0,100);
+                    // Discovery lists ALL active players; delivery requires explicit opt-in and an active device.
+                    $users=DB::table('users')->where('status','active');
+                    if($search!==''){
+                        $users->where(function($query)use($search){
+                            $query->where('name','like','%'.$search.'%')
+                                ->orWhere('email','like','%'.$search.'%');
+                            if(ctype_digit($search))$query->orWhere('id',(int)$search);
+                        });
+                    }
+                    $found=$users->orderByDesc('id')->limit(150)->get(['id','name','email','is_guest','preferences']);
+                    $permitted=DB::table('push_devices')->whereIn('user_id',$found->pluck('id'))
+                        ->where('active',true)->where('permission',true)->distinct()->pluck('user_id')->all();
+                    $deviceIds=array_fill_keys($permitted,true);
+                    $data['push_test_users']=$found->map(function($user)use($deviceIds){
+                        $user->push_ready=(Json::read($user->preferences?:'{}')['push']??false)===true
+                            &&isset($deviceIds[$user->id]);
+                        $user->push_status=$user->push_ready?'جاهز للإرسال':
+                            (isset($deviceIds[$user->id])?'لم يوافق على الإشعارات':'لا يوجد جهاز Push مسجل');
+                        if($user->is_guest)$user->email=null;
+                        unset($user->preferences);
+                        return $user;
+                    });
+                    $data['push_test_ready']=$data['push_test_users']->where('push_ready',true)->count();
+                    $data['push_test_query']=$search;
+                    // Owner-visible transport diagnostics: no FCM token or
+                    // Google service account secrets are recorded or rendered.
+                    $data['push_test_history']=DB::table('audits')
+                        ->where('action','admin.push_test')->orderByDesc('created_at')
+                        ->limit(8)->get(['subject','metadata','created_at'])
+                        ->map(function($item){
+                            $item->details=Json::read($item->metadata?:'{}');
+                            unset($item->metadata);
+                            return $item;
+                        });
+                }
+                break;
             case 13:$data['tab']=$r->query('tab','general');$data['settings']=DB::table('settings')->get(['key','secret','updated_at']);$data['legal']=DB::table('legal_documents')->get();$data['admins']=DB::table('admins')->get(['id','name','email','role','active']);$data['runtime']=['version'=>app(Updates::class)->version(),'PHP'=>PHP_VERSION,'Laravel'=>app()->version(),'domain'=>config('app.url'),'Firebase'=>config('puzzlequest.firebase_project'),'Google Audience'=>config('puzzlequest.google_client_id')];break;
         }
         $forms=config('admin_forms.'.$module,[]);
+        if($module===12){
+            $data['promotion_worlds']=app(WorldNotificationImage::class)->available();
+            foreach($forms as &$form){
+                if($form['action']!=='campaign')continue;
+                foreach($form['fields'] as &$field){
+                    if($field['name']==='world_id')
+                        $field['options']=array_merge([['value'=>'','label'=>'بدون صورة عالم']],
+                            array_map(fn($w)=>['value'=>$w['id'],
+                                'label'=>$w['title']['ar'].' / '.$w['title']['en']],
+                                $data['promotion_worlds']));
+                }unset($field);
+            }unset($form);
+        }
         if($module===2&&!empty($forms[0]['fields'][0]))$forms[0]['fields'][0]['options']=DB::table('worlds')->orderBy('position')->pluck('id')->all();
         return view('admin.module',['module'=>$module,'title'=>self::MODULES[$module],'modules'=>self::MODULES,'admin'=>$r->attributes->get('admin'),'data'=>$data,'forms'=>$forms]);
     }
@@ -43,13 +94,65 @@ final class AdminController extends Controller {
             case 'daily_reward':abort_unless($module===5,403);$d=$r->validate(['day'=>'required|integer|between:1,7','coins'=>'required|integer|between:0,1000000','hints'=>'required|integer|between:0,100']);$values=$this->settings->get('daily_rewards',config('puzzlequest.rules.daily_reward.days'));$values[$d['day']-1]=$d;$this->settings->set('daily_rewards',$values);break;
             case 'player_status':abort_unless($module===6&&$admin->role==='owner',403);$d=$r->validate(['id'=>'required|integer|exists:users,id','status'=>'required|in:active,suspended']);DB::transaction(function()use($d){$u=DB::table('users')->where('id',$d['id'])->lockForUpdate()->first();if(!in_array($u->status,['active','suspended'],true))throw new \RuntimeException('حالة الحساب لا تسمح بالتعديل.');DB::table('users')->where('id',$d['id'])->update(['status'=>$d['status'],'updated_at'=>now()]);if($d['status']==='suspended'){DB::table('api_tokens')->where('user_id',$d['id'])->delete();DB::table('push_devices')->where('user_id',$d['id'])->update(['active'=>false]);}});$subject=(string)$d['id'];break;
             case 'building_price':abort_unless($module===7,403);$d=$r->validate(['building'=>'required|in:cottage,windmill','stage'=>'required|integer|between:1,4','price'=>'required|integer|between:1,1000000']);$values=$this->settings->get('building_prices',[]);$values[$d['building'].':'.$d['stage']]=$d['price'];$this->settings->set('building_prices',$values);$subject=$d['building'];break;
-            case 'ad_units':abort_unless($module===9,403);$d=$r->validate(['units'=>'required|string|max:500']);$units=array_filter(array_map('trim',explode(',',$d['units'])));foreach($units as$unit)if(!preg_match('~^(?:ca-app-pub-\d+/)?\d+$~D',$unit))throw new \RuntimeException('Ad unit identifier invalid');$this->settings->set('ad_units',array_values($units));break;
+            case 'ad_policy':abort_unless($module===9&&$admin->role==='owner',403);
+                $rules=[
+                    'banner_enabled'=>'sometimes|boolean','interstitial_enabled'=>'sometimes|boolean','rewarded_enabled'=>'sometimes|boolean',
+                    'min_minutes'=>'required|integer|between:6,60',
+                    'min_levels'=>'required|integer|between:2,20',
+                    'max_30min'=>'required|integer|between:1,4',
+                    'max_session'=>'required|integer|between:1,10',
+                    'max_utc_day'=>'required|integer|between:1,24',
+                ];
+                foreach(AdConfiguration::UNIT_FIELDS as$field)$rules[$field]='nullable|string|max:80';
+                $d=$r->validate($rules);
+                $result=['saved'=>true,'production_live'=>false];
+                app(AdConfiguration::class)->save($d);
+                $subject='ads-policy';break;
+            case 'ad_units':abort_unless($module===9&&$admin->role==='owner',403);
+                throw new \RuntimeException('استخدم إعدادات وحدات AdMob الجديدة أدناه؛ لا يُقبل تنسيق الأرقام القديم.');
             case 'support_reply':abort_unless($module===10,403);$d=$r->validate(['id'=>'required|uuid|exists:support_tickets,id','body'=>'required|string|min:1|max:10000','state'=>'required|in:open,in_progress,waiting_for_player,resolved,closed']);DB::transaction(function()use($d,$admin){$t=DB::table('support_tickets')->where('id',$d['id'])->lockForUpdate()->first();DB::table('support_replies')->insert(['ticket_id'=>$t->id,'admin_id'=>$admin->id,'body'=>$d['body'],'created_at'=>now()]);DB::table('support_tickets')->where('id',$t->id)->update(['state'=>$d['state'],'updated_at'=>now()]);app(Notifications::class)->inbox($t->user_id,'support:'.Str::uuid(),'support',['ar'=>'رد على طلب الدعم','en'=>'Support reply'],['ar'=>'يوجد رد جديد على طلب المساعدة.','en'=>'There is a new reply to your support request.'],['screen'=>'help_support','ticket_id'=>$t->id]);});$subject=$d['id'];break;
             case 'backup':abort_unless($module===11,403);$result=app(Backups::class)->create();break;
             case 'update_verify':abort_unless($module===11,403);$r->validate(['archive'=>'required|file|max:524288']);$result=app(Updates::class)->verify($r->file('archive')->getRealPath());$subject=$result['id'];break;
             case 'update_install':abort_unless($module===11,403);$d=$r->validate(['id'=>'required|uuid','confirm'=>'required|accepted']);$result=app(Updates::class)->install($d['id']);$subject=$d['id'];break;
-            case 'campaign':abort_unless($module===12,403);$d=$r->validate(['category'=>'required|in:system,rewards,achievements,progress,account_security,support','ar_title'=>'required|string|max:120','en_title'=>'required|string|max:120','ar_body'=>'required|string|max:500','en_body'=>'required|string|max:500','screen'=>'required|in:inbox,reward_claim_context,achievements,worlds_levels,my_account,help_support,missions_events','wall_time'=>'nullable|date_format:Y-m-d\TH:i','expires_at'=>'required|date|after:now','user_ids'=>'nullable|string|max:2000']);$ids=empty($d['user_ids'])?[]:array_map('intval',explode(',',$d['user_ids']));$id=(string)Str::uuid();DB::table('push_campaigns')->insert(['id'=>$id,'category'=>$d['category'],'title'=>Json::encode(['ar'=>$d['ar_title'],'en'=>$d['en_title']]),'body'=>Json::encode(['ar'=>$d['ar_body'],'en'=>$d['en_body']]),'target'=>Json::encode(['screen'=>$d['screen']]),'audience'=>Json::encode(['user_ids'=>$ids]),'local_wall_time'=>empty($d['wall_time'])?null:str_replace('T',' ',$d['wall_time']),'expires_at'=>\Carbon\CarbonImmutable::parse($d['expires_at'])->utc(),'created_at'=>now(),'updated_at'=>now()]);$subject=$id;break;
-            case 'campaign_schedule':abort_unless($module===12,403);$d=$r->validate(['id'=>'required|uuid']);$c=DB::table('push_campaigns')->where('id',$d['id'])->first();if(!$c||$c->state!=='draft')throw new \RuntimeException('Campaign must be a draft');$result=DB::transaction(fn()=>['recipients'=>app(Notifications::class)->schedule($c)]);$subject=$d['id'];break;
+            case 'campaign':
+                abort_unless($module===12,403);
+                $d=$r->validate([
+                    'category'=>'required|in:system,rewards,achievements,progress,account_security,support,promotion',
+                    'ar_title'=>'required|string|max:120','en_title'=>'required|string|max:120',
+                    'ar_body'=>'required|string|max:500','en_body'=>'required|string|max:500',
+                    'screen'=>'required|in:inbox,reward_claim_context,achievements,worlds_levels,my_account,help_support,missions_events',
+                    'world_id'=>'nullable|string|max:100','wall_time'=>'nullable|date_format:Y-m-d\\TH:i',
+                    'expires_at'=>'required|date|after:now','user_ids'=>'nullable|string|max:2000']);
+                $promo=$d['category']==='promotion';
+                if($promo){
+                    abort_unless($admin->role==='owner',403);
+                    if(time()-(int)$r->session()->get('admin_reauth_at',0)>600)
+                        throw \Illuminate\Validation\ValidationException::withMessages(['reauth'=>'أكد كلمة مرور المالك قبل إعداد حملة ترويجية.']);
+                    if(empty($d['world_id']))throw \Illuminate\Validation\ValidationException::withMessages(['world_id'=>'اختر عالمًا منشورًا للإعلان.']);
+                    app(WorldNotificationImage::class)->resolve($d['world_id']);
+                }elseif(!empty($d['world_id'])){
+                    app(WorldNotificationImage::class)->resolve($d['world_id']);
+                }
+                $ids=empty($d['user_ids'])?[]:array_values(array_unique(array_filter(
+                    array_map('intval',explode(',',$d['user_ids'])),fn($id)=>$id>0)));
+                $target=['screen'=>$promo?'worlds_levels':$d['screen']];
+                if(!empty($d['world_id']))$target['world_id']=$d['world_id'];
+                $id=(string)Str::uuid();
+                DB::table('push_campaigns')->insert(['id'=>$id,'category'=>$d['category'],
+                    'title'=>Json::encode(['ar'=>$d['ar_title'],'en'=>$d['en_title']]),
+                    'body'=>Json::encode(['ar'=>$d['ar_body'],'en'=>$d['en_body']]),
+                    'target'=>Json::encode($target),'audience'=>Json::encode(['user_ids'=>$ids]),
+                    'local_wall_time'=>empty($d['wall_time'])?null:str_replace('T',' ',$d['wall_time']),
+                    'expires_at'=>\Carbon\CarbonImmutable::parse($d['expires_at'])->utc(),
+                    'created_at'=>now(),'updated_at'=>now()]);
+                $subject=$id;break;
+            case 'campaign_schedule':abort_unless($module===12,403);$d=$r->validate(['id'=>'required|uuid']);$c=DB::table('push_campaigns')->where('id',$d['id'])->first();if(!$c||$c->state!=='draft')throw new \RuntimeException('Campaign must be a draft');
+                if($c->category==='promotion'){
+                    abort_unless($admin->role==='owner',403);
+                    if(time()-(int)$r->session()->get('admin_reauth_at',0)>600)
+                        throw \Illuminate\Validation\ValidationException::withMessages(['reauth'=>'أعد تأكيد هوية المالك قبل جدولة الإعلان.']);
+                }
+                $result=DB::transaction(fn()=>['recipients'=>app(Notifications::class)->schedule($c)]);$subject=$d['id'];break;
             case 'campaign_cancel':abort_unless($module===12,403);$d=$r->validate(['id'=>'required|uuid']);DB::table('push_campaigns')->where('id',$d['id'])->update(['state'=>'cancelled','updated_at'=>now()]);DB::table('push_deliveries')->where('campaign_id',$d['id'])->whereIn('state',['pending','waiting_timezone'])->update(['state'=>'cancelled','updated_at'=>now()]);$subject=$d['id'];break;
             case 'settings':abort_unless($module===13&&$admin->role==='owner',403);$result=$this->saveSettings($r);break;
             case 'legal':abort_unless($module===13&&$admin->role==='owner',403);$d=$r->validate(['slug'=>'required|in:privacy,terms,delete-account,help','locale'=>'required|in:ar,en','version'=>'required|string|max:100','body'=>'required|string|min:100|max:100000','approved'=>'required|accepted']);DB::table('legal_documents')->updateOrInsert(['slug'=>$d['slug'],'locale'=>$d['locale']],['version'=>$d['version'],'body'=>$d['body'],'approved'=>true,'published_at'=>now(),'updated_at'=>now(),'created_at'=>now()]);$subject=$d['slug'].':'.$d['locale'];break;

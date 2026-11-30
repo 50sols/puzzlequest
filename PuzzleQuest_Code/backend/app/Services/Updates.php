@@ -10,7 +10,21 @@ final class Updates {
         $id=(string)Str::uuid();$stage=Storage::disk('local')->path('updates/'.$id);$names=$this->zip->extract($archive,$stage);
         if(!is_file($stage.'/release.json')||!is_file($stage.'/release.sig'))throw new \RuntimeException('Signed release manifest missing');$bytes=file_get_contents($stage.'/release.json');$signature=base64_decode(trim(file_get_contents($stage.'/release.sig')),true);
         if(!$signature||strlen($signature)!==SODIUM_CRYPTO_SIGN_BYTES||!sodium_crypto_sign_verify_detached($signature,$bytes,base64_decode($public)))throw new \RuntimeException('Release signature rejected');
-        $m=Json::read($bytes);if(($m['deployment_layout']??null)!=='cpanel_fixed_subdomain_v1')throw new \RuntimeException('Unsupported deployment layout for cPanel subdomain');if(!isset($m['version'],$m['from_version'],$m['php_min'],$m['files'])||!is_array($m['files'])||!$m['files']||!preg_match('/^\d+\.\d+\.\d+$/D',$m['version'])||$m['from_version']!==$this->version()||!version_compare($m['version'],$this->version(),'>')||version_compare(PHP_VERSION,$m['php_min'],'<'))throw new \RuntimeException('Release version or PHP compatibility mismatch');
+        $m=Json::read($bytes);
+        if(($m['deployment_layout']??null)!=='cpanel_fixed_subdomain_v1')
+            throw new \RuntimeException('Unsupported deployment layout for cPanel subdomain');
+        if(!isset($m['version'],$m['from_version'],$m['php_min'],$m['files'])
+            ||!is_array($m['files'])||!$m['files']
+            ||!preg_match('/^\d+\.\d+\.\d+$/D',$m['version'])
+            ||!preg_match('/^\d+\.\d+\.\d+$/D',$m['from_version']))
+            throw new \RuntimeException('Invalid signed release manifest');
+        $installed=$this->version();
+        if($m['from_version']!==$installed)
+            throw new \RuntimeException('This update requires installed version '.$m['from_version'].'; detected '.$installed.'. Select a compatible signed update ZIP.');
+        if(!version_compare($m['version'],$installed,'>'))
+            throw new \RuntimeException('Update target '.$m['version'].' must be newer than installed version '.$installed.'. Downgrades and reinstalls are blocked.');
+        if(version_compare(PHP_VERSION,$m['php_min'],'<'))
+            throw new \RuntimeException('This release requires PHP '.$m['php_min'].' or newer; server is running PHP '.PHP_VERSION.'. Switch the domain PHP version in cPanel first.');
         $listed=['release.json','release.sig'];foreach($m['files']as$file=>$hash){$this->allowed($file);if(!preg_match('/^[a-f0-9]{64}$/D',$hash)||!is_file($stage.'/payload/'.$file)||!hash_equals($hash,hash_file('sha256',$stage.'/payload/'.$file)))throw new \RuntimeException('Release checksum mismatch: '.$file);if(str_ends_with($file,'.php'))token_get_all(file_get_contents($stage.'/payload/'.$file),TOKEN_PARSE);$listed[]='payload/'.$file;}
         foreach($names as$name)if(!str_ends_with($name,'/')&&!in_array($name,$listed,true))throw new \RuntimeException('Unlisted payload file');
         Storage::disk('local')->makeDirectory('release-zips');$stored='release-zips/'.$id.'.zip';if(!copy($archive,Storage::disk('local')->path($stored)))throw new \RuntimeException('Cannot persist verified ZIP');

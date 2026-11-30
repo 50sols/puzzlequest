@@ -5,9 +5,9 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{DB,Crypt};
 use Illuminate\Support\Str;
 final class Notifications {
-    public const CATEGORIES=['system','rewards','achievements','progress','account_security','support','events'];
+    public const CATEGORIES=['system','rewards','achievements','progress','account_security','support','events','promotion'];
     public const SCREENS=['inbox','reward_claim_context','achievements','worlds_levels','my_account','help_support','missions_events'];
-    public function __construct(private Fcm $fcm){}
+    public function __construct(private Fcm $fcm,private WorldNotificationImage $worldImages){}
     public function securityAlert(int $uid,string $eventId): void {
         $title=['ar'=>'تنبيه أمني','en'=>'Security notice'];$body=['ar'=>'تم تغيير إعداد أمني في حسابك. راجع التفاصيل داخل التطبيق.','en'=>'An account security setting changed. Review details in the app.'];$target=['screen'=>'my_account'];
         $this->inbox($uid,'security:'.$eventId,'account_security',$title,$body,$target);
@@ -22,8 +22,19 @@ final class Notifications {
         if($campaign->critical)Json::fail('critical_security_is_system_generated_only',403);
         $target=Json::read($campaign->target);if(!in_array($target['screen']??'',self::SCREENS,true))Json::fail('invalid_notification_target');
         if($campaign->category==='events')Json::fail('no_events_published_at_launch',409);
+        if($campaign->category==='promotion'){
+            if(($target['screen']??'')!=='worlds_levels'||empty($target['world_id']))
+                Json::fail('promotion_requires_world_target',422);
+            $this->worldImages->resolve($target['world_id']);
+        }
         foreach([Json::read($campaign->title),Json::read($campaign->body)]as$text)if(empty($text['ar'])||empty($text['en']))Json::fail('both_translations_required');
-        $audience=Json::read($campaign->audience);$q=DB::table('users')->where('status','active')->where('is_guest',false)->whereNotNull('email_verified_at');if(!empty($audience['user_ids']))$q->whereIn('id',$audience['user_ids']);$count=0;
+        $audience=Json::read($campaign->audience);$q=DB::table('users')->where('status','active')->where('is_guest',false)->whereNotNull('email_verified_at');if(!empty($audience['user_ids']))$q->whereIn('id',$audience['user_ids']);
+        if($campaign->category==='promotion')$q->where(function($query){
+            // Consent is an independently opt-in preference; no implicit
+            // marketing consent from system Push or personalized ad settings.
+            $query->where('preferences->promotional_push',true);
+        });
+        $count=0;
         foreach($q->get()as$u){$due=$campaign->local_wall_time&&$u->timezone?LocalSchedule::utc($campaign->local_wall_time,$u->timezone):($campaign->local_wall_time?null:now());
             DB::table('push_deliveries')->insertOrIgnore(['id'=>(string)Str::uuid(),'campaign_id'=>$campaign->id,'user_id'=>$u->id,'original_due_at'=>$due,'due_at'=>$due,'timezone'=>$u->timezone,'state'=>$due?'pending':'waiting_timezone','created_at'=>now(),'updated_at'=>now()]);
             $this->inbox($u->id,'campaign:'.$campaign->id,$campaign->category,Json::read($campaign->title),Json::read($campaign->body),$target);$count++;
@@ -36,6 +47,12 @@ final class Notifications {
     public function decision(object $delivery,object $campaign,object $u): array {
         if($campaign->state==='cancelled'||$u->status!=='active'||now()->gte($campaign->expires_at))return ['suppress','expired_or_cancelled'];
         $prefs=Json::read($u->preferences);if(!($prefs['push']??false))return ['suppress','preference_disabled'];
+        if($campaign->category==='promotion'){
+            if(!($prefs['promotional_push']??false))return ['suppress','promotion_consent_missing'];
+            $target=Json::read($campaign->target);
+            if(empty($target['world_id'])||!$this->worldImages->resolve($target['world_id'],false))
+                return ['suppress','promotion_world_unavailable'];
+        }
         if(!DB::table('push_devices')->where('user_id',$u->id)->where('active',true)->where('permission',true)->exists())return ['suppress','no_permitted_device'];
         if($campaign->critical&&$campaign->category==='account_security')return ['send',null];
         if(!$u->timezone)return ['suppress','missing_timezone'];
@@ -43,6 +60,15 @@ final class Notifications {
         $local=now()->setTimezone($u->timezone);if($local->hour>=22||$local->hour<8){$wall=($local->hour>=22?$local->copy()->addDay():$local)->format('Y-m-d').' 08:00';$next=LocalSchedule::utc($wall,$u->timezone);if($next->gt(CarbonImmutable::parse($delivery->original_due_at)->addHours(6))||$next->gte($campaign->expires_at))return ['suppress','quiet_hours_outside_grace'];return ['defer',$next];}
         $recent=DB::table('push_deliveries')->join('push_campaigns','push_campaigns.id','=','push_deliveries.campaign_id')->where('push_deliveries.user_id',$u->id)->where('push_campaigns.critical',false)->whereIn('push_deliveries.state',['sending','sent_to_provider','partial','unknown'])->where('attempted_at','>',now()->subDay())->count();if($recent>=2)return ['suppress','rolling_24h_cap'];
         return ['send',null];
+    }
+    private function payloadData(object $campaign): array {
+        $target=Json::read($campaign->target);
+        $data=['logical_id'=>$campaign->id,'screen'=>$target['screen']];
+        if($campaign->category==='promotion'){
+            $data['world_id']=$target['world_id'];
+            $data['image_url']=$this->worldImages->resolve($target['world_id']);
+        }
+        return $data;
     }
     public function dispatchDue(int $limit=50): array {
         $stats=['sent'=>0,'suppressed'=>0,'deferred'=>0,'failed'=>0];
@@ -55,7 +81,7 @@ final class Notifications {
             },3);
             if(!$claimed)continue;[$d,$c,$u]=$claimed;$accepted=0;$failed=0;$unknown=false;$providerIds=[];
             foreach(DB::table('push_devices')->where('user_id',$u->id)->where('active',true)->where('permission',true)->limit(8)->get()as$device){
-                try{$locale=$u->locale==='ar'?'ar':'en';$result=$this->fcm->send(Crypt::decryptString($device->token),['title'=>Json::read($c->title)[$locale],'body'=>Json::read($c->body)[$locale]],['logical_id'=>$c->id,'screen'=>Json::read($c->target)['screen']]);
+                try{$locale=$u->locale==='ar'?'ar':'en';$result=$this->fcm->send(Crypt::decryptString($device->token),['title'=>Json::read($c->title)[$locale],'body'=>Json::read($c->body)[$locale]],$this->payloadData($c));
                     if($result['accepted']){$accepted++;$providerIds[]=$result['name'];}else{$failed++;if(in_array($result['error'],['UNREGISTERED','INVALID_ARGUMENT'],true))DB::table('push_devices')->where('id',$device->id)->update(['active'=>false]);}
                 }catch(\Throwable $e){$unknown=true;$failed++;}
             }

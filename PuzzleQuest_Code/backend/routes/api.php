@@ -1,6 +1,12 @@
 <?php
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\{AuthController as Auth,GameController as Game,AccountController as Account};
+// Asset delivery has a separate rate limit: a 100-piece puzzle needs >100
+// immutable image requests, and the normal API limiter must not block them.
+Route::get('v1/content/{level}/{revision}/{file}',
+    [\App\Http\Controllers\ContentAssetController::class, 'show'])
+    ->where('file', '.*')->middleware('throttle:600,1');
+
 Route::prefix('v1')->middleware('throttle:api')->group(function(){
     Route::get('status',fn()=>response()->json(['service'=>'PuzzleQuest','version'=>config('puzzlequest.version'),'time'=>now()->toIso8601String()]));
     Route::prefix('auth')->middleware('throttle:identity')->group(function(){
@@ -17,7 +23,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
     Route::middleware('player')->group(function(){
         Route::get('me',[Auth::class,'me']);Route::post('auth/logout',[Auth::class,'logout']);
         Route::post('account/reauth',[Auth::class,'reauth'])->middleware('throttle:identity');Route::post('account/reauth/request',[Auth::class,'reauthRequest'])->middleware('throttle:identity');Route::post('account/reauth/verify',[Auth::class,'reauthVerify'])->middleware('throttle:identity');
-        Route::get('catalog',[Game::class,'catalog']);Route::get('attempts/{id}',[Game::class,'view']);Route::get('shop',[Game::class,'shop']);
+        Route::get('catalog',[Game::class,'catalog']);Route::get('ads/config',fn()=>response()->json(app(\App\Services\AdConfiguration::class)->client())->header('Cache-Control','no-store'));Route::get('attempts/{id}',[Game::class,'view']);Route::get('shop',[Game::class,'shop']);
         Route::get('rewards/daily',[Game::class,'daily']);Route::get('missions',[Game::class,'missions']);Route::get('collections',[Game::class,'collections']);Route::get('village',[Game::class,'buildings']);Route::get('leaderboard/weekly',[Game::class,'leaderboard']);Route::get('ads/requests/{id}',[Game::class,'adStatus']);
         Route::get('account/devices',[Account::class,'devices']);Route::get('account/exports',[Account::class,'exports']);Route::get('account/exports/{id}/download',[Account::class,'downloadExport']);
         Route::get('inbox',[Account::class,'inbox']);Route::get('support/tickets',[Account::class,'tickets']);Route::get('support/tickets/{id}',[Account::class,'ticket']);Route::get('support/tickets/{id}/image',[Account::class,'ticketImage']);
@@ -26,7 +32,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
             Route::post('account/google/link',[Auth::class,'linkGoogle']);
             Route::post('attempts',[Game::class,'start']);Route::post('attempts/{id}/clock',[Game::class,'clock']);Route::post('attempts/{id}/events',[Game::class,'eventsBatch']);
             Route::post('attempts/{id}/assistance',[Game::class,'assist']);Route::post('attempts/{id}/offline/reserve',[Game::class,'reserve']);Route::post('attempts/{id}/offline/sync',[Game::class,'sync']);
-            Route::post('shop/purchases',[Game::class,'purchase']);Route::post('rewards/daily/claim',[Game::class,'dailyClaim']);Route::post('missions/{id}/claim',[Game::class,'claimMission']);Route::post('rewards/chest/claim',[Game::class,'chest']);Route::post('village/{id}/upgrade',[Game::class,'upgrade']);
+            Route::post('shop/purchases',[Game::class,'purchase']);Route::post('rewards/daily/claim',[Game::class,'dailyClaim']);Route::post('missions/{id}/claim',[Game::class,'claimMission']);Route::post('rewards/chest/claim',[Game::class,'chest']);Route::post('village/{id}/upgrade',[Game::class,'upgrade']);Route::post('village/scenes/{sceneId}/restore',[Game::class,'restoreLandmark'])->whereUuid('sceneId');
             Route::post('ads/requests',[Game::class,'requestAd']);Route::post('ads/interstitial/authorize',[Game::class,'interstitial']);Route::post('attempts/{id}/preview/activate',[Game::class,'activatePreview']);Route::post('previews/{id}/lifecycle',[Game::class,'previewTick']);
             Route::patch('account/profile',[Account::class,'profile']);Route::post('account/consent',[Account::class,'consent']);Route::post('account/devices/revoke',[Account::class,'revoke']);Route::post('account/email/request',[Account::class,'emailRequest']);
             Route::post('account/exports',[Account::class,'export']);Route::post('account/deletion',[Account::class,'delete']);

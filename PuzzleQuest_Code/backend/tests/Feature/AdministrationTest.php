@@ -14,13 +14,98 @@ final class AdministrationTest extends TestCase {
     private function player(): array {return app(Identity::class)->guest(['device_name'=>'Test','platform'=>'android','device_id'=>(string)Str::uuid()]);}
     private function auth(array $p): array {return ['Authorization'=>'Bearer '.$p['access_token'],'Idempotency-Key'=>(string)Str::uuid()];}
     private function zip(array $files): string {$path=Storage::disk('local')->path(Str::uuid().'.zip');$zip=new \ZipArchive();$zip->open($path,\ZipArchive::CREATE);foreach($files as$name=>$body)$zip->addFromString($name,$body);$zip->close();return $path;}
+    public function test_targeted_push_is_owner_only_and_requires_consent_and_provider_acceptance(): void {
+        $user=$this->player();$uid=$user['player']['id'];
+        $payload=['user_id'=>$uid,'title'=>'إشعار تجريبي','body'=>'تجربة الرسالة','confirmed'=>1];
+        $this->withSession(['admin_id'=>$this->admin('content'),'admin_reauth_at'=>time()])
+            ->post('/admin/push-test',$payload)->assertForbidden();
+        $this->withSession(['admin_id'=>$this->admin('owner'),'admin_reauth_at'=>time()])
+            ->post('/admin/push-test',$payload)->assertRedirect('/admin/module/12')->assertSessionHasErrors('push');
+        DB::table('users')->where('id',$uid)->update([
+            'is_guest'=>false,'status'=>'active','email_verified_at'=>now(),
+            'preferences'=>Json::encode(['push'=>true]),
+        ]);
+        DB::table('push_devices')->insert([
+            'id'=>(string)Str::uuid(),'user_id'=>$uid,
+            'api_token_id'=>DB::table('api_tokens')->where('user_id',$uid)->value('id'),
+            'token'=>Crypt::encryptString('encrypted-test-token'),'token_hash'=>hash('sha256',Str::uuid()),
+            'platform'=>'android','permission'=>true,'active'=>true,
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        // Fcm is final. Test the real service against mocked HTTP endpoints,
+        // with a temporary RSA test key generated during the test only.
+        $rsa=openssl_pkey_new(['private_key_bits'=>2048,'private_key_type'=>OPENSSL_KEYTYPE_RSA]);
+        $this->assertNotFalse($rsa);
+        openssl_pkey_export($rsa,$privateKey);
+        app(Settings::class)->set('firebase_credentials',[
+            'project_id'=>config('puzzlequest.firebase_project'),
+            'client_email'=>'test-fixture@example.test',
+            'private_key'=>$privateKey,
+        ],true);
+        Http::fake([
+            'https://oauth2.googleapis.com/token'=>Http::response(['access_token'=>'test-oauth-token'],200),
+            'https://fcm.googleapis.com/v1/projects/*/messages:send'=>
+                Http::response(['name'=>'projects/test/messages/1'],200),
+        ]);
+        $this->post('/admin/push-test',$payload)->assertRedirect('/admin/module/12')->assertSessionHas('success');
+        Http::assertSentCount(2);
+        Http::assertSent(fn($request)=>str_contains($request->url(),'/messages:send')
+            &&($request['message']['token']??'')==='encrypted-test-token'
+            &&($request['message']['data']['test']??'')==='1');
+        $this->assertSame(1,DB::table('inbox')->where('user_id',$uid)->where('category','system')
+            ->where('logical_id','like','admin-push-test:%')->count());
+        $this->get('/admin/module/11')->assertOk()->assertSee('release-history');
+    }
+
     public function test_all_thirteen_admin_modules_and_eight_setting_views_render(): void {$id=$this->admin();$this->withSession(['admin_id'=>$id,'admin_reauth_at'=>time()]);for($module=1;$module<=13;$module++)$this->get('/admin/module/'.$module)->assertOk()->assertSee('PuzzleQuest');foreach(['general','android','ios','push','security','privacy','hosting','google']as$tab)$this->get('/admin/module/13?tab='.$tab)->assertOk();}
     public function test_admin_login_and_unauthorized_roles_are_enforced(): void {$id=$this->admin('content');$this->get('/admin')->assertRedirect('/admin/login');$this->post('/admin/login',['email'=>DB::table('admins')->where('id',$id)->value('email'),'password'=>'Strong-owner-password-9182'])->assertRedirect('/admin');$this->get('/admin/module/3')->assertOk();$this->get('/admin/module/11')->assertForbidden();$this->post('/admin/module/4',['action'=>'offer_price','id'=>'hint_pack','price'=>1])->assertForbidden();}
     public function test_expired_admin_reauthentication_prevents_sensitive_mutation(): void {$id=$this->admin();$this->withSession(['admin_id'=>$id,'admin_reauth_at'=>time()-700])->post('/admin/module/9',['action'=>'ad_units','units'=>'123'])->assertSessionHasErrors('reauth');$this->assertDatabaseMissing('settings',['key'=>'ad_units']);}
     public function test_secret_settings_are_encrypted_and_never_rendered(): void {$secret='never-render-this-real-looking-test-secret';app(Settings::class)->set('smtp',['host'=>'mail.example.com','password'=>$secret],true);$stored=DB::table('settings')->where('key','smtp')->value('value');$this->assertStringNotContainsString($secret,$stored);$this->assertSame($secret,app(Settings::class)->get('smtp')['password']);$this->withSession(['admin_id'=>$this->admin(),'admin_reauth_at'=>time()])->get('/admin/module/13')->assertOk()->assertDontSee($secret);}
     public function test_legal_pages_stay_unpublished_until_actual_approved_text_exists(): void {$this->get('/privacy')->assertStatus(503);$this->withSession(['admin_id'=>$this->admin(),'admin_reauth_at'=>time()])->post('/admin/module/13',['action'=>'settings','kind'=>'legal_gate','reviewed'=>1])->assertSessionHasErrors();$this->assertDatabaseMissing('settings',['key'=>'legal_approved']);}
     public function test_zip_slip_is_rejected_before_any_file_extraction(): void {$archive=$this->zip(['../escaped.txt'=>'not allowed']);$this->expectException(\RuntimeException::class);app(SafeZip::class)->extract($archive,Storage::disk('local')->path('stage'));}
-    public function test_signed_release_is_verified_and_env_payload_is_rejected(): void {$pair=sodium_crypto_sign_keypair();$secret=sodium_crypto_sign_secretkey($pair);config(['puzzlequest.release_public_key'=>base64_encode(sodium_crypto_sign_publickey($pair))]);$php="<?php\nreturn true;\n";$manifest=Json::encode(['version'=>'1.1.1','from_version'=>app(Updates::class)->version(),'php_min'=>'8.3.0','files'=>['app/UpdateProbe.php'=>hash('sha256',$php)]]);$archive=$this->zip(['release.json'=>$manifest,'release.sig'=>base64_encode(sodium_crypto_sign_detached($manifest,$secret)),'payload/app/UpdateProbe.php'=>$php]);$verified=app(Updates::class)->verify($archive);$this->assertSame('verified',$verified['state']);$bad=Json::encode(['version'=>'1.1.1','from_version'=>app(Updates::class)->version(),'php_min'=>'8.3.0','files'=>['.env'=>hash('sha256','not allowed')]]);$badArchive=$this->zip(['release.json'=>$bad,'release.sig'=>base64_encode(sodium_crypto_sign_detached($bad,$secret)),'payload/.env'=>'not allowed']);$this->expectException(\RuntimeException::class);app(Updates::class)->verify($badArchive);}
+    public function test_updater_rejects_wrong_upgrade_path_and_reports_required_php(): void {
+        $pair=sodium_crypto_sign_keypair();
+        $secret=sodium_crypto_sign_secretkey($pair);
+        config(['puzzlequest.release_public_key'=>base64_encode(sodium_crypto_sign_publickey($pair))]);
+        $installed=app(Updates::class)->version();
+        $php="<?php\nreturn true;\n";
+        $file='app/UpdateProbe.php';
+        $makeArchive=function(array $overrides)use($installed,$php,$file,$secret): string {
+            $data=array_merge([
+                'deployment_layout'=>'cpanel_fixed_subdomain_v1',
+                'version'=>'9.0.0',
+                'from_version'=>$installed,
+                'php_min'=>'8.3.0',
+                'files'=>[$file=>hash('sha256',$php)],
+            ],$overrides);
+            $manifest=Json::encode($data);
+            return $this->zip([
+                'release.json'=>$manifest,
+                'release.sig'=>base64_encode(sodium_crypto_sign_detached($manifest,$secret)),
+                'payload/'.$file=>$php,
+            ]);
+        };
+        try {
+            app(Updates::class)->verify($makeArchive(['from_version'=>'0.0.1']));
+            $this->fail('Updater accepted a package for a different installed version');
+        }catch(\RuntimeException $e){
+            $this->assertStringContainsString('requires installed version 0.0.1',$e->getMessage());
+        }
+        try {
+            app(Updates::class)->verify($makeArchive(['version'=>$installed]));
+            $this->fail('Updater accepted a same-version reinstall');
+        }catch(\RuntimeException $e){
+            $this->assertStringContainsString('must be newer',$e->getMessage());
+        }
+        try {
+            app(Updates::class)->verify($makeArchive(['php_min'=>'99.0.0']));
+            $this->fail('Updater accepted unsupported PHP runtime');
+        }catch(\RuntimeException $e){
+            $this->assertStringContainsString('requires PHP 99.0.0',$e->getMessage());
+        }
+    }
+
+    public function test_signed_release_is_verified_and_env_payload_is_rejected(): void {$pair=sodium_crypto_sign_keypair();$secret=sodium_crypto_sign_secretkey($pair);config(['puzzlequest.release_public_key'=>base64_encode(sodium_crypto_sign_publickey($pair))]);$php="<?php\nreturn true;\n";$manifest=Json::encode(['deployment_layout'=>'cpanel_fixed_subdomain_v1','version'=>'1.1.1','from_version'=>app(Updates::class)->version(),'php_min'=>'8.3.0','files'=>['app/UpdateProbe.php'=>hash('sha256',$php)]]);$archive=$this->zip(['release.json'=>$manifest,'release.sig'=>base64_encode(sodium_crypto_sign_detached($manifest,$secret)),'payload/app/UpdateProbe.php'=>$php]);$verified=app(Updates::class)->verify($archive);$this->assertSame('verified',$verified['state']);$bad=Json::encode(['version'=>'1.1.1','from_version'=>app(Updates::class)->version(),'php_min'=>'8.3.0','files'=>['.env'=>hash('sha256','not allowed')]]);$badArchive=$this->zip(['release.json'=>$bad,'release.sig'=>base64_encode(sodium_crypto_sign_detached($bad,$secret)),'payload/.env'=>'not allowed']);$this->expectException(\RuntimeException::class);app(Updates::class)->verify($badArchive);}
     public function test_encrypted_backup_roundtrip_and_tamper_rejection(): void {$in=Storage::disk('local')->path('plain.txt');$encrypted=Storage::disk('local')->path('backup.pqb');$out=Storage::disk('local')->path('restored.txt');file_put_contents($in,str_repeat('private sample data',80000));$backups=app(Backups::class);$backups->encrypt($in,$encrypted);$backups->decrypt($encrypted,$out);$this->assertSame(hash_file('sha256',$in),hash_file('sha256',$out));$bytes=file_get_contents($encrypted);$bytes[100]=chr(ord($bytes[100])^1);file_put_contents($encrypted,$bytes);$this->expectException(\RuntimeException::class);$backups->decrypt($encrypted,Storage::disk('local')->path('tampered.txt'));}
     public function test_read_all_never_marks_a_message_arriving_after_snapshot_even_same_second(): void {$p=$this->player();$service=app(Notifications::class);$uid=$p['player']['id'];$service->inbox($uid,'old','system',['ar'=>'قديم','en'=>'Old'],['ar'=>'رسالة','en'=>'Message'],['screen'=>'inbox']);$snapshot=$this->getJson('/api/v1/inbox',$this->auth($p))->assertOk()->json('read_all_snapshot_id');$service->inbox($uid,'new','system',['ar'=>'جديد','en'=>'New'],['ar'=>'رسالة','en'=>'Message'],['screen'=>'inbox']);$this->postJson('/api/v1/inbox/read-all',['snapshot_id'=>$snapshot],$this->auth($p))->assertOk()->assertJsonPath('marked_read',1);$this->assertNull(DB::table('inbox')->where('logical_id','new')->value('read_at'));}
     public function test_export_contains_no_passwords_tokens_or_otp(): void {$p=$this->player();DB::table('users')->where('id',$p['player']['id'])->update(['is_guest'=>false,'email'=>'export@example.com','email_verified_at'=>now()]);$id=(string)Str::uuid();DB::table('exports')->insert(['id'=>$id,'user_id'=>$p['player']['id'],'created_at'=>now(),'updated_at'=>now()]);(new \App\Jobs\BuildExport($id))->handle();$e=DB::table('exports')->where('id',$id)->first();$zip=new \ZipArchive();$zip->open(Storage::disk('local')->path($e->path));$json=$zip->getFromName('personal-data.json');$zip->close();$this->assertStringNotContainsString('password',$json);$this->assertStringNotContainsString($p['access_token'],$json);$this->assertStringNotContainsString('token_hash',$json);$other=$this->player();$this->getJson('/api/v1/account/exports/'.$id.'/download',$this->auth($other))->assertNotFound();}

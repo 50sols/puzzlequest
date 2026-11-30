@@ -10,14 +10,52 @@ final class Game {
     public function unlocked(int $uid,object $level): bool {
         $world=DB::table('worlds')->where('id',$level->world_id)->first();
         if(!$level->published||!$level->active_revision_id||!$world?->published)return false;
-        $earlier=DB::table('worlds')->where('position','<',$world->position)->orderBy('position')->get();
-        foreach($earlier as$w){$required=DB::table('levels')->where('world_id',$w->id)->where('published',true)->pluck('id');if(!$w->published||$required->isEmpty()||DB::table('progress')->where('user_id',$uid)->whereIn('level_id',$required)->count()!==$required->count())return false;}
-        return !$level->previous_level_id||DB::table('progress')->where('user_id',$uid)->where('level_id',$level->previous_level_id)->where('best_stars','>=',1)->exists();
+        // Published worlds are independent choices, not a single linear
+        // campaign. World position is display ordering only.
+        if(!$level->previous_level_id)return true;
+        $previous=DB::table('levels')->where('id',$level->previous_level_id)->first();
+        if(!$previous)return false; // Do not silently unlock broken stage links.
+        // Legacy imports may point the FIRST stage at a level in a different
+        // world. That must never create a cross-world unlock requirement.
+        if($previous->world_id!==$level->world_id)return (int)$level->position===1;
+        // Within the selected world, keep existing one-star stage progression.
+        return DB::table('progress')->where('user_id',$uid)
+            ->where('level_id',$previous->id)->where('best_stars','>=',1)->exists();
     }
     public function catalog(?int $uid): array {
-        $worlds=DB::table('worlds')->orderBy('position')->get()->map(fn($w)=>['id'=>$w->id,'title'=>Json::read($w->title),'published'=>(bool)$w->published]);
-        $levels=[];foreach(DB::table('levels')->where('published',true)->orderBy('world_id')->orderBy('position')->get()as$l){$rev=DB::table('content_revisions')->where('id',$l->active_revision_id)->first();if(!$rev)continue;$v=Json::read($rev->payload);$hashes=$v['hashes'];$files=[];foreach($hashes as$f=>$hash)$files[$f]=['url'=>url($v['asset_prefix'].'/'.$f),'sha256'=>$hash];$levels[]=['id'=>$l->id,'world_id'=>$l->world_id,'display_code'=>$l->display_code,'position'=>$l->position,'title'=>Json::read($l->title),'revision'=>$rev->revision,'revision_id'=>$rev->id,'piece_count'=>$v['piece_count'],'level_time_limit_seconds'=>$v['level_time_limit_seconds'],'three_star_seconds'=>$v['three_star_seconds'],'two_star_seconds'=>$v['two_star_seconds'],'schema_version'=>1,'assets'=>$files,'unlocked'=>$uid?$this->unlocked($uid,$l):false];}
-        $catalog=['schema_version'=>1,'worlds'=>$worlds,'levels'=>$levels,'generated_at'=>now()->toIso8601String(),'studio_content'=>app(\App\Services\StudioDocuments::class)->publicCatalog()['items']];
+        $displayOrder=app(WorldDisplayOrder::class);
+        $hasCustomWorldOrder=$displayOrder->savedIds()!==[];
+        $publishedRank=0;
+        $worlds=$displayOrder->sorted(DB::table('worlds')->orderBy('position')->get())
+            ->map(function($w)use($hasCustomWorldOrder,&$publishedRank){
+            // Older Flutter builds sort by "position". Return a presentation
+            // rank once an explicit reorder exists, never modify DB/ZIP codes.
+            $rank=$w->published?++$publishedRank:null;
+            $clientPosition=$hasCustomWorldOrder
+                ?($w->published?$rank:100000+(int)$w->position)
+                :(int)$w->position;
+            // World metadata can launch before its first puzzle ZIP. Public
+            // metadata is informative only: never implies a playable stage.
+            $first=DB::table('levels')->where('world_id',$w->id)
+                ->where('position',1)->first();
+            $playableCount=DB::table('levels')->where('world_id',$w->id)
+                ->where('published',true)->whereNotNull('active_revision_id')->count();
+            return [
+                'id'=>$w->id,'title'=>Json::read($w->title),
+                'position'=>$clientPosition,'canonical_position'=>(int)$w->position,
+                'published'=>(bool)$w->published,
+                'playable_level_count'=>$w->published?$playableCount:0,
+                'first_level'=>$w->published&&$first?[
+                    'id'=>$first->id,'display_code'=>$first->display_code,
+                    'title'=>Json::read($first->title),
+                    'playable'=>(bool)$first->published&&(bool)$first->active_revision_id,
+                ]:null,
+            ];
+        });
+        $levels=[];foreach(DB::table('levels')->where('published',true)->orderBy('world_id')->orderBy('position')->get()as$l){$rev=DB::table('content_revisions')->where('id',$l->active_revision_id)->first();if(!$rev)continue;$v=Json::read($rev->payload);$hashes=$v['hashes'];$files=[];foreach($hashes as$f=>$hash)$files[$f]=['url'=>secure_url('api/v1/content/'.$l->id.'/'.$rev->revision.'/'.$f),'sha256'=>$hash];$levels[]=['id'=>$l->id,'world_id'=>$l->world_id,'display_code'=>$l->display_code,'position'=>$l->position,'title'=>Json::read($l->title),'revision'=>$rev->revision,'revision_id'=>$rev->id,'piece_count'=>$v['piece_count'],'level_time_limit_seconds'=>$v['level_time_limit_seconds'],'three_star_seconds'=>$v['three_star_seconds'],'two_star_seconds'=>$v['two_star_seconds'],'schema_version'=>1,'assets'=>$files,'unlocked'=>$uid?$this->unlocked($uid,$l):false];}
+        $studio=app(\App\Services\StudioDocuments::class)->publicCatalog();
+        $catalog=['schema_version'=>1,'worlds'=>$worlds,'levels'=>$levels,'generated_at'=>now()->toIso8601String(),
+            'studio_content'=>$studio['items'],'studio_assets'=>$studio['assets']];
         $bytes=Json::encode($catalog);$key=config('puzzlequest.catalog_signing_key');
         return ['catalog'=>$catalog,'canonical_base64'=>base64_encode($bytes),'sha256'=>hash('sha256',$bytes),'signature'=>$key?base64_encode(sodium_crypto_sign_detached($bytes,base64_decode($key))):null,'signature_algorithm'=>$key?'Ed25519':null,'public_key'=>$key?base64_encode(sodium_crypto_sign_publickey_from_secretkey(base64_decode($key))):null];
     }
@@ -30,7 +68,14 @@ final class Game {
     public function owned(int $uid,string $id): object { $a=DB::table('attempts')->where('id',$id)->where('user_id',$uid)->lockForUpdate()->first();if(!$a)Json::fail('attempt_not_found',404);return $a; }
     public function elapsed(object $a): int { return (int)$a->elapsed_ms+($a->active_since?(int)max(0,CarbonImmutable::parse($a->active_since)->diffInMilliseconds(now())):0); }
     public function view(int $uid,string $id): array {
-        $a=$this->owned($uid,$id);$v=Json::read($a->snapshot);$elapsed=$this->elapsed($a);return ['id'=>$a->id,'level_id'=>$a->level_id,'revision_id'=>$a->revision_id,'state'=>($a->state==='playing'&&$elapsed>=$v['level_time_limit_seconds']*1000)?'timed_out':$a->state,'offline'=>(bool)$a->offline,'placed_piece_ids'=>Json::read($a->placed),'elapsed_ms'=>$elapsed,'remaining_ms'=>max(0,$v['level_time_limit_seconds']*1000-$elapsed),'hints_used'=>$a->hints_used,'shuffles_used'=>$a->shuffles_used,'full_image_uses'=>$a->full_images_used,'rating'=>$a->rating,'score'=>$a->score,'rank_verified'=>(bool)$a->rank_verified,'ticket_expires_at'=>$a->ticket_expires_at,'wallet'=>$this->wallet->balance($uid)];
+        $a=$this->owned($uid,$id);$v=Json::read($a->snapshot);$elapsed=$this->elapsed($a);
+        $coins=0;$bonusClaimed=false;
+        if($a->state==='completed'){
+            $first=DB::table('ledger')->where('user_id',$uid)->where('reference','first:'.$a->level_id)->first();
+            $coins=$first&&(Json::read($first->metadata)['attempt_id']??null)===$id?500:0;
+            $bonusClaimed=DB::table('reward_requests')->where('attempt_id',$id)->where('type','bonus_coins')->where('state','granted')->exists();
+        }
+        return ['id'=>$a->id,'level_id'=>$a->level_id,'revision_id'=>$a->revision_id,'state'=>($a->state==='playing'&&$elapsed>=$v['level_time_limit_seconds']*1000)?'timed_out':$a->state,'offline'=>(bool)$a->offline,'placed_piece_ids'=>Json::read($a->placed),'elapsed_ms'=>$elapsed,'remaining_ms'=>max(0,$v['level_time_limit_seconds']*1000-$elapsed),'hints_used'=>$a->hints_used,'shuffles_used'=>$a->shuffles_used,'full_image_uses'=>$a->full_images_used,'rating'=>$a->rating,'score'=>$a->score,'coins_awarded'=>$coins,'bonus_coins_claimed'=>$bonusClaimed,'rank_verified'=>(bool)$a->rank_verified,'ticket_expires_at'=>$a->ticket_expires_at,'wallet'=>$this->wallet->balance($uid)];
     }
     public function clock(int $uid,string $id,string $action): array {
         $a=$this->owned($uid,$id);if($a->offline||!in_array($a->state,['playing','paused','ad_playing'],true))Json::fail('invalid_attempt_state',409);
@@ -72,18 +117,20 @@ final class Game {
         $this->wallet->change($uid,'first:'.$a->level_id,['coins'=>500],['attempt_id'=>$id]);
         $this->awardBadges($uid);
     }
-    public function assist(int $uid,string $id,string $type,bool $buy,string $operation): array {
+    public function assist(int $uid,string $id,string $type,bool $buy,string $operation,?string $pieceId=null): array {
         $a=$this->owned($uid,$id);$v=Json::read($a->snapshot);if($a->offline||!in_array($a->state,['playing','paused'],true)||$this->elapsed($a)>=$v['level_time_limit_seconds']*1000)Json::fail('attempt_not_eligible',409);
         $remaining=array_values(array_diff(array_column($v['manifest']['pieces'],'id'),Json::read($a->placed)));
         if($type==='shuffle'&&count($remaining)<2)Json::fail('not_enough_unplaced_pieces',409);
         if($type==='hint'&&!$remaining)Json::fail('no_unplaced_piece',409);
+        if($type==='hint'&&($pieceId===null||!in_array($pieceId,$remaining,true)))
+            Json::fail('hint_piece_must_be_selected_and_unplaced',422);
         if($type==='shuffle'){
             if($a->state!=='paused')Json::fail('shuffle_requires_pause',409);
             $price=(int)collect(config('puzzlequest.rules.store.offers'))->firstWhere('id','shuffle_pack')['price_coins'];
             $balance=$this->wallet->balance($uid);if($balance['shuffle_uses']>0)$this->wallet->change($uid,'shuffle:'.$operation,['shuffle_uses'=>-1]);elseif($buy)$this->wallet->change($uid,'shuffle-buy:'.$operation,['coins'=>-$price]);else Json::fail('shuffle_confirmation_required',409,['price_coins'=>$price]);
             shuffle($remaining);DB::table('attempts')->where('id',$id)->increment('shuffles_used');return ['tray_order'=>$remaining,'wallet'=>$this->wallet->balance($uid)];
         }
-        if($type==='hint'){$this->wallet->change($uid,'hint:'.$operation,['hints'=>-1]);DB::table('attempts')->where('id',$id)->increment('hints_used');$piece=collect($v['manifest']['pieces'])->firstWhere('id',$remaining[0]);return ['piece_id'=>$piece['id'],'target_anchor'=>$piece['snap_anchor_px'],'wallet'=>$this->wallet->balance($uid)];}
+        if($type==='hint'){$this->wallet->change($uid,'hint:'.$operation,['hints'=>-1]);DB::table('attempts')->where('id',$id)->increment('hints_used');$piece=collect($v['manifest']['pieces'])->firstWhere('id',$pieceId);return ['piece_id'=>$piece['id'],'target_anchor'=>$piece['snap_anchor_px'],'wallet'=>$this->wallet->balance($uid)];}
         Json::fail('unsupported_assistance');
     }
     public function reserve(int $uid,string $attempt,string $resource,int $quantity): array {

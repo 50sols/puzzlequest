@@ -7,7 +7,7 @@ void main() {
   test('PuzzleQuest Flutter entrypoint uses the approved application root', () {
     final session = PuzzleSession();
     final app = PuzzleQuestApp(session: session);
-    expect(app, isA<StatelessWidget>());
+    expect(app, isA<StatefulWidget>());
     expect(app.session, same(session));
     session.dispose();
   });

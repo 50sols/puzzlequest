@@ -6,7 +6,21 @@ use App\Http\Controllers\AdminController;
 Route::get('/',fn()=>redirect('/admin'));
 Route::get('/health',function(){try{DB::select('SELECT 1');$ready=is_file(storage_path('installed.lock'));return response()->json(['application'=>$ready?'ready':'not_installed','database'=>'reachable','version'=>app(\App\Services\Updates::class)->version()],$ready?200:503);}catch(\Throwable $e){return response()->json(['application'=>'unavailable'],503);}});
 Route::get('/admin/login',[AdminController::class,'login']);Route::post('/admin/login',[AdminController::class,'authenticate'])->middleware('throttle:admin-login');
-Route::middleware('administrator')->group(function(){Route::get('/admin',[AdminController::class,'page']);Route::get('/admin/module/{module}',[AdminController::class,'page'])->whereNumber('module');Route::post('/admin/module/{module}',[AdminController::class,'action'])->whereNumber('module');Route::post('/admin/logout',[AdminController::class,'logout']);Route::post('/admin/reauth',[AdminController::class,'reauth'])->middleware('throttle:admin-login');Route::get('/admin/backups/{name}',[AdminController::class,'downloadBackup']);Route::get('/admin/support/{id}/image',[AdminController::class,'supportImage']);});
+Route::middleware('administrator')->group(function(){Route::get('/admin',[AdminController::class,'page']);Route::get('/admin/module/{module}',[AdminController::class,'page'])->whereNumber('module');Route::post('/admin/module/{module}',[AdminController::class,'action'])->whereNumber('module');Route::get('/admin/visual-studio',[\App\Http\Controllers\VisualStudioController::class,'index']);
+Route::get('/admin/visual-studio/bulk',[\App\Http\Controllers\WorldBulkController::class,'index']);
+Route::get('/admin/visual-studio/bulk/template',[\App\Http\Controllers\WorldBulkController::class,'template']);
+Route::get('/admin/visual-studio/bulk/prompt',[\App\Http\Controllers\WorldBulkController::class,'prompt']);
+Route::post('/admin/visual-studio/bulk',[\App\Http\Controllers\WorldBulkController::class,'upload'])->middleware('throttle:world-bulk');
+Route::get('/admin/visual-studio/bulk/jobs/current',[\App\Http\Controllers\WorldBulkController::class,'current']);
+Route::post('/admin/visual-studio/bulk/jobs/begin',[\App\Http\Controllers\WorldBulkController::class,'begin'])->middleware('throttle:world-bulk-begin');
+Route::post('/admin/visual-studio/bulk/jobs/{id}/advance',[\App\Http\Controllers\WorldBulkController::class,'advance'])->whereUuid('id')->middleware('throttle:world-bulk-step');
+Route::post('/admin/visual-studio',[\App\Http\Controllers\VisualStudioController::class,'action']);
+Route::get('/admin/visual-studio/media/{id}',[\App\Http\Controllers\VisualStudioController::class,'media'])->whereUuid('id');
+Route::get('/admin/visual-studio/bundled',[\App\Http\Controllers\VisualStudioController::class,'bundledPreview']);
+Route::get('/admin/visual-studio/master/{id}',[\App\Http\Controllers\VisualStudioController::class,'master'])->whereUuid('id');
+Route::get('/admin/visual-studio/revision-assets/{id}',[\App\Http\Controllers\VisualStudioController::class,'revisionAssets'])->whereUuid('id');
+Route::get('/admin/visual-studio/piece/{id}/{file}',[\App\Http\Controllers\VisualStudioController::class,'piece'])->whereUuid('id')->where('file','.*');
+Route::post('/admin/push-test',[\App\Http\Controllers\AdminPushTestController::class,'send'])->middleware('throttle:admin-push-test');Route::post('/admin/logout',[AdminController::class,'logout']);Route::post('/admin/reauth',[AdminController::class,'reauth'])->middleware('throttle:admin-login');Route::get('/admin/backups/{name}',[AdminController::class,'downloadBackup']);Route::get('/admin/support/{id}/image',[AdminController::class,'supportImage']);});
 foreach(['privacy','terms','delete-account','help']as$slug)Route::get('/'.$slug,function(Request $r)use($slug){$locale=$r->query('lang','ar');abort_unless(in_array($locale,['ar','en'],true),404);$doc=DB::table('legal_documents')->where('slug',$slug)->where('locale',$locale)->where('approved',true)->whereNotNull('published_at')->first();return response()->view('legal',['document'=>$doc,'slug'=>$slug,'locale'=>$locale],$doc?200:503);});
 
 // Owner-only desktop pairing. Session CSRF + fresh admin reauthentication required.

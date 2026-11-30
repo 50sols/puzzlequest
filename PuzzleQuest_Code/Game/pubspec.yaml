@@ -1,7 +1,7 @@
 name: puzzlequest_game
 description: PuzzleQuest Flutter + Flame mobile client matching the approved 40-screen design handoff.
 publish_to: none
-version: 1.2.0+5
+version: 1.2.1+6
 environment:
   sdk: '>=3.10.0 <4.0.0'
 dependencies:
@@ -15,6 +15,7 @@ dependencies:
   crypto: ^3.0.6
   uuid: ^4.5.1
   image_picker: ^1.2.1
+  flutter_svg: ^2.2.3
   share_plus: ^13.3.1
   intl: ^0.20.2
   google_sign_in: ^7.2.0
@@ -40,6 +41,7 @@ flutter:
     - assets/design/art/characters/
     - assets/design/art/characters/avatars/
     - assets/design/art/rewards/
+    - assets/design/art/shop/
     - assets/design/art/worlds/
     - assets/design/ui/icons/
     - assets/design/ui/progress/
@@ -55,6 +57,7 @@ flutter:
     - assets/puzzles/level_005_autumn_tree/
     - assets/puzzles/level_005_autumn_tree/100_pieces/
     - assets/config/
+    - assets/sounds/
   fonts:
     - family: Tajawal
       fonts:

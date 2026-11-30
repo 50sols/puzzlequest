@@ -1,0 +1,24 @@
+{
+  "from_version": "1.0.20",
+  "version": "1.0.22",
+  "php_min": "8.3.0",
+  "deployment_layout": "cpanel_fixed_subdomain_v1",
+  "files": [
+    "app/Http/Controllers/VisualStudioController.php",
+    "app/Services/Game.php",
+    "app/Services/WorldBulkImport.php",
+    "app/Services/WorldDisplayOrder.php",
+    "config/puzzlequest.php",
+    "public/visual-studio.css",
+    "public/visual-studio.js",
+    "public/world-bulk.js",
+    "resources/product/world-bulk-chatgpt-prompt.md",
+    "resources/views/admin/visual-studio.blade.php",
+    "resources/views/admin/world-bulk.blade.php"
+  ],
+  "notes": "v1.0.20 → v1.0.22: combined v1.0.21 bulk import occupied-position safe allocation plus owner-only drag-and-drop ordering for published worlds. Persist display order in protected settings without changing canonical world.position, immutable level IDs/codes, user progress or published puzzle art. Existing Flutter builds receive presentation ranks through the existing world position catalog field, while canonical_position is preserved as an additional field. No migrations or Composer dependency changes.",
+  "supported_from_versions": [
+    "1.0.20",
+    "1.0.21"
+  ]
+}

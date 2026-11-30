@@ -9,6 +9,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/api.dart';
 import '../core/ads_service.dart';
+import '../core/ad_policy.dart';
+import '../core/push_service.dart';
+import '../widgets/app_footer_banner.dart';
 import '../core/models.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
@@ -18,7 +21,17 @@ import '../widgets/verified_level_image.dart';
 import '../widgets/waterfall_motion.dart';
 import '../widgets/reward_shine.dart';
 import '../widgets/game_art_button.dart';
+import '../widgets/level_tile_lighting.dart';
+import '../widgets/mission_claim_button.dart';
+import '../widgets/world_card_lighting.dart';
+import '../widgets/avatar_picker.dart';
+import '../widgets/published_village_scene.dart';
+import '../widgets/world_progress.dart';
+import '../widgets/world_image_reveal.dart';
 import '../game/gameplay.dart';
+import '../core/content.dart';
+import '../core/studio_artwork.dart';
+import 'dart:typed_data';
 
 const _screenTitles=<int, List<String>>{
   1:['شاشة البداية','Splash'],2:['قريتي','My Village'],3:['العوالم','Worlds'],
@@ -48,17 +61,65 @@ class ScreenPage extends StatefulWidget {
   @override State<ScreenPage> createState()=>_ScreenPageState();
 }
 class _ScreenPageState extends State<ScreenPage> {
+  final StudioArtworkStore _shopArtStore=StudioArtworkStore();
+  final Map<String,Future<File?>> _shopArtLoads={};
   bool _completionPending = false;
+  bool _bonusCoinsClaimed = false;
+  LevelSpec? _pinnedGameplayLevel;
+  bool? _pinnedPracticeMode;
   int _levelPage = 0;
   int _tutorialStep = 0;
   bool _showEvents = false;
   bool _showBadges = false;
+  int _homeWorldIndex=0;
+  late final PageController _homeScenePages;
+  late final PageController _homeCollectionPages;
+  late final PageController _collectionWorldPages;
   String? _selectedBuilding;
   final _gameplayKey = GlobalKey<PuzzleGameplayState>();
   PuzzleSession get s=>widget.session;
   int get id=>widget.id;
+  int _seenRecoveryEpoch=0;
+  int _seenCatalogEpoch=0;
+  @override void didUpdateWidget(covariant ScreenPage oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(!identical(oldWidget.session,widget.session)){
+      oldWidget.session.removeListener(_onRecoveredSession);
+      _seenRecoveryEpoch=widget.session.recoveryEpoch;
+      _seenCatalogEpoch=widget.session.catalogEpoch;
+      widget.session.addListener(_onRecoveredSession);
+      _queries.clear();
+    }
+  }
+  void _onRecoveredSession(){
+    if(!mounted)return;
+    final recovered=widget.session.recoveryEpoch!=_seenRecoveryEpoch;
+    final catalogUpdated=widget.session.catalogEpoch!=_seenCatalogEpoch;
+    if(!recovered&&!catalogUpdated)return;
+    _seenRecoveryEpoch=widget.session.recoveryEpoch;
+    _seenCatalogEpoch=widget.session.catalogEpoch;
+    if(catalogUpdated){
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if(!mounted)return;
+        final index=_homeWorldIds().indexOf(s.selectedWorldId);
+        if(index<0)return;
+        _homeWorldIndex=index;
+        for(final controller in [_homeScenePages,_homeCollectionPages,_collectionWorldPages]){
+          if(controller.hasClients)controller.jumpToPage(index);
+        }
+      });
+    }
+    // Already visible worlds and village imagery react to newly published
+    // server revisions. Only recovery invalidates personal-data queries.
+    setState((){
+      if(recovered)_queries.clear();
+    });
+  }
   Future<void> _navigate(int target,[Map<String,dynamic> extra=const {}]) async {
-    if (target == 5 && s.authenticated) {
+    // Pull newly approved worlds/scenes when opening the hub or returning home.
+    // Previously only entering a puzzle refreshed the dynamic catalogue.
+    if ((target == 2 || target == 3 || target == 5) &&
+        s.authenticated && !s.offline) {
       try { await s.refreshCatalog(); } catch (_) {}
       if (!mounted) return;
     }
@@ -71,8 +132,16 @@ class _ScreenPageState extends State<ScreenPage> {
       }
     });
   }
-  void _home() => Navigator.of(context).pushAndRemoveUntil(
-    MaterialPageRoute(builder:(_)=>ScreenPage(session:s,id:2)),(_)=>false);
+  void _home() {
+    final session=s;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder:(_)=>ScreenPage(session:session,id:2)),
+      (_)=>false);
+    // A fresh catalog can change the village image without a new APK.
+    if(session.authenticated&&!session.offline){
+      unawaited(session.refreshCatalog().catchError((Object _) {}));
+    }
+  }
   bool _handlingAction=false;
   Future<void> _perform(Future<void> Function() body, {int? next}) async {
     if(_handlingAction)return; // UI double taps must not double-spend.
@@ -86,7 +155,18 @@ class _ScreenPageState extends State<ScreenPage> {
   String _errorText(Object e) {
     if(e is ApiException){if(e.status==0)return s.tr('لا يوجد اتصال بالخادم. حاول لاحقًا.','Cannot connect to server. Try again.');
       if(e.status==401)return s.tr('بيانات الدخول غير صحيحة','Invalid credentials');
-      if(e.status==503)return s.tr('الخدمة غير مهيأة بعد، راجع إعدادات الخادم','Service not configured on server');
+      if(e.status==503)return s.tr('الخادم غير متاح الآن. استمر في اللعب المحلي.','Server unavailable. Continue offline practice.');
+      switch(e.message){
+        case 'email_unavailable_use_login_or_recovery':
+          return s.tr('البريد مسجل بالفعل. استخدم تسجيل الدخول أو استعادة كلمة المرور.',
+            'Email already registered. Sign in or recover your password.');
+        case 'weak_password':case 'compromised_password':
+          return s.tr('اختر كلمة مرور أقوى وغير مكشوفة من قبل.','Choose a stronger, uncompromised password.');
+        case 'password_safety_service_unavailable':
+          return s.tr('فحص أمان كلمة المرور غير متاح الآن. حاول لاحقًا.','Password safety check unavailable. Retry later.');
+        case 'invalid_guest_session':
+          return s.tr('انتهت جلسة الضيف. أعد الدخول.','Guest session expired. Sign in again.');
+      }
       switch (e.message) {
         case 'building_goal_not_met':
           return s.tr('أكمل المرحلة المطلوبة والمذكورة تحت المبنى، وبعدها جرّب الترميم مرة تانية.',
@@ -113,13 +193,15 @@ class _ScreenPageState extends State<ScreenPage> {
             constraints: const BoxConstraints(maxWidth: 560),
             child: Column(children: [
               Expanded(child: _homeScreen()),
+              if(_bannerAllowed) AppFooterBanner(
+                key:ValueKey(PuzzleAdPolicy.instance.unit('banner'))),
 
             ]),
           ));
         }),
       ));
     }
-    final hasBottomNav=id == 11;
+    final hasBottomNav=id == 11 || id == 8;
     return Scaffold(
       body:PQBackdrop(bright:[2,3,4].contains(id),child:SafeArea(child:Column(children:[
         if (const [3, 4, 5, 8, 9, 10, 11, 33].contains(id))
@@ -135,9 +217,17 @@ class _ScreenPageState extends State<ScreenPage> {
         ),
         Expanded(child:_body()),
         if(hasBottomNav)_bottomNavigation(),
+        if(_bannerAllowed) AppFooterBanner(
+          key:ValueKey(PuzzleAdPolicy.instance.unit('banner'))),
       ]))),
     );
   }
+  // The ad is placed BELOW the page footer, never on puzzle gameplay,
+  // overlays, confirmation dialogs or the completion result.
+  bool get _bannerAllowed => const [2,3,4,8,9,11].contains(id) &&
+    !s.offline && PuzzleAdPolicy.instance.bannerEnabled &&
+    PuzzleAdPolicy.instance.unit('banner')!=null;
+
   Widget _villageHomeButton() => IconButton(
     tooltip: s.tr('العودة إلى قريتي', 'Back to My Village'),
     constraints: const BoxConstraints.tightFor(width: 80, height: 48),
@@ -181,11 +271,27 @@ class _ScreenPageState extends State<ScreenPage> {
       _nav(Icons.storefront,11,s.tr('المتجر','Shop')),
     ]),
   ));
-  Widget _nav(IconData icon,int target,String label)=>InkWell(
-    onTap:()=>target==id?null:_navigate(target),child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
-      Icon(icon,color:target==id?PQColors.gold:PQColors.white,size:24),
-      Text(label,style:TextStyle(fontSize:10,color:target==id?PQColors.gold:PQColors.white)),
-    ]));
+  /// Navigation art uses actual bundled imagery, including the shop footer.
+  Widget _nav(IconData icon,int target,String label){
+    final art=switch(target){
+      2=>'assets/design/art/worlds/green_valley.png',
+      3=>'assets/design/art/worlds/floating_island.png',
+      8=>'assets/design/art/rewards/puzzle_piece.png',
+      9=>'assets/design/art/worlds/green_valley_puzzle_thumb.png',
+      11=>'assets/design/art/rewards/coins_stack.png',
+      _=>'assets/design/art/rewards/treasure_chest.png',
+    };
+    return Expanded(child:InkWell(
+      onTap:target==id?null:()=>_navigate(target),
+      child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
+        Image.asset(art,width:33,height:33,fit:BoxFit.contain,
+          excludeFromSemantics:true),
+        FittedBox(fit:BoxFit.scaleDown,child:Text(label,maxLines:1,
+          style:TextStyle(fontSize:10,
+            color:target==id?PQColors.gold:PQColors.white))),
+      ]),
+    ));
+  }
   Widget _body(){switch(id){
     case 1:return _splash(); case 2:return _homeScreen();case 3:return _worlds();
     case 4:return _levels();case 5:return _levelPreview();case 6:return _play();case 7:return _complete();
@@ -206,6 +312,7 @@ class _ScreenPageState extends State<ScreenPage> {
   Widget _stack(List<Widget> children)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children);
   Widget _splash() => LayoutBuilder(builder: (context, bounds) {
     final scale = math.min(1.0, math.min(bounds.maxWidth / 390, bounds.maxHeight / 844));
+    final displayedProgress=s.ready?1.0:s.startupProgress;
     return Center(child: SizedBox(width: 390 * scale, height: 844 * scale,
       child: Stack(children: [
         Positioned(left: 48 * scale, top: 160 * scale,
@@ -219,11 +326,29 @@ class _ScreenPageState extends State<ScreenPage> {
           child: Container(decoration: _splashPanel(),
             padding: EdgeInsets.symmetric(horizontal: 8 * scale),
             child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Text(s.tr('جارٍ التحميل…', 'Loading…'),
-              style: TextStyle(fontSize: 12 * scale)),
-            const SizedBox(height: 8),
-            if (!s.reduceMotion && !MediaQuery.disableAnimationsOf(context))
-              const LinearProgressIndicator(color: PQColors.gold),
+            Row(children:[
+              Expanded(child:Text(s.tr('جارٍ التحميل…', 'Loading…'),
+                maxLines:1,style:TextStyle(fontSize:12*scale))),
+              Text('${(displayedProgress*100).round()}%',
+                key:const ValueKey('splash-loading-percent'),
+                textDirection:TextDirection.ltr,
+                style:TextStyle(fontSize:12*scale,fontWeight:FontWeight.bold)),
+            ]),
+            SizedBox(height:4*scale),
+            Semantics(
+              label:s.tr('تقدم تحميل التطبيق','App startup progress'),
+              value:'${(displayedProgress*100).round()}%',
+              child:ClipRRect(borderRadius:BorderRadius.circular(8),
+                child:TweenAnimationBuilder<double>(
+                  tween:Tween<double>(begin:0,end:displayedProgress),
+                  duration:s.reduceMotion || MediaQuery.disableAnimationsOf(context)
+                    ?Duration.zero:const Duration(milliseconds:180),
+                  builder:(context,value,_)=>LinearProgressIndicator(
+                    key:const ValueKey('splash-loading-progress'),
+                    value:value,minHeight:7*scale,color:PQColors.gold,
+                    backgroundColor:PQColors.background),
+                )),
+            ),
           ]))),
       ]),
     ));
@@ -263,74 +388,238 @@ class _ScreenPageState extends State<ScreenPage> {
       PQAction(label: s.tr('تسجيل الدخول', 'Sign In'), outlined: true, onPressed: () => _navigate(19)),
       const SizedBox(height: 8),
       TextButton(onPressed: () => _navigate(24), child: Text(s.tr('العب كضيف', 'Play as Guest'))),
+
       TextButton(onPressed: () => _navigate(40), child: Text(s.tr('خيارات الخصوصية', 'Privacy options'))),
       TextButton(onPressed: () => s.setLanguage(!s.arabic), child: Text(s.arabic ? 'English' : 'العربية')),
     ]),
   ], welcome: true);
-  Widget _homeScreen()=>LayoutBuilder(builder:(context,constraints){
-    final viewportHeight = constraints.maxHeight;
-    final scale = (viewportHeight / 844).clamp(.68, 1.0).toDouble();
-    final gap = 6 * scale;
-    return Column(children: [
-      Expanded(child: LayoutBuilder(builder: (context, body) {
-        final fixedHeight = 188 * scale + (s.offline ? 30 : 0);
-        final sceneHeight = math.max(120.0, body.maxHeight - fixedHeight);
-        return SingleChildScrollView(padding: EdgeInsets.fromLTRB(16, 8 * scale, 16, 0),
-      child:Column(children:[
-        _homeHeader(scale), SizedBox(height: gap),
-        _villageProgress(scale), SizedBox(height: gap),
-        SizedBox(height: sceneHeight, child: OverflowBox(
-          minWidth: constraints.maxWidth, maxWidth: constraints.maxWidth,
-          child: _villageScene(sceneHeight))),
-        SizedBox(height:gap),
-        if(s.offline)Padding(padding:const EdgeInsets.only(top:8),
-          child:Text(s.tr('تعمل في وضع محدود دون اتصال','Limited offline mode'),
-            style:const TextStyle(color:PQColors.muted,fontSize:12))),
-      ]),
+  List<String> _homeWorldIds(){
+    final ordered=s.worlds.map(obj)
+      .where((w)=>w['published']==true && w['id'] is String).toList()
+      ..sort((a,b)=>number(a['position']).compareTo(number(b['position'])));
+    return ordered.isEmpty
+      ?<String>['green_valley']
+      :ordered.map((w)=>w['id'] as String).toList();
+  }
+
+  String _homeWorldTitle(String id){
+    for(final raw in s.worlds) {
+      final w=obj(raw);
+      if(w['id']==id) {
+        final title=localized(w['title'],s.arabic);
+        if(title.trim().isNotEmpty)return title;
+      }
+    }
+    return switch(id) {
+      'green_valley'=>s.tr('الوادي الأخضر','Green Valley'),
+      'snow_land'=>s.tr('أرض الثلج','Snow Land'),
+      'desert_ruins'=>s.tr('أطلال الصحراء','Desert Ruins'),
+      _=>id.replaceAll('_',' '),
+    };
+  }
+
+  WorldProgress _progressFor(String id,Map<String,dynamic> data)=>
+    WorldProgress.forWorld(s.levels,id,_completedLevelsFor(data),
+      confirmed:s.authenticated && data['pictures'] is List);
+
+  Future<void> _openHomeWorldLevels(String worldId) async {
+    await s.chooseWorld(worldId);
+    if(!mounted)return;
+    await _navigate(4,{'world':worldId});
+  }
+
+  Future<void> _downloadWorldContent(String worldId) async {
+    await s.worldDownloads.start(worldId,s.levels);
+    if(!mounted)return;
+    final state=s.worldDownloads.stateFor(worldId);
+    if(state.error!=null){
+      final message=state.error=='another_world_in_progress'
+        ?s.tr('فيه عالم آخر بيتحمّل دلوقتي. جرّب بعد اكتماله.',
+          'Another world is downloading. Retry when it finishes.')
+        :state.error=='no_published_levels'
+          ?s.tr('مفيش مراحل منشورة متاحة للتحميل بعد.',
+            'No published stages are available for download yet.')
+          :s.tr('التحميل اتوقف. الملفات السليمة محفوظة، ويمكن إعادة المحاولة.',
+            'Download interrupted. Verified files are cached; retry when connected.');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));
+    }
+  }
+
+  void _onHomeSlide(int index,{required bool fromPicture}){
+    final ids=_homeWorldIds();
+    if(index<0||index>=ids.length||index==_homeWorldIndex)return;
+    setState(()=>_homeWorldIndex=index);
+    unawaited(s.chooseWorld(ids[index]));
+    final other=fromPicture?_homeCollectionPages:_homeScenePages;
+    if(other.hasClients)unawaited(other.animateToPage(index,
+      duration:const Duration(milliseconds:240),curve:Curves.easeOutCubic));
+  }
+
+  Widget _worldDownloadIcon(String id,double scale)=>AnimatedBuilder(
+    animation:s.worldDownloads,
+    builder:(context,_) {
+      final state=s.worldDownloads.stateFor(id);
+      if(state.running){
+        return SizedBox(width:45*scale,child:Column(
+          mainAxisAlignment:MainAxisAlignment.center,children:[
+            SizedBox(width:19*scale,height:19*scale,
+              child:CircularProgressIndicator(
+                value:state.total>0?state.done/state.total:null,
+                strokeWidth:2.4,color:PQColors.gold)),
+            Text('${state.percent}%',textDirection:TextDirection.ltr,
+              style:TextStyle(fontSize:9*scale,color:PQColors.gold)),
+          ]));
+      }
+      final complete=state.finished;
+      return IconButton(
+        key:ValueKey('download-world-$id'),
+        constraints:BoxConstraints.tightFor(width:37*scale,height:38*scale),
+        padding:EdgeInsets.zero,
+        iconSize:23*scale,
+        tooltip:complete
+          ?s.tr('بازل العالم محفوظة للجهاز','World puzzles saved on device')
+          :state.error!=null
+            ?s.tr('إعادة تحميل بازل العالم','Retry world puzzle download')
+            :s.tr('تحميل بازل العالم في الخلفية','Download world puzzles while using the app'),
+        onPressed:s.offline||!s.authenticated
+          ?null:()=>unawaited(_downloadWorldContent(id)),
+        icon:Icon(complete?Icons.download_done_rounded:
+          state.error!=null?Icons.refresh_rounded:
+          Icons.download_for_offline_outlined,
+          color:complete?PQColors.gold:PQColors.white),
+      );
+    },
+  );
+
+  Widget _homeWorldStrip(List<String> ids,Map<String,dynamic> data,double scale)=>
+    SizedBox(height:54*scale,child:PageView.builder(
+      key:const ValueKey('home-collection-world-carousel'),
+      controller:_homeCollectionPages,
+      itemCount:ids.length,
+      onPageChanged:(index)=>_onHomeSlide(index,fromPicture:false),
+      itemBuilder:(context,index) {
+        final id=ids[index],progress=_progressFor(id,data);
+        return Container(
+          margin:EdgeInsets.symmetric(horizontal:12*scale,vertical:4*scale),
+          padding:EdgeInsets.symmetric(horizontal:13*scale),
+          decoration:BoxDecoration(
+            color:PQColors.surface.withValues(alpha:.95),
+            borderRadius:BorderRadius.circular(14),
+            border:Border.all(color:PQColors.gold.withValues(alpha:.55))),
+          child:Row(children:[
+            Expanded(child:Text(s.tr('المجموعة','Collection')+' · '+_homeWorldTitle(id),
+              maxLines:1,overflow:TextOverflow.ellipsis,
+              style:TextStyle(fontSize:13*scale,fontWeight:FontWeight.w700))),
+            _worldDownloadIcon(id,scale),
+            Text(progress.confirmed?'${progress.percent}%':'—',
+              textDirection:TextDirection.ltr,
+              style:TextStyle(fontSize:14*scale,color:PQColors.gold,
+                fontWeight:FontWeight.w700)),
+            if(ids.length>1)...[
+              SizedBox(width:8*scale),
+              Text('${index+1}/${ids.length}',textDirection:TextDirection.ltr,
+                style:TextStyle(fontSize:10*scale,color:PQColors.muted)),
+            ],
+          ]),
         );
-      })),
-      Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Directionality(textDirection: TextDirection.ltr, child: LayoutBuilder(
-          builder: (context, row) => SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(width: math.max(row.maxWidth, 354.0), child: Row(children: [
-          Expanded(child: _homeShortcut('assets/design/art/worlds/floating_island.png', s.tr('العوالم', 'Worlds'), 0, () => _navigate(3))),
-          const SizedBox(width: 3),
-          Expanded(child: FutureBuilder<Map<String, dynamic>>(
-            future: s.authenticated
-                ? _queries.putIfAbsent('missions', () => s.api.get('missions'))
-                : null,
-            builder: (context, snapshot) {
-              final pending = arr(snapshot.data?['missions']).map(obj)
-                  .where((mission) => mission['eligible'] == true && mission['claimed'] != true).length;
-              return _homeShortcut('assets/design/art/rewards/puzzle_piece.png', s.tr('المهام', 'Missions'), pending,
-                () => _navigate(8));
-            },
-          )),
-          const SizedBox(width:3),
-          Expanded(child:_homeShortcut('assets/design/art/worlds/hot_air_balloon.png',s.tr('الأحداث','Events'),0,
-            ()=>_navigate(8, {'events': true}))),
-          const SizedBox(width:3),
-          Expanded(child:_homeShortcut('assets/design/art/rewards/coins_stack.png',s.tr('المتجر','Shop'),0,()=>_navigate(11))),
-          const SizedBox(width: 3),
-          Expanded(child: _homeShortcut('assets/design/art/worlds/green_valley_puzzle_thumb.png', s.tr('المجموعة', 'Collection'), 0, () => _navigate(9))),
-          const SizedBox(width: 3),
-          Expanded(child: _homeShortcut('assets/ui/buttons/rank_art.png', s.tr('الترتيب', 'Rank'), 0, () => _navigate(10))),
-        ])),
-          ),
+      },
+    ));
+
+  /// The panorama and the collection strip swipe in sync; home never scrolls
+  /// vertically. The server's published world set defines selectable pages.
+  Widget _homeScreen()=>LayoutBuilder(builder:(context,space){
+    final scale=(space.maxHeight/844).clamp(.63,1.0).toDouble();
+    final ids=_homeWorldIds();
+    final active=ids[_homeWorldIndex.clamp(0,ids.length-1)];
+    final future=s.authenticated&&!s.offline
+      ?_queries.putIfAbsent('collections',()=>s.fetch('collections','collections'))
+      :null;
+    return FutureBuilder<Map<String,dynamic>>(future:future,builder:(context,snapshot){
+      final data=s.authenticated
+        ?(snapshot.data??s.cached('collections')):<String,dynamic>{};
+      return Column(children:[
+        Padding(padding:EdgeInsets.symmetric(horizontal:12*scale),child:_homeHeader(scale)),
+        SizedBox(height:5*scale),
+        Padding(padding:EdgeInsets.symmetric(horizontal:12*scale),
+          child:_villageProgress(scale,active,_progressFor(active,data))),
+        SizedBox(height:5*scale),
+        Expanded(child:LayoutBuilder(builder:(context,area)=>PageView.builder(
+          key:const ValueKey('home-world-carousel'),
+          controller:_homeScenePages,
+          itemCount:ids.length,
+          onPageChanged:(index)=>_onHomeSlide(index,fromPicture:true),
+          itemBuilder:(context,index){
+            final worldId=ids[index];
+            final progress=_progressFor(worldId,data);
+            return Semantics(
+              button:true,
+              label:_homeWorldTitle(worldId)+' · '+
+                (progress.confirmed?'${progress.percent}%':'—')+' · '+
+                s.tr('افتح المراحل','Open stages'),
+              child:InkWell(
+                key:ValueKey('home-open-world-$worldId'),
+                onTap:()=>unawaited(_openHomeWorldLevels(worldId)),
+                child:ClipRect(child:WorldImageReveal(
+                  percent:progress.percent,
+                  // A single panorama, with the confirmed portion completely lit.
+                  child:IgnorePointer(child:_villageScene(area.maxHeight,
+                    worldId:worldId))))));
+          },
         ))),
-      if (RewardedAdsService.canPreviewTestAd)
-        TextButton.icon(
-          onPressed: () => _perform(RewardedAdsService.previewTestAd),
-          icon: const Icon(Icons.ondemand_video),
-          label: Text(s.tr('اعرض إعلان تجريبي', 'Show test ad')),
-        ),
-      Padding(padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: _HomePlayShine(
-          enabled: !s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
-          child: GameArtButton(asset:'assets/ui/buttons/play_art.png',
-            label:s.tr('العب','Play'),crop:const Rect.fromLTRB(.03,.12,.97,.88),
-            sourceAspectRatio:3,onPressed:()=>_navigate(3)))),
-    ]);
+        SizedBox(height:72*scale,child:Padding(
+          padding:EdgeInsets.symmetric(horizontal:32*scale),
+          child:_HomePlayShine(
+            enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
+            child:GameArtButton(asset:'assets/ui/buttons/play_art.png',
+              label:s.tr('العب','Play'),crop:const Rect.fromLTRB(.03,.12,.97,.88),
+              sourceAspectRatio:3,onPressed:()=>_navigate(3))))),
+        _homeWorldStrip(ids,data,scale),
+        if(s.offline)Padding(padding:EdgeInsets.only(bottom:2*scale),
+          child:Text(s.tr('اللعب المحلي متاح — المكافآت تتطلب الاتصال',
+              'Local play available — rewards require internet'),
+            maxLines:1,overflow:TextOverflow.ellipsis,
+            style:TextStyle(color:PQColors.muted,fontSize:10*scale))),
+        // QA controls are explicitly tapped; do not autoplay test ads.
+        if(RewardedAdsService.canPreviewTestAd)
+          SizedBox(height:32*scale,child:Row(children:[
+            Expanded(child:TextButton.icon(
+              onPressed:()=>_perform(RewardedAdsService.previewTestAd),
+              icon:const Icon(Icons.ondemand_video,size:15),
+              label:Text(s.tr('مكافأة Test','Reward test'),maxLines:1))),
+            Expanded(child:TextButton.icon(
+              onPressed:()=>_perform(RewardedAdsService.previewTestInterstitial),
+              icon:const Icon(Icons.play_circle_outline,size:15),
+              label:Text(s.tr('فاصل Test','Interstitial test'),maxLines:1))),
+          ])),
+        SizedBox(height:72*scale,child:Padding(
+          padding:EdgeInsets.symmetric(horizontal:5*scale),
+          child:Directionality(
+            textDirection:s.arabic?TextDirection.rtl:TextDirection.ltr,
+            child:Row(children:[
+              Expanded(child:_homeShortcut('assets/design/art/worlds/floating_island.png',
+                s.tr('العوالم','Worlds'),0,()=>_navigate(3))),
+              Expanded(child:FutureBuilder<Map<String,dynamic>>(
+                future:s.authenticated&&!s.offline
+                  ?_queries.putIfAbsent('missions',()=>s.fetch('missions','missions')):null,
+                builder:(context,snapshot){
+                  final pending=arr((snapshot.data??s.cached('missions'))['missions'])
+                    .map(obj).where((m)=>m['eligible']==true&&m['claimed']!=true).length;
+                  return _homeShortcut('assets/design/art/rewards/puzzle_piece.png',
+                    s.tr('المهام','Missions'),pending,()=>_navigate(8));
+                })),
+              Expanded(child:_homeShortcut('assets/design/art/worlds/hot_air_balloon.png',
+                s.tr('الأحداث','Events'),0,()=>_navigate(8,{'events':true}))),
+              Expanded(child:_homeShortcut('assets/design/art/rewards/coins_stack.png',
+                s.tr('المتجر','Shop'),0,()=>_navigate(11))),
+              Expanded(child:_homeShortcut(
+                'assets/design/art/worlds/green_valley_puzzle_thumb.png',
+                s.tr('المجموعة','Collection'),0,()=>_navigate(9))),
+              Expanded(child:_homeShortcut('assets/ui/buttons/rank_art.png',
+                s.tr('الترتيب','Rank'),0,()=>_navigate(10))),
+            ]),
+          ))),
+      ]);
+    });
   });
   Widget _homeHeader(double scale){
     final avatar='${s.player['avatar']??''}';
@@ -340,9 +629,17 @@ class _ScreenPageState extends State<ScreenPage> {
     return SizedBox(height:64*scale,child:Directionality(textDirection:TextDirection.ltr,child:Row(children:[
       Semantics(button:true,label:s.tr('حسابي','My account'),child:InkWell(
         onTap:()=>_navigate(26),borderRadius:BorderRadius.circular(32),
-        child:ClipOval(child:Image.asset(avatarPath,width:math.max(48.0,64*scale),height:math.max(48.0,64*scale),fit:BoxFit.cover,
-          errorBuilder:(context,error,stack)=>Image.asset(
-            'assets/design/art/characters/hero_avatar.png',width:math.max(48.0,64*scale),height:math.max(48.0,64*scale),fit:BoxFit.cover))),
+        child:Container(
+          padding:const EdgeInsets.all(3),
+          decoration:BoxDecoration(shape:BoxShape.circle,
+            border:Border.all(width:3,color:(s.offline||s.offlineGuest||s.serverReachable==false)
+              ?const Color(0xFFE53935)
+              :s.serverReachable==null?const Color(0xFFFFA726):const Color(0xFF22D653))),
+          child:ClipOval(child:Image.asset(avatarPath,
+            width:52*scale,height:52*scale,fit:BoxFit.cover,
+            errorBuilder:(context,error,stack)=>Image.asset(
+              'assets/design/art/characters/hero_avatar.png',
+              width:52*scale,height:52*scale,fit:BoxFit.cover)))),
       )),
       SizedBox(width:10*scale),Expanded(child:Text(s.displayName,maxLines:2,
         overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight:FontWeight.w700))),
@@ -366,10 +663,89 @@ class _ScreenPageState extends State<ScreenPage> {
         fontWeight:FontWeight.w700,color:PQColors.gold,
         shadows:const [Shadow(color:Color(0x66FFBB31),blurRadius:6)]))),
   ]);
-  Widget _villageScene(double height)=>FutureBuilder<Map<String,dynamic>>(
-    future:s.authenticated?_queries.putIfAbsent('village',()=>s.api.get('village')):null,
+  Future<void> _chooseVillageOutsidePicture() async {
+    final scenes=s.villagesForWorld(s.selectedWorldId);
+    if(scenes.length<2)return;
+    final selection=await showModalBottomSheet<String>(
+      context:context,builder:(ctx)=>SafeArea(
+        child:ListView(shrinkWrap:true,children:[
+          for(final scene in scenes)
+            ListTile(
+              title:Text(localized(scene['title'],s.arabic)),
+              selected:scene['id']==s.selectedVillageId,
+              onTap:()=>Navigator.pop(ctx,scene['id'] as String),
+            ),
+        ]),
+      ),
+    );
+    if(selection!=null){
+      await s.chooseVillage(selection);
+      if(mounted)setState((){});
+    }
+  }
+
+  Widget _villageScene(double height,{String? worldId})=>FutureBuilder<Map<String,dynamic>>(
+    future:s.authenticated&&!s.offline?_queries.putIfAbsent('village',()=>s.fetch('village','village')):null,
     builder:(context,snapshot){
-      final buildings=arr(obj(snapshot.data)['buildings']);
+      final live=obj(snapshot.data).isNotEmpty?obj(snapshot.data):s.cached('village');
+      final buildings=arr(live['buildings']);
+      final currentWorld=worldId??s.selectedWorldId;
+      final scenes=s.villagesForWorld(currentWorld);
+      if(scenes.isNotEmpty){
+        final selected=scenes.where((e)=>e['id']==s.selectedVillageId).toList();
+        // The dashboard's restoration map is the primary scene by default.
+        // Preserve an explicit per-world village choice if the player made one.
+        final scene=selected.isNotEmpty?selected.first:scenes.firstWhere(
+          (v)=>obj(v['payload'])['mode']=='restoration_map',
+          orElse:()=>scenes.first);
+        return SizedBox(height:height,width:double.infinity,
+          child:PublishedVillageScene(
+            scene:scene,scenes:scenes,assets:s.publishedStudioAssets,
+            showSceneSelector:false,
+            buildings:buildings,
+            worldBackgroundAssetId:(
+              _publishedWorldArt(currentWorld)['background_asset_id']??
+              _publishedWorldArt(currentWorld)['cover_asset_id']??'').toString(),
+            restoration:obj(obj(live['restoration'])[scene['id']]),
+            onRestore:s.offline?null:(zoneId){
+              final sceneId=(scene['id']??'').toString();
+              unawaited(_perform(() async {
+                await s.mutate('village/scenes/'+sceneId+'/restore',
+                  {'zone_id':zoneId});
+                _queries.remove('village');
+              }));
+            },
+            onSelect:(id){unawaited(s.chooseVillage(id));setState((){});},
+            onBuildingTap:(buildingId)=>_navigate(32,{'building':buildingId}),
+          ));
+      }
+      // Do not show Green Valley's village on Snow Land or another world.
+      // Without a published village_scene, only show this world's artwork.
+      if(currentWorld!='green_valley'){
+        final worldId=currentWorld;
+        final artwork=_publishedWorldArt(worldId);
+        final background=(artwork['background_asset_id']??
+          artwork['cover_asset_id']??'').toString();
+        final bundledWorld=switch(worldId){
+          'snow_land'=>'snow_land',
+          'desert_ruins'=>'desert_city',
+          _=>'',
+        };
+        return ClipRRect(
+          key:ValueKey('village-world-map-$worldId'),
+          borderRadius:BorderRadius.circular(18),
+          // Never paint labels across a world image, even before its
+          // restoration_map is published. Status remains in the dashboard.
+          child:_verifiedStudioArtwork(background,
+            fallback:bundledWorld.isEmpty
+              ?const ColoredBox(color:Color(0xFF263C62))
+              :Image.asset('assets/design/art/worlds/$bundledWorld.png',
+                fit:BoxFit.cover,
+                errorBuilder:(_,__,___)=>const ColoredBox(
+                  color:Color(0xFF263C62))),
+            fit:BoxFit.cover),
+        );
+      }
       final cottage=_buildingStage(buildings,'cottage'),windmill=_buildingStage(buildings,'windmill');
       return LayoutBuilder(builder:(context,c)=>Container(height:height,width:double.infinity,
         clipBehavior:Clip.antiAlias,
@@ -426,71 +802,60 @@ class _ScreenPageState extends State<ScreenPage> {
   Set<Object?> _completedLevelsFor(Map<String, dynamic>? data) =>
       arr(obj(data)['pictures']).map((entry) => obj(entry)['level_id']).toSet();
 
-  Widget _villageProgress(double scale){
-    final future = s.authenticated
-        ? _queries.putIfAbsent('collections', () => s.api.get('collections'))
-        : null;
-    return FutureBuilder<Map<String,dynamic>>(future:future,builder:(context,snapshot){
-      final villageLevels = s.levels
-          .where((level) => level.worldId == 'green_valley' && level.published)
-          .toList();
-      final confirmed = _completedLevelsFor(snapshot.data);
-      final missing = villageLevels.where((level) => !confirmed.contains(level.id)).toList();
-      final total = villageLevels.length;
-      final completed = total - missing.length;
-      final hasProgress = snapshot.hasData && total > 0;
-      final percent = hasProgress ? (100 * completed / total).round() : 0;
-      final status = hasProgress
-          ? '$completed / $total · $percent%'
-          : s.tr('بانتظار المزامنة', 'Awaiting sync');
-      return Container(
-        constraints: BoxConstraints(minHeight: 116 * scale),
-        padding: EdgeInsets.symmetric(horizontal: 16 * scale, vertical: 10 * scale),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.topCenter, end: Alignment.bottomCenter,
-            colors: [Color(0xFF7044CF), Color(0xFF30196E), Color(0xFF4C267C)],
-          ),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFFAE86F1), width: 1.5),
-          boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 4))],
-        ),
-        child: Row(textDirection: TextDirection.ltr, children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(s.tr('رمّم قريتك', 'Rebuild Your Village'),
-              textAlign: TextAlign.left,
-              style: TextStyle(fontSize: 23 * scale, fontWeight: FontWeight.w700)),
-            Text(hasProgress && missing.isNotEmpty
-                ? s.tr('المراحل المتبقية: ${missing.map((level) => level.code).join('، ')}',
-                    'Remaining: ${missing.map((level) => level.code).join(', ')}')
-                : s.tr('مراحل مكتملة لفتح ترقيات القرية', 'Puzzles completed toward village upgrades'),
-              textAlign: TextAlign.left,
-              style: TextStyle(fontSize: 14 * scale, color: PQColors.white)),
-            SizedBox(height: 7 * scale),
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              SizedBox(height: 16 * scale,
-                child: LayoutBuilder(builder: (context, bar) => Stack(children: [
-                  Positioned.fill(child: Image.asset(
-                    'assets/design/ui/progress/bar_track.png', fit: BoxFit.fill)),
-                  if (hasProgress && completed > 0)
-                    Positioned(left: 0, top: 0, bottom: 0,
-                      width: bar.maxWidth * completed / total,
-                      child: Image.asset('assets/design/ui/progress/bar_fill.png', fit: BoxFit.fill)),
-                ]))),
-              SizedBox(height: 4 * scale),
-              Text(status, textDirection: hasProgress ? TextDirection.ltr : Directionality.of(context),
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14 * scale)),
+  Widget _villageProgress(double scale,String id,WorldProgress progress){
+    return Container(
+      height:100*scale,
+      padding:EdgeInsets.symmetric(horizontal:13*scale,vertical:6*scale),
+      decoration:BoxDecoration(
+        gradient:const LinearGradient(colors:[
+          Color(0xFF7044CF),Color(0xFF30196E),Color(0xFF4C267C)]),
+        borderRadius:BorderRadius.circular(18),
+        border:Border.all(color:const Color(0xFFAE86F1),width:1.5)),
+      child:Row(children:[
+        Expanded(child:Column(
+          mainAxisAlignment:MainAxisAlignment.center,
+          crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+            Text(_homeWorldTitle(id),key:const ValueKey('home-current-world-title'),
+              maxLines:1,overflow:TextOverflow.ellipsis,
+              style:TextStyle(fontSize:23*scale,fontWeight:FontWeight.w700)),
+            SizedBox(height:5*scale),
+            Row(children:[
+              Expanded(child:ClipRRect(
+                borderRadius:BorderRadius.circular(8),
+                child:LinearProgressIndicator(
+                  value:progress.confirmed&&progress.total>0
+                    ?progress.completed/progress.total:0,
+                  minHeight:9*scale,backgroundColor:PQColors.background,
+                  valueColor:const AlwaysStoppedAnimation<Color>(PQColors.gold)))),
+              SizedBox(width:8*scale),
+              Text(progress.confirmed?'${progress.percent}%':'—',
+                key:const ValueKey('home-world-progress-percent'),
+                textDirection:TextDirection.ltr,
+                style:TextStyle(fontSize:16*scale,fontWeight:FontWeight.w700)),
             ]),
+            SizedBox(height:3*scale),
+            Text(progress.confirmed
+              ?s.tr('${progress.completed} من ${progress.total} مرحلة',
+                '${progress.completed} of ${progress.total} stages')
+              :s.tr('بانتظار مزامنة التقدم','Awaiting progress sync'),
+              maxLines:1,overflow:TextOverflow.ellipsis,
+              style:TextStyle(color:PQColors.white,fontSize:11*scale)),
           ])),
-          SizedBox(width: 8 * scale),
-          RewardShine(enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
-            child:Image.asset('assets/design/art/rewards/treasure_chest.png',
-              width:88*scale,height:88*scale,fit:BoxFit.contain,excludeFromSemantics:true)),
-        ]),
-      );
-    });
+        if(s.villagesForWorld(id).length>1)IconButton(
+          key:const ValueKey('choose-village-outside-picture'),
+          tooltip:s.tr('اختيار القرية','Choose village'),
+          onPressed:_chooseVillageOutsidePicture,
+          icon:const Icon(Icons.holiday_village_outlined,color:Colors.white)),
+        RewardShine(enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
+          child:Image.asset('assets/design/art/rewards/treasure_chest.png',
+            width:66*scale,height:66*scale,fit:BoxFit.contain,
+            excludeFromSemantics:true)),
+      ]),
+    );
   }
   Widget _homeShortcut(String art, String label, int badge, VoidCallback? onTap) {
+    // Small phones fit six picture-buttons without a scrolling overflow.
+    final compact=(MediaQuery.sizeOf(context).height/844).clamp(.65,1.0).toDouble();
     return Semantics(
       button: onTap != null,
       selected: onTap == null,
@@ -500,12 +865,12 @@ class _ScreenPageState extends State<ScreenPage> {
         borderRadius: BorderRadius.circular(12),
         child: SizedBox(height: 72, child: Stack(alignment: Alignment.topCenter, children: [
           ExcludeSemantics(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Image.asset(art, width: 42, height: 39, fit: BoxFit.contain),
-            const SizedBox(height: 3),
+            Image.asset(art, width: 38*compact, height: 36*compact, fit: BoxFit.contain),
+             SizedBox(height: 3*compact),
             Padding(padding: const EdgeInsets.symmetric(horizontal: 1),
               child: FittedBox(fit: BoxFit.scaleDown, child: Text(label, textAlign: TextAlign.center,
                 maxLines: 1, softWrap: false,
-                style: TextStyle(fontSize: 11, height: 1.08, fontWeight: FontWeight.w700,
+                style: TextStyle(fontSize: math.max(9,11*compact), height: 1.08, fontWeight: FontWeight.w700,
                   color: onTap == null ? PQColors.gold : PQColors.white)))),
           ])),
           if (badge > 0) Positioned(top: 0, right: 0, child: ExcludeSemantics(
@@ -538,12 +903,71 @@ class _ScreenPageState extends State<ScreenPage> {
     ])),
   );
 
+  Map<String,dynamic> _publishedWorldArt(String worldId) {
+    for(final doc in arr(s.catalogData['studio_content']).map(obj)){
+      if(doc['kind']=='world_art' && doc['world_id']==worldId)
+        return obj(doc['payload']);
+    }
+    return const {};
+  }
+  String _publishedLevelImage(String levelId) {
+    for(final doc in arr(s.catalogData['studio_content']).map(obj)){
+      if(doc['kind']=='level_art'){
+        final payload=obj(doc['payload']);
+        if(payload['level_id']==levelId)return (payload['image_asset_id']??'').toString();
+      }
+    }
+    return '';
+  }
+  /// Images are accepted only from published catalog entries and verified
+  /// against their pinned SHA-256; offline cache is display-only.
+  Widget _verifiedStudioArtwork(String id,{
+    required Widget fallback,BoxFit fit=BoxFit.cover,
+  }) {
+    if(id.isEmpty)return fallback;
+    final entry=obj(s.publishedStudioAssets[id]);
+    final bundled=id.startsWith('bundled/');
+    final local=bundled?Image.asset('assets/${id.substring('bundled/'.length)}',
+      fit:fit,errorBuilder:(_,__,___)=>fallback):fallback;
+    if(entry.isEmpty)return local;
+    final digest=(entry['sha256']??'').toString();
+    if(digest.isEmpty)return local;
+    final future=_shopArtLoads.putIfAbsent(digest,()=>_shopArtStore.fileFor(entry));
+    return FutureBuilder<File?>(future:future,builder:(context,snapshot){
+      final file=snapshot.data;
+      return file==null?local:Image.file(file,fit:fit,
+        errorBuilder:(_,__,___)=>local);
+    });
+  }
   Widget _worlds() {
     final catalog = {for (final world in s.worlds) obj(world)['id']: obj(world)};
-    final cards = [
+    final defaults = [
       ('green_valley', 'green_valley', s.tr('الوادي الأخضر', 'Green Valley'), PQColors.purple),
       ('snow_land', 'snow_land', s.tr('أرض الثلج', 'Snow Land'), const Color(0xFF8FBFFF)),
       ('desert_ruins', 'desert_city', s.tr('أطلال الصحراء', 'Desert Ruins'), const Color(0xFFF7AA70)),
+    ];
+    // Use the authoritative server order for worlds including newly
+    // published ones. Legacy placeholders remain visible while locked, and
+    // offline/bundled catalogs continue to show the original three worlds.
+    final ordered=s.worlds.map(obj).toList()
+      ..sort((a,b)=>number(a['position']).compareTo(number(b['position'])));
+    final ids=ordered.isEmpty
+      ?defaults.map((d)=>d.$1).toList()
+      :<String>[
+          for(final world in ordered)
+            if(world['id'] is String && (world['published']==true||
+              defaults.any((d)=>d.$1==world['id'])))
+              world['id'] as String,
+          for(final d in defaults)
+            if(!ordered.any((w)=>w['id']==d.$1))d.$1,
+        ];
+    final cards=[
+      for(final id in ids)
+        if(defaults.any((d)=>d.$1==id))
+          defaults.firstWhere((d)=>d.$1==id)
+        else
+          (id,'__dynamic__',
+            localized(obj(catalog[id])['title'],s.arabic),PQColors.purple),
     ];
     return SingleChildScrollView(
       key: const PageStorageKey('worlds-map'),
@@ -563,40 +987,65 @@ class _ScreenPageState extends State<ScreenPage> {
     final levels = s.levels.where((level) => level.worldId == worldId && level.published).toList();
     final published = world == null ? worldId == 'green_valley' : world['published'] == true;
     final available = published && levels.any((level) => level.unlocked);
+    // A published world is always browseable; only the server may unlock
+    // individual playable stages. Never gate on another world's completion.
+    final visibleOpen=published;
     final title = world == null ? fallback : localized(world['title'], s.arabic);
-    final requirement = published
-        ? s.tr('أكمل جميع مراحل العالم السابق', 'Complete all levels in the previous world')
-        : s.tr('يفتح بعد نشر المحتوى وإكمال العالم السابق',
-            'Unlocks when published and after completing the previous world');
+    final first=obj(world?['first_level']);
+    final firstTitle=first.isEmpty?'':localized(first['title'],s.arabic);
+    final requirement=published && levels.isEmpty
+      ?s.tr('المراحل قيد التجهيز · ${first['display_code']??'—'} · $firstTitle',
+            'Stages coming soon · ${first['display_code']??'—'} · $firstTitle')
+      :published
+        ?s.tr('اختر مرحلة من هذا العالم', 'Choose a stage from this world')
+        :s.tr('بانتظار نشر العالم ومراحله', 'Awaiting published world content');
     return Container(
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), boxShadow: [
-        BoxShadow(color: accent.withValues(alpha: available ? .7 : .23), blurRadius: 12),
-      ]),
+      decoration: PQWorldCardLighting.outer(accent, available: visibleOpen),
       child: Material(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: accent, width: 2)),
+        shape: RoundedRectangleBorder(borderRadius: PQWorldCardLighting.radius,
+          side: PQWorldCardLighting.rim(accent, available: visibleOpen)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: available ? () => _navigate(4, {'world': worldId}) : null,
+          onTap: visibleOpen ? () async {
+            await s.chooseWorld(worldId);
+            if(mounted)await _navigate(4, {'world': worldId});
+          } : null,
           child: Stack(children: [
-            Positioned.fill(child: Image.asset('assets/design/art/worlds/$art.png',
-              fit: BoxFit.cover, excludeFromSemantics: true)),
-            const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                colors: [Colors.transparent, Color(0xE610102A)]),
+            Positioned.fill(child: ColorFiltered(
+              colorFilter:ColorFilter.mode(
+                PQWorldCardLighting.artworkTint(available: visibleOpen)??Colors.white,
+                BlendMode.modulate),
+              child:_verifiedStudioArtwork(
+                (_publishedWorldArt(worldId)['cover_asset_id']??
+                  _publishedWorldArt(worldId)['background_asset_id']??'').toString(),
+                fallback:art=='__dynamic__'
+                  ?const ColoredBox(color:Color(0xFF263C62),
+                      child:Center(child:Icon(Icons.public_rounded,
+                        color:Colors.white70,size:44)))
+                  :Image.asset('assets/design/art/worlds/$art.png',
+                      fit:BoxFit.cover,excludeFromSemantics:true),
+                fit:BoxFit.cover))),
+            Positioned.fill(child: IgnorePointer(child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: PQWorldCardLighting.scrim(available: visibleOpen)),
             ))),
-            ConstrainedBox(constraints: BoxConstraints(minHeight: available ? 172 : 146),
+            ConstrainedBox(constraints: BoxConstraints(minHeight: visibleOpen ? 172 : 146),
               child: Align(alignment: Alignment.bottomCenter,
                 child: Padding(padding: const EdgeInsets.all(16),
                   child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
                     Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min, children: [
-                        Text(title, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.bold)),
+                        Text(title, style: TextStyle(fontSize: 23, fontWeight: FontWeight.bold,
+                          color: visibleOpen ? PQColors.white : PQColors.muted,
+                          shadows: visibleOpen ? const [
+                            Shadow(color: Color(0xFF422164), blurRadius: 7),
+                            Shadow(color: Color(0xAAFFBB31), blurRadius: 12),
+                          ] : const [])),
                         if (available)
                           _worldStars(levels)
                         else Text(requirement),
                       ])),
-                    if (!available) Padding(
+                    if (!visibleOpen) Padding(
                       padding: const EdgeInsetsDirectional.only(start: 10),
                       child: CircleAvatar(radius: 23, backgroundColor: const Color(0xC0131030),
                         child: Image.asset('assets/design/ui/icons/lock.png',
@@ -614,8 +1063,8 @@ class _ScreenPageState extends State<ScreenPage> {
   Widget _worldStars(List<LevelSpec> levels) {
     final levelIds = levels.map((level) => level.id).toSet();
     return FutureBuilder<Map<String, dynamic>>(
-      future: s.authenticated
-          ? _queries.putIfAbsent('collections', () => s.api.get('collections'))
+      future: s.authenticated && !s.offline
+          ? _queries.putIfAbsent('collections', () => s.fetch('collections','collections'))
           : null,
       builder: (context, snapshot) {
         final stars = arr(obj(snapshot.data)['pictures']).map(obj)
@@ -648,7 +1097,26 @@ class _ScreenPageState extends State<ScreenPage> {
 
   Widget _levels() {
     final levels = s.levels.where((level) => level.worldId == _levelWorldId && level.published).toList();
-    if (levels.isEmpty) return PQEmpty(text: s.tr('لا يوجد محتوى منشور', 'No published content'));
+    if(levels.isEmpty){
+      final world=s.worlds.map(obj).where((row)=>row['id']==_levelWorldId).toList();
+      final first=world.isNotEmpty?obj(world.first['first_level']):<String,dynamic>{};
+      final name=first.isEmpty?'':localized(first['title'],s.arabic);
+      final description=s.tr(
+        'العالم مفتوح للعرض. المرحلة الأولى: ${first['display_code']??'—'} · $name. '
+        'ستصبح متاحة للعب بعد اعتماد حزمة البازل من لوحة الإدارة.',
+        'World is open for preview. First stage: ${first['display_code']??'—'} · $name. '
+        'Puzzle play becomes available only after an approved puzzle ZIP is published.');
+      return Stack(children:[
+        Positioned.fill(child:_verifiedStudioArtwork(
+          (_publishedWorldArt(_levelWorldId)['background_asset_id']??'').toString(),
+          fallback:Image.asset('assets/design/art/worlds/floating_island.png',
+            fit:BoxFit.cover),fit:BoxFit.cover)),
+        Positioned.fill(child:ColoredBox(color:PQColors.background.withValues(alpha:.74))),
+        Center(child:Padding(padding:const EdgeInsets.all(24),
+          child:Text(description,textAlign:TextAlign.center,
+            style:Theme.of(context).textTheme.titleMedium))),
+      ]);
+    }
     const perPage = 16;
     final pages = (levels.length / perPage).ceil();
     final page = math.min(_levelPage, pages - 1);
@@ -658,7 +1126,7 @@ class _ScreenPageState extends State<ScreenPage> {
       _ => 'green_valley',
     };
     return FutureBuilder<Map<String, dynamic>>(
-      future: s.authenticated ? _queries.putIfAbsent('collections', () => s.api.get('collections')) : null,
+      future: s.authenticated && !s.offline ? _queries.putIfAbsent('collections', () => s.fetch('collections','collections')) : null,
       builder: (context, snapshot) {
         final ratings = {
           for (final item in arr(obj(snapshot.data)['pictures']).map(obj))
@@ -670,8 +1138,11 @@ class _ScreenPageState extends State<ScreenPage> {
           ClipRRect(
             borderRadius: BorderRadius.circular(18),
             child: Stack(children: [
-              Positioned.fill(child: Image.asset('assets/design/art/worlds/$art.png',
-                fit: BoxFit.cover, excludeFromSemantics: true)),
+              Positioned.fill(child:_verifiedStudioArtwork(
+                (_publishedWorldArt(_levelWorldId)['background_asset_id']??'').toString(),
+                fallback:Image.asset('assets/design/art/worlds/$art.png',
+                  fit:BoxFit.cover,excludeFromSemantics:true),
+                fit:BoxFit.cover)),
               Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
                 gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
                   colors: [Colors.transparent, PQColors.background.withValues(alpha: .95)]),
@@ -735,49 +1206,61 @@ class _ScreenPageState extends State<ScreenPage> {
       size: size, color: earned ? Colors.white : Colors.white38),
   );
 
-  Widget _levelGridTile(LevelSpec level, int position, int stars) {
-    final playable = level.unlocked || stars > 0;
-    final completed = stars > 0;
-    final colors = completed
-        ? const [Color(0xFF55C126), Color(0xFF145417)]
-        : playable ? const [Color(0xFFCF59F6), Color(0xFF5622C8)]
-        : const [Color(0xFF504886), Color(0xFF282349)];
+  Widget _levelGridTile(LevelSpec level,int position,int stars){
+    final playable=level.unlocked || stars>0;
+    final completed=stars>0;
+    final lighting=PQLevelTileLighting.forState(
+      playable:playable,completed:completed);
+    final imageId=_publishedLevelImage(level.id);
+    final master=VerifiedLevelImage(level:level,fit:BoxFit.cover);
     return Semantics(
-      label: s.tr('المرحلة ${level.code}', 'Level ${level.code}'),
-      enabled: playable,
-      button: playable,
-      child: Container(
-        decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), boxShadow: [
-          BoxShadow(color: playable && !completed ? const Color(0xAAAD54FD) : Colors.black54,
-            blurRadius: 8, offset: const Offset(0, 3)),
-        ]),
-        child: Material(color: Colors.transparent, borderRadius: BorderRadius.circular(16),
-          clipBehavior: Clip.antiAlias,
-          child: Ink(
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: colors.first.withValues(alpha: .95), width: 2),
-              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: colors)),
-            child: InkWell(onTap: playable ? () => _navigate(5, {'level': level.id}) : null,
-              child: Padding(padding: const EdgeInsets.all(4), child: FittedBox(fit: BoxFit.scaleDown,
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text('$position', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
-                  if (completed)
-                    Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
-                      for (var i = 0; i < 3; i++)
-                        _levelRatingStar(17, earned: i < stars),
-                    ])
-                  else if (playable)
-                    const Icon(Icons.play_arrow_rounded, size: 24)
-                  else
-                    _levelGridIcon('lock', 20),
-                ]),
-              ))),
+      label:s.tr(
+        'المرحلة ${level.code}، ${completed ? 'مكتملة' : playable ? 'متاحة للعب' : 'مقفولة'}',
+        'Level ${level.code}, ${completed ? 'completed' : playable ? 'ready to play' : 'locked'}'),
+      enabled:playable,button:playable,
+      child:Container(
+        decoration:lighting.outer,
+        child:Material(color:Colors.transparent,
+          borderRadius:PQLevelTileLighting.radius,
+          clipBehavior:Clip.antiAlias,
+          child:Ink(
+            decoration:lighting.face,
+            child:InkWell(onTap:playable?()=>_navigate(5,{'level':level.id}):null,
+              child:Stack(fit:StackFit.expand,children:[
+                // Published stage image fills the WHOLE tile. If no stage
+                // artwork is assigned, the SHA-pinned puzzle master is shown.
+                _verifiedStudioArtwork(imageId,fallback:master,fit:BoxFit.cover),
+                ColoredBox(color:Colors.black.withValues(
+                  alpha:playable ? 0.25 : 0.64)),
+                DecoratedBox(decoration:BoxDecoration(gradient:LinearGradient(
+                  begin:Alignment.topCenter,end:Alignment.bottomCenter,
+                  colors:[Colors.transparent,
+                    Colors.black.withValues(alpha:.78)]))),
+                Positioned(top:4,left:6,child:Text('$position',
+                  style:TextStyle(color:Colors.white,fontSize:19,
+                    fontWeight:FontWeight.w800,
+                    shadows:lighting.textShadows))),
+                if(completed)Positioned(left:0,right:0,bottom:4,
+                  child:Row(mainAxisAlignment:MainAxisAlignment.center,
+                    textDirection:TextDirection.ltr,children:[
+                    for(var i=0;i<3;i++)
+                      _levelRatingStar(16,earned:i<stars),
+                  ]))
+                else Positioned(bottom:3,right:4,
+                  child:playable
+                    ?Icon(Icons.play_circle_fill_rounded,
+                        color:lighting.iconColor,size:23)
+                    :_levelGridIcon('lock',20)),
+              ]),
+            ),
           ),
         ),
       ),
     );
   }
-  LevelSpec? get _currentLevel=>s.level('${widget.extra['level']??''}');
+  LevelSpec? get _currentLevel=>s.practiceMode
+      ? (s.localLevel('${widget.extra['level']??''}') ?? s.level('${widget.extra['level']??''}'))
+      : s.level('${widget.extra['level']??''}');
   Widget _levelPreview() {
     final level = _currentLevel;
     if (level == null) return PQEmpty(text: s.tr('المرحلة غير متاحة', 'Level unavailable'));
@@ -893,9 +1376,13 @@ class _ScreenPageState extends State<ScreenPage> {
     children: [icon, const SizedBox(height: 4), Text(label, textAlign: TextAlign.center)],
   ));
 
-  Widget _play(){final level=_currentLevel;
+  Widget _play(){
+    // Never swap an in-flight server attempt onto a bundled/offline revision.
+    final level=_pinnedGameplayLevel??=_currentLevel;
+    final practice=_pinnedPracticeMode??=s.practiceMode;
     if(level==null)return PQEmpty(text:s.tr('المرحلة غير متاحة','Level unavailable'));
-    final gameplay = PuzzleGameplay(key:_gameplayKey,level:level,session:s,offlineTicket:widget.extra['offline']==true,
+    final gameplay = PuzzleGameplay(key:_gameplayKey,level:level,session:s,
+      practice:practice,offlineTicket:widget.extra['offline']==true&&!practice,
       onExit:()=>Navigator.pop(context),
       onLocalCompleted: () {
         if (mounted) setState(() => _completionPending = true);
@@ -909,13 +1396,13 @@ class _ScreenPageState extends State<ScreenPage> {
     );
     return Stack(fit: StackFit.expand, children: [
       Offstage(offstage: _completionPending, child: gameplay),
-      if (_completionPending) _completionView(level, const {}, pending: true),
+      if (_completionPending) _completionView(level, const {}, pending: true, practice:practice),
     ]);
   }
 
   Widget _complete() => _completionView(_currentLevel, obj(widget.extra['result']));
 
-  Widget _completionView(LevelSpec? level, Map<String, dynamic> result, {bool pending = false}) {
+  Widget _completionView(LevelSpec? level, Map<String, dynamic> result, {bool pending = false, bool practice=false}) {
     final rating = number(result['rating']).clamp(0, 3);
     return Stack(fit: StackFit.expand, children: [
       Image.asset('assets/images/celebrate.png', fit: BoxFit.cover, excludeFromSemantics: true),
@@ -962,10 +1449,21 @@ class _ScreenPageState extends State<ScreenPage> {
             ),
             const SizedBox(height: 18),
             if (pending) ...[
-              Text(s.tr('اكتملت الصورة — المكافأة قيد المزامنة', 'Puzzle complete — reward awaiting sync'),
+              Text(practice
+                ? s.tr('اكتملت المرحلة تدريبياً. لا مكافآت أو نجوم معتمدة دون اتصال.',
+                    'Practice complete. No verified coins or stars were awarded.')
+                : s.tr('اكتملت الصورة — المكافأة قيد المزامنة', 'Puzzle complete — reward awaiting sync'),
                 textAlign: TextAlign.center),
               const SizedBox(height: 12),
-              PQAction(label: s.tr('إعادة المزامنة', 'Retry sync'),
+              if(practice) ...[
+                PQAction(label:s.tr('إعادة المحاولة','Replay practice'),onPressed:()async{
+                  setState(()=>_completionPending=false);
+                  await _gameplayKey.currentState?.restartPractice();
+                }),
+                const SizedBox(height:8),
+                PQAction(label:s.tr('العودة إلى العوالم','Back to worlds'),outlined:true,onPressed:_home),
+              ]
+              else PQAction(label: s.tr('إعادة المزامنة', 'Retry sync'),
                 onPressed: () async => _gameplayKey.currentState?.retryCompletion()),
             ] else ...[
               Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
@@ -974,7 +1472,28 @@ class _ScreenPageState extends State<ScreenPage> {
                 _resultStat('stars_three', '$rating / 3', s.tr('التقييم', 'Rating')),
                 _resultStat('puzzle_piece', s.tr('الصورة', 'Picture'), s.tr('المجموعة', 'Collection')),
               ]),
-
+              if(number(result['coins_awarded'])>0 && !_bonusCoinsClaimed &&
+                 result['bonus_coins_claimed']!=true &&
+                 !s.offline && PuzzleAdPolicy.instance.rewardedEnabled)
+                Padding(padding:const EdgeInsets.only(top:14),
+                  child:PQAction(
+                    label:s.tr('ضاعف عملات المرحلة بإعلان اختياري (+500)',
+                               'Double stage coins with an optional ad (+500)'),
+                    onPressed:()=>_perform(()async{
+                      final attempt='${result['id']??''}';
+                      if(attempt.isEmpty)return;
+                      final watched=await RewardedAdsService(s).showRewarded(
+                        attemptId:attempt,kind:'bonus_coins');
+                      if(watched['test_ad']==true){
+                        _notice(s.tr('إعلان تجريبي: لن تضاف عملات فعلية.',
+                                     'Test ad: no real coins were awarded.'));
+                        return;
+                      }
+                      if(mounted)setState(()=>_bonusCoinsClaimed=true);
+                      _notice(s.tr('تم اعتماد المكافأة بعد تحقق Google.',
+                                   'Bonus confirmed by Google SSV.'));
+                    }),
+                  )),
             ],
           ]),
         )),
@@ -985,6 +1504,11 @@ class _ScreenPageState extends State<ScreenPage> {
                 mainAxisSize: MainAxisSize.min, children: [
                 PQAction(label: s.tr('المرحلة التالية', 'Next Level'), icon: Icons.play_arrow,
                   onPressed: () async {
+                    final attemptId='${result['id']??''}';
+                    if(level!=null && attemptId.isNotEmpty &&
+                        !pending && !s.practiceMode) {
+                      await RewardedAdsService.showBetweenLevels(s,attemptId);
+                    }
                     try { await s.refreshCatalog(); } catch (_) {}
                     if (!mounted || level == null) return;
                     final levels = s.levels.where((item) => item.worldId == level.worldId).toList();
@@ -1026,17 +1550,72 @@ class _ScreenPageState extends State<ScreenPage> {
   ));
 
   final Map<String,Future<Map<String,dynamic>>> _queries={};
+  // Never present missing server-owned reward data as an empty success.
+  Widget _unavailableRewardData(String path,{bool needsAccount=false}) =>
+    Center(child:Padding(padding:const EdgeInsets.all(24),child:Column(
+      mainAxisSize:MainAxisSize.min,children:[
+      Icon(needsAccount?Icons.account_circle_outlined:Icons.wifi_off_rounded,
+        color:PQColors.gold,size:48),
+      const SizedBox(height:14),
+      Text(needsAccount
+        ? s.tr('المهام والمكافآت الرسمية تحتاج حساب ضيف متصل أو حسابًا مسجلًا.',
+          'Official missions and rewards need an online guest or registered account.')
+        : s.tr('تعذر تحميل بيانات المهام والمكافآت. يمكنك مواصلة لعب البازل دون اتصال.',
+          'Missions and rewards are unavailable. You can still play puzzles offline.'),
+        textAlign:TextAlign.center),
+      const SizedBox(height:16),
+      PQAction(label:needsAccount
+          ? s.tr('تسجيل الدخول أو اللعب كضيف','Sign in or continue as guest')
+          : s.tr('إعادة تحميل البيانات','Retry loading'),
+        onPressed:needsAccount?()=>_navigate(18):()=>_reload(path)),
+    ])));
+
+  Widget _cachedRewardView(String path,Widget content)=>Column(children:[
+    Padding(padding:const EdgeInsets.fromLTRB(16,8,16,4),
+      child:Row(children:[
+        const Icon(Icons.cloud_off_rounded,color:PQColors.gold,size:19),
+        const SizedBox(width:8),
+        Expanded(child:Text(
+          s.tr('آخر بيانات محفوظة. تحصيل المكافآت يتطلب اتصالًا بالخادم.',
+            'Showing saved data. Claims require a server connection.'),
+          style:const TextStyle(fontSize:12,color:PQColors.muted))),
+        TextButton(onPressed:()=>_reload(path),
+          child:Text(s.tr('تحديث','Refresh'))),
+      ])),
+    Expanded(child:content),
+  ]);
+
   Widget _data(String path,Widget Function(Map<String,dynamic>) builder){
-    if(!s.authenticated)return PQEmpty(text:s.tr('سجّل الدخول أو تابع كضيف لعرض بياناتك','Sign in or play as guest to view your data'));
+    const safeOffline={'missions','collections','village','shop','rewards/daily','leaderboard/weekly'};
+    if(!s.authenticated){
+      if(s.offlineGuest && safeOffline.contains(path)){
+        return _unavailableRewardData(path,needsAccount:true);
+      }
+      return PQEmpty(text:s.tr('سجّل الدخول أو تابع كضيف لعرض بياناتك',
+        'Sign in or play as guest to view your data'));
+    }
     return FutureBuilder<Map<String,dynamic>>(
-      future:_queries.putIfAbsent(path,()=>s.api.get(path)),
+      future:_queries.putIfAbsent(path,()=>s.fetch(path,path)),
       builder:(ctx,snapshot){
-        if(snapshot.connectionState!=ConnectionState.done)return Center(child:PQInlineStatus(
-          state:PQInlineState.loading,message:s.tr('جاري التحميل','Loading')));
-        if(snapshot.hasError)return Center(child:PQInlineStatus(
-          state:s.offline?PQInlineState.offline:PQInlineState.error,
-          message:_errorText(snapshot.error!),onRetry:()=>_reload(path)));
-        return builder(snapshot.data??{});
+        final stored=s.cached(path);
+        final hasStored=stored.isNotEmpty;
+        if(snapshot.connectionState!=ConnectionState.done){
+          if(hasStored)return _cachedRewardView(path,builder(stored));
+          return Center(child:PQInlineStatus(
+            state:PQInlineState.loading,message:s.tr('جاري التحميل','Loading')));
+        }
+        if(snapshot.hasError){
+          if(snapshot.error is ApiException &&
+              (snapshot.error as ApiException).status==0){
+            return _unavailableRewardData(path);
+          }
+          return Center(child:PQInlineStatus(
+            state:s.offline?PQInlineState.offline:PQInlineState.error,
+            message:_errorText(snapshot.error!),onRetry:()=>_reload(path)));
+        }
+        final data=snapshot.data??{};
+        if(s.isStale(path))return _cachedRewardView(path,builder(data));
+        return builder(data);
       },
     );
   }
@@ -1046,77 +1625,87 @@ class _ScreenPageState extends State<ScreenPage> {
       _queries.remove(path);
     });
   }
-  Widget _missions() => _data('missions', (data) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        child: _designTabs(s.tr('المهام', 'Missions'), s.tr('الأحداث', 'Events'),
-          _showEvents, (value) => setState(() => _showEvents = value)),
-      ),
-      Expanded(child: ListView(
-        key: PageStorageKey(_showEvents ? 'events-list' : 'missions-list'),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        children: [
-          if (_showEvents)
-            _previewPanel(minHeight: 96, child: Text(s.tr('لا توجد فعاليات متاحة حاليًا',
-              'No events are available right now.')))
-          else
-            for (final raw in arr(data['missions'])) _missionCard(obj(raw)),
-        ],
-      )),
-      Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-        child: Material(color: Colors.transparent, borderRadius: BorderRadius.circular(16),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(onTap: () => _navigate(33),
-            child: _previewPanel(minHeight: 96, child: Row(children: [
-              _previewArt('treasure_chest', 64),
-              const SizedBox(width: 14),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(s.tr('المكافأة اليومية', 'Daily Reward'), style: Theme.of(context).textTheme.titleLarge),
-                Text(s.tr('اعرض تقويم المكافآت', 'View the reward calendar')),
-              ])),
-            ]))),
-        ),
-      ),
-    ],
-  ));
-
-  Widget _missionCard(Map<String, dynamic> mission) {
-    final progress = number(mission['progress']);
-    final goal = number(mission['target']);
-    final title = mission['name'] is Map ? localized(mission['name'], s.arabic)
-        : '${mission['name'] ?? mission['id']}';
-    return Padding(padding: const EdgeInsets.only(bottom: 10),
-      child: _previewPanel(minHeight: 94, child: Column(children: [
-        Row(children: [
-          _previewArt('puzzle_piece', 48),
-          const SizedBox(width: 12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 6),
-            Row(children: [
-              Expanded(child: _designProgress(progress, goal)),
-              const SizedBox(width: 8),
-              Text('$progress / $goal', textDirection: TextDirection.ltr),
-            ]),
-          ])),
-          const SizedBox(width: 10),
-          Column(children: [
-            _previewArt('coins_stack', 32),
-            Text('+${number(mission['reward_coins'])}', textDirection: TextDirection.ltr),
-          ]),
+  Widget _missions()=>_data('missions',(data){
+    final missions=arr(data['missions']).map(obj).toList();
+    final entries=_showEvents?const <Map<String,dynamic>>[]:missions;
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Padding(padding:const EdgeInsets.fromLTRB(12,6,12,6),
+        child:_designTabs(s.tr('المهام','Missions'),s.tr('الأحداث','Events'),
+          _showEvents,(value)=>setState(()=>_showEvents=value))),
+      Expanded(child:ListView(
+        key:const ValueKey('missions-single-scroll-list'),
+        padding:const EdgeInsets.fromLTRB(12,6,12,12),
+        children:[
+          if(entries.isEmpty)
+            Padding(padding:const EdgeInsets.symmetric(vertical:14),
+              child:_previewPanel(minHeight:85,child:Text(
+                _showEvents?s.tr('لا توجد فعاليات متاحة حاليًا',
+                    'No events are available right now.')
+                :s.tr('لا توجد مهام منشورة حاليًا.',
+                    'No missions are published right now.'),
+                textAlign:TextAlign.center))),
+          for(final entry in entries)_missionCard(entry),
+          const SizedBox(height:5),
+          Material(color:Colors.transparent,
+            borderRadius:BorderRadius.circular(14),clipBehavior:Clip.antiAlias,
+            child:InkWell(onTap:()=>_navigate(33),
+              child:_previewPanel(minHeight:68,child:Row(children:[
+                _previewArt('treasure_chest',43),
+                const SizedBox(width:10),
+                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+                  mainAxisSize:MainAxisSize.min,children:[
+                    Text(s.tr('المكافأة اليومية','Daily Reward'),
+                      style:Theme.of(context).textTheme.titleMedium),
+                    Text(s.tr('عرض تقويم المكافآت','View reward calendar'),
+                      style:const TextStyle(fontSize:11)),
+                  ])),
+                const Icon(Icons.chevron_left_rounded,color:PQColors.gold),
+              ]))),
+          ),
         ]),
-        if (mission['claimed'] == true)
-          Text(s.tr('تم استلام المكافأة', 'Reward claimed'),
-            style: const TextStyle(color: PQColors.muted))
-        else if (mission['eligible'] == true)
-          TextButton.icon(icon:_previewArt('coins_stack',28),onPressed: () => _perform(() async {
-            await s.mutate('missions/${mission['id']}/claim');
-            if (mounted) _reload('missions');
-          }), label: Text(s.tr('استلم المكافأة', 'Claim reward'))),
-      ])),
-    );
+      ),
+    ]);
+  });
+
+  Widget _missionCard(Map<String,dynamic> mission){
+    final progress=number(mission['progress']);
+    final goal=number(mission['target']);
+    final title=mission['name'] is Map
+      ?localized(mission['name'],s.arabic)
+      :'${mission['name']??mission['id']}';
+    return Padding(padding:const EdgeInsets.only(bottom:8),
+      child:_previewPanel(minHeight:77,child:Row(children:[
+        _previewArt('puzzle_piece',40),
+        const SizedBox(width:9),
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+          mainAxisSize:MainAxisSize.min,children:[
+          Text(title,maxLines:2,overflow:TextOverflow.ellipsis,
+            style:const TextStyle(fontWeight:FontWeight.bold,fontSize:13)),
+          const SizedBox(height:7),
+          _designProgress(progress,goal),
+          const SizedBox(height:3),
+          Text('$progress / $goal',textDirection:TextDirection.ltr,
+            style:const TextStyle(fontSize:11,color:PQColors.muted)),
+        ])),
+        const SizedBox(width:8),
+        Column(mainAxisSize:MainAxisSize.min,children:[
+          Row(mainAxisSize:MainAxisSize.min,children:[
+            _previewArt('coins_stack',25),
+            const SizedBox(width:3),
+            Text('+${number(mission['reward_coins'])}',
+              textDirection:TextDirection.ltr,
+              style:const TextStyle(fontWeight:FontWeight.bold,fontSize:12)),
+          ]),
+          const SizedBox(height:4),
+          PQMissionClaimButton(compact:true,
+            eligible:mission['eligible']==true && !s.offline && !s.isStale('missions'),
+            claimed:mission['claimed']==true,arabic:s.arabic,
+            onClaim:()=>_perform(()async{
+              await s.mutate('missions/${mission['id']}/claim');
+              if(mounted)_reload('missions');
+            })),
+        ]),
+      ])));
   }
 
   Widget _designTabs(String first, String second, bool secondSelected, ValueChanged<bool> onSelect) =>
@@ -1135,47 +1724,172 @@ class _ScreenPageState extends State<ScreenPage> {
     child: LinearProgressIndicator(value: total <= 0 ? 0 : (current / total).clamp(0.0, 1.0),
       color: PQColors.actionGreen, backgroundColor: PQColors.background, minHeight: 10));
 
-  Widget _collections() => _data('collections', (data) {
-    final levels = s.levels.where((level) => level.worldId == 'green_valley' && level.published).toList();
-    final confirmed = _completedLevelsFor(data);
-    final collected = levels.where((level) => confirmed.contains(level.id)).length;
-    return _scroll(_stack([
-      _designTabs(s.tr('الصور', 'Pictures'), s.tr('الشارات', 'Badges'),
-        _showBadges, (value) => setState(() => _showBadges = value)),
-      const SizedBox(height: 16),
-      if (_showBadges) ...[
-        for (final entry in const [
-          ['first_steps','First Steps'], ['green_valley_explorer','Green Valley Explorer'],
-          ['perfect_solver','Perfect Solver'], ['star_collector','Star Collector'], ['puzzle_master','Puzzle Master'],
-        ])
-          PQCard(child: PQTrophyBadge(title: entry[1], criterion: entry[0],
-            earned: arr(data['achievements']).contains(entry[0]))),
-      ] else ...[
-        GridView.count(crossAxisCount: 3, shrinkWrap: true, primary: false,
-          physics: const NeverScrollableScrollPhysics(), mainAxisSpacing: 10, crossAxisSpacing: 10,
-          children: [
-            for (final level in levels) _collectionTile(level, confirmed.contains(level.id)),
-          ]),
-        const SizedBox(height: 20),
-        _previewPanel(minHeight: 88, child: Row(children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(s.tr('مجموعة الوادي الأخضر', 'Green Valley Collection'),
-              style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            _designProgress(collected, levels.length),
-            const SizedBox(height: 6),
-            Text('$collected / ${levels.length}', textDirection: TextDirection.ltr),
-          ])),
-          IconButton(tooltip: s.tr('صندوق المكافأة', 'Reward Chest'), onPressed: () => _navigate(16),
-            icon: _previewArt('treasure_chest', 58)),
-        ])),
-      ],
-    ]));
+  Widget _collections()=>_data('collections',(data){
+    final worlds=_homeWorldIds();
+    final confirmed=_completedLevelsFor(data);
+    return Column(children:[
+      Padding(padding:const EdgeInsets.fromLTRB(12,8,12,8),
+        child:_designTabs(s.tr('الصور','Pictures'),s.tr('الشارات','Badges'),
+          _showBadges,(value)=>setState(()=>_showBadges=value))),
+      if(_showBadges)
+        Expanded(child:ListView(padding:const EdgeInsets.all(12),children:[
+          for(final entry in const [
+            ['first_steps','First Steps'],
+            ['green_valley_explorer','Green Valley Explorer'],
+            ['perfect_solver','Perfect Solver'],
+            ['star_collector','Star Collector'],
+            ['puzzle_master','Puzzle Master'],
+          ])PQCard(child:PQTrophyBadge(title:entry[1],criterion:entry[0],
+              earned:arr(data['achievements']).contains(entry[0]))),
+        ]))
+      else
+        Expanded(child:PageView.builder(
+          key:const ValueKey('collection-world-carousel'),
+          controller:_collectionWorldPages,
+          itemCount:worlds.length,
+          onPageChanged:(index)=>unawaited(s.chooseWorld(worlds[index])),
+          itemBuilder:(context,index){
+            final worldId=worlds[index];
+            final levels=s.levels.where((l)=>l.worldId==worldId&&l.published).toList();
+            final progress=_progressFor(worldId,data);
+            final artwork=_publishedWorldArt(worldId);
+            final local= switch(worldId){
+              'green_valley'=>'green_valley',
+              'snow_land'=>'snow_land',
+              'desert_ruins'=>'desert_city',
+              _=>'floating_island',
+            };
+            return Padding(padding:const EdgeInsets.symmetric(horizontal:12),
+              child:Column(children:[
+                SizedBox(height:80,child:_previewPanel(minHeight:72,
+                  child:Row(children:[
+                    SizedBox(width:60,height:56,child:ClipRRect(
+                      borderRadius:BorderRadius.circular(8),
+                      child:_verifiedStudioArtwork(
+                        (artwork['cover_asset_id']??
+                          artwork['background_asset_id']??'').toString(),
+                        fallback:Image.asset('assets/design/art/worlds/$local.png',
+                          fit:BoxFit.cover),fit:BoxFit.cover))),
+                    const SizedBox(width:10),
+                    Expanded(child:Text(_homeWorldTitle(worldId),
+                      maxLines:1,overflow:TextOverflow.ellipsis,
+                      style:Theme.of(context).textTheme.titleMedium)),
+                    Text('${progress.percent}%',textDirection:TextDirection.ltr,
+                      key:ValueKey('collection-percent-$worldId'),
+                      style:const TextStyle(color:PQColors.gold,fontWeight:FontWeight.bold)),
+                    const SizedBox(width:8),
+                    Text('${index+1}/${worlds.length}',textDirection:TextDirection.ltr),
+                  ]))),
+                const SizedBox(height:8),
+                Expanded(child:levels.isEmpty
+                  ?Center(child:PQEmpty(text:s.tr('لا توجد مراحل منشورة في هذا العالم',
+                    'No published levels in this world')))
+                  :GridView.builder(
+                    padding:const EdgeInsets.symmetric(vertical:8),
+                    itemCount:levels.length,
+                    gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount:3,mainAxisSpacing:10,crossAxisSpacing:10),
+                    itemBuilder:(context,i)=>_collectionTile(levels[i],
+                      confirmed.contains(levels[i].id)))),
+                const SizedBox(height:5),
+                _previewPanel(minHeight:70,child:Row(children:[
+                  Expanded(child:Column(
+                    crossAxisAlignment:CrossAxisAlignment.stretch,
+                    mainAxisSize:MainAxisSize.min,children:[
+                      Text('${progress.completed} / ${progress.total}',
+                        textDirection:TextDirection.ltr),
+                      _designProgress(progress.completed,progress.total),
+                    ])),
+                  IconButton(tooltip:s.tr('صندوق المكافأة','Reward Chest'),
+                    onPressed:()=>_navigate(16),
+                    icon:_previewArt('treasure_chest',40)),
+                ])),
+                const SizedBox(height:7),
+              ]),
+            );
+          },
+        )),
+    ]);
   });
+
+  Future<void> _setCompletedWallpaper(LevelSpec level,String target) async {
+    if(!Platform.isAndroid)return;
+    try {
+      final store=ContentStore();
+      late final Uint8List bytes;
+      try { bytes=await store.master(level); }
+      finally { store.dispose(); }
+      if(bytes.length>20*1024*1024)throw const FormatException('Wallpaper is too large');
+      await const MethodChannel('puzzlequest/wallpaper').invokeMethod<bool>(
+        'setWallpaper',{'png':bytes,'target':target});
+      if(!mounted)return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:Text(s.tr('تم تعيين الخلفية','Wallpaper updated'))));
+    } catch (_) {
+      if(!mounted)return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:Text(s.tr('تعذر تعيين الخلفية','Could not set wallpaper'))));
+    }
+  }
+
+  Future<void> _shareCompletedWallpaper(LevelSpec level) async {
+    try {
+      final store=ContentStore();
+      late final Uint8List bytes;
+      try { bytes=await store.master(level); }
+      finally { store.dispose(); }
+      final directory=await getTemporaryDirectory();
+      final file=File('${directory.path}/puzzlequest-wallpaper-${level.id}.png');
+      await file.writeAsBytes(bytes,flush:true);
+      if(!mounted)return;
+      await SharePlus.instance.share(ShareParams(
+        files:[XFile(file.path,mimeType:'image/png')],
+        subject:s.tr('خلفية من PuzzleQuest','PuzzleQuest wallpaper'),
+      ));
+    } catch(e) {
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:Text(s.tr('تعذر مشاركة الصورة. حاول مجددًا.','Could not share picture. Please retry.'))));
+    }
+  }
+
+  Future<void> _openCompletedPicture(LevelSpec level) async {
+    await showDialog<void>(context:context,builder:(ctx)=>Dialog(
+      backgroundColor:PQColors.surface,
+      child:Padding(padding:const EdgeInsets.all(16),child:Column(
+        mainAxisSize:MainAxisSize.min,children:[
+          Text(s.tr('صورة المرحلة ${level.code}','Level ${level.code} picture'),
+            style:Theme.of(ctx).textTheme.titleMedium),
+          const SizedBox(height:12),
+          AspectRatio(aspectRatio:1,child:ClipRRect(
+            borderRadius:BorderRadius.circular(12),
+            child:VerifiedLevelImage(level:level,fit:BoxFit.contain))),
+          const SizedBox(height:12),
+          FilledButton.icon(onPressed:(){
+            Navigator.pop(ctx);
+            unawaited(_shareCompletedWallpaper(level));
+          },icon:const Icon(Icons.wallpaper),
+            label:Text(s.tr('حفظ أو تعيين كخلفية','Save or set as wallpaper'))),
+          if(Platform.isAndroid) ...[
+            const SizedBox(height:8),
+            Wrap(spacing:8,runSpacing:8,alignment:WrapAlignment.center,children:[
+              for(final target in ['home','lock','both'])
+                OutlinedButton(onPressed:(){
+                  Navigator.pop(ctx);
+                  unawaited(_setCompletedWallpaper(level,target));
+                },child:Text(target=='home'?s.tr('الرئيسية','Home'):
+                  target=='lock'?s.tr('القفل','Lock'):s.tr('الاثنتان','Both'))),
+            ]),
+          ],
+          TextButton(onPressed:()=>Navigator.pop(ctx),
+            child:Text(s.tr('إغلاق','Close'))),
+        ])),
+      ));
+  }
 
   Widget _collectionTile(LevelSpec level, bool collected) => Semantics(
     label: s.tr('المرحلة ${level.code}', 'Level ${level.code}'),
-    child: Container(
+    child: InkWell(onTap:collected?()=>_openCompletedPicture(level):null,
+      child:Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(color: PQColors.surface, borderRadius: BorderRadius.circular(16),
         border: Border.all(color: collected ? PQColors.gold : PQColors.muted.withValues(alpha: .45), width: 2)),
@@ -1186,7 +1900,7 @@ class _ScreenPageState extends State<ScreenPage> {
             child: Icon(Icons.check_circle, color: PQColors.success))
         else Center(child: _levelGridIcon('lock', 25)),
       ]),
-    ),
+    )),
   );
 
   Widget _leaderboard()=>_data('leaderboard/weekly',(data)=>_scroll(_stack([
@@ -1199,19 +1913,75 @@ class _ScreenPageState extends State<ScreenPage> {
     if(arr(data['rows']).isEmpty)PQEmpty(text:s.tr('لا يوجد ترتيب منشور بعد','No leaderboard results yet')),
     PQCard(child:Text(s.tr('الضيف والحساب الخاص لا يظهران في الترتيب العام.','Guest and private accounts are not listed publicly.'))),
   ])));
-  Widget _shop()=>_data('shop',(data)=>_scroll(_stack([
-    PQCard(child:Text('${s.tr('رصيدك','Balance')} 🪙 ${s.coins}  •  💡 ${s.hints}')),
-    for(final item in arr(data['offers']))
-      PQCard(child:PQWalletPurchase(
-        title:'${obj(item)['id']}',price:number(obj(item)['price_coins']),
-        availableCoins:s.coins,state:PQPurchaseState.confirm,
-        onConfirm:()=>_confirmPurchase(obj(item)))),
-    if(arr(data['offers']).isEmpty)PQEmpty(text:s.tr('لا توجد منتجات متاحة','No offers available')),
-  ])));
+  String _offerTitle(String id) {
+    switch(id) {
+      case 'hint_pack': return s.tr('حزمة التلميحات','Hint pack');
+      case 'shuffle_pack': return s.tr('حزمة خلط القطع','Shuffle pack');
+      case 'full_image': return s.tr('عرض الصورة الكاملة','Full image preview');
+      case 'starter_pack': return s.tr('حزمة البداية','Starter pack');
+      default: return id.replaceAll('_',' ');
+    }
+  }
+  // Dashboard-provided signed shop artwork has priority. Bundled fallbacks
+  // are real illustrations and never placeholder Material glyph icons.
+  String _offerArt(String id)=>switch(id){
+    'hint_pack'=>'assets/design/art/rewards/hint_bulb.png',
+    'shuffle_pack'=>'assets/design/art/rewards/puzzle_piece.png',
+    'full_image'=>'assets/design/art/worlds/green_valley_puzzle_thumb.png',
+    'starter_pack'=>'assets/design/art/rewards/treasure_chest.png',
+    _=>'assets/design/art/rewards/coins_stack.png',
+  };
+  Widget _shopImage(Map<String,dynamic> offer) {
+    final fallback=Image.asset(_offerArt('${offer['id']}'),
+      width:94,height:94,fit:BoxFit.contain);
+    final art=obj(offer['art']);
+    final digest='${art['sha256']??''}';
+    if(digest.isEmpty)return fallback;
+    final future=_shopArtLoads.putIfAbsent(digest,()=>_shopArtStore.fileFor(art));
+    return FutureBuilder<File?>(future:future,builder:(context,snapshot) {
+      final file=snapshot.data;
+      return file==null?fallback:Image.file(file,width:94,height:94,
+        fit:BoxFit.contain,errorBuilder:(_,__,___)=>fallback);
+    });
+  }
+  Widget _shop()=>_data('shop',(data){
+    final offers=arr(data['offers']).map(obj).toList();
+    return _scroll(_stack([
+      PQCard(child:Text('${s.tr('رصيدك','Balance')} 🪙 ${s.coins}  •  💡 ${s.hints}')),
+      if(offers.isNotEmpty)GridView.builder(
+        key:const ValueKey('shop-two-column-grid'),
+        shrinkWrap:true,primary:false,
+        physics:const NeverScrollableScrollPhysics(),
+        itemCount:offers.length,
+        gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount:2,mainAxisSpacing:10,crossAxisSpacing:10,
+          childAspectRatio:.60),
+        itemBuilder:(context,index){
+          final offer=offers[index];
+          return PQCard(child:Column(
+            mainAxisAlignment:MainAxisAlignment.spaceBetween,
+            children:[
+              SizedBox(height:76,child:Center(child:_shopImage(offer))),
+              Text(_offerTitle('${offer['id']}'),
+                textAlign:TextAlign.center,maxLines:2,
+                overflow:TextOverflow.ellipsis,
+                style:Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontWeight:FontWeight.bold)),
+              Text('${number(offer['price_coins'])} 🪙',
+                textDirection:TextDirection.ltr),
+              SizedBox(width:double.infinity,child:FilledButton(
+                onPressed:()=>_confirmPurchase(offer),
+                child:Text(s.tr('شراء','Buy'),maxLines:1))),
+            ],
+          ));
+        }),
+      if(offers.isEmpty)PQEmpty(text:s.tr('لا توجد منتجات متاحة','No offers available')),
+    ]));
+  });
   Future<void> _confirmPurchase(Map<String,dynamic> offer)async{
     final yes=await showDialog<bool>(context:context,builder:(ctx)=>PuzzleDialog(
       title:Text(s.tr('تأكيد الشراء','Confirm purchase')),
-      content:Text('${offer['id']} — ${offer['price_coins']} Coins'),
+      content:Text('${_offerTitle('${offer['id']}')} — ${offer['price_coins']} Coins'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:Text(s.tr('إلغاء','Cancel'))),
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:Text(s.tr('شراء','Buy')))],
     ));
@@ -1221,6 +1991,8 @@ class _ScreenPageState extends State<ScreenPage> {
     PQCard(child:ListTile(leading:const Icon(Icons.account_circle,size:44,color:PQColors.gold),
       title:Text(s.displayName),subtitle:Text(s.guest?s.tr('حساب ضيف','Guest account'):'${s.player['email']??''}'),
       onTap:()=>_navigate(26))),
+    // Keep the illustrated language control visible before the long settings menu.
+    PQCard(child:PQLanguageSwitcher(arabic:s.arabic,onChanged:s.setLanguage)),
     _menuItem(Icons.person,26,s.tr('حسابي','My Account')),
     _menuItem(Icons.emoji_events,34,s.tr('الإنجازات','Achievements')),
     _menuItem(Icons.leaderboard,10,s.tr('الترتيب','Leaderboard')),
@@ -1228,7 +2000,6 @@ class _ScreenPageState extends State<ScreenPage> {
     _menuItem(Icons.security,28,s.tr('الخصوصية','Privacy & Security')),
     _menuItem(Icons.help_center,36,s.tr('مركز المساعدة','Help Center')),
     _menuItem(Icons.settings,40,s.tr('خيارات الموافقات','Consent Options')),
-    PQCard(child:PQLanguageSwitcher(arabic:s.arabic,onChanged:s.setLanguage)),
     PQCard(child:SwitchListTile(value:s.reduceMotion,
       title:Text(s.tr('تقليل الحركة','Reduce motion')),
       onChanged:s.setReduceMotion)),
@@ -1296,12 +2067,18 @@ class _ScreenPageState extends State<ScreenPage> {
 
   Widget _daily() => _data('rewards/daily', (data) {
     final calendar = arr(data['calendar']);
+    if(calendar.isEmpty)return _unavailableRewardData('rewards/daily');
     final day = number(data['next_day']);
     final claimed = data['claimed_today'] == true;
+    final completedCycleDays=number(data['completed_days_in_cycle']);
+    final totalClaims=number(data['total_claims']);
     // The calendar GET reports the next day, including after today's claim.
-    final claimedDay = claimed && day > 0 && day <= calendar.length
-        ? (day == 1 ? calendar.length : day - 1)
-        : null;
+    // Server-approved day survives app restarts and does not move backward.
+    final serverClaimedDay=number(data['claimed_day']);
+    final claimedDay=claimed && serverClaimedDay>0
+      ?serverClaimedDay
+      :claimed && day>0 && day<=calendar.length
+        ? (day==1?calendar.length:day-1) : null;
     final reward = day > 0 && day <= calendar.length ? obj(calendar[day - 1]) : null;
     final coins = number(reward?['coins']);
     return Stack(fit: StackFit.expand, children: [
@@ -1314,6 +2091,10 @@ class _ScreenPageState extends State<ScreenPage> {
               Text(s.tr('تقويم مكافآت ٧ أيام', '7-Day Reward Calendar'),
                 textAlign: TextAlign.center, style: const TextStyle(
                   color: Color(0xFFFFDA69), fontWeight: FontWeight.bold, fontSize: 23)),
+              if(totalClaims>0)Text(
+                s.tr('إجمالي أيام التحصيل: $totalClaims',
+                  'Total days claimed: $totalClaims'),
+                style:const TextStyle(color:PQColors.white,fontSize:12)),
               const SizedBox(height: 24),
               _previewArt('treasure_chest', 160),
               const SizedBox(height: 24),
@@ -1325,17 +2106,19 @@ class _ScreenPageState extends State<ScreenPage> {
                     Container(
                       padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
-                        color: index + 1 == claimedDay ? const Color(0xFF245C45) : const Color(0xFF3C2C81),
+                        color: index+1 <= completedCycleDays
+                          ?const Color(0xFF245C45):const Color(0xFF3C2C81),
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: index + 1 == claimedDay
-                            ? PQColors.success : index + 1 == day && !claimed
-                              ? PQColors.gold : const Color(0xFF7770AF)),
+                        border: Border.all(color:index+1 <= completedCycleDays
+                            ?PQColors.success:index+1==day && !claimed
+                              ?PQColors.gold:const Color(0xFF7770AF)),
                       ),
                       child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Column(children: [
                         Text(s.tr('يوم ${index + 1}', 'Day ${index + 1}'),
                           style: const TextStyle(fontWeight: FontWeight.bold)),
                         const SizedBox(height: 3),
-                        if (index + 1 == claimedDay)
+                        if (index+1 <= completedCycleDays ||
+                            index+1==claimedDay && claimed)
                           Icon(Icons.check_circle, size: 22, color: PQColors.success,
                             semanticLabel: s.tr('تم الاستلام', 'Claimed'))
                         else if (index == 6) _levelRatingStar(22, earned: true)
@@ -1357,7 +2140,8 @@ class _ScreenPageState extends State<ScreenPage> {
               label: claimed ? s.tr('تم الاستلام اليوم', 'Claimed today')
                 : reward == null ? s.tr('استلم مكافأة اليوم', 'Claim today')
                 : s.tr('استلم $coins عملة', 'Claim $coins Coins'),
-              onPressed: claimed || reward == null ? null : () => _perform(() async {
+              onPressed: claimed || reward == null || s.offline || s.isStale('rewards/daily')
+                ? null : () => _perform(() async {
                 await s.mutate('rewards/daily/claim');
                 _reload('rewards/daily');
               })),
@@ -1403,15 +2187,32 @@ class _ScreenPageState extends State<ScreenPage> {
   String? _otpChallengeId;
   DateTime? _resendAvailableAt;
   Timer? _otpTicker;
-  @override void initState(){super.initState();_showEvents = widget.extra['events'] == true;if(widget.id==21){
-    _otpChallengeId="${obj(widget.extra['challenge'])['challenge_id']}";
-    _resendAvailableAt=DateTime.now().add(const Duration(seconds:60));
+  @override void initState(){
+    super.initState();
+    _seenRecoveryEpoch=widget.session.recoveryEpoch;
+    _seenCatalogEpoch=widget.session.catalogEpoch;
+    widget.session.addListener(_onRecoveredSession);
+    final available=_homeWorldIds();
+    final initial=math.max(0,available.indexOf(widget.session.selectedWorldId));
+    _homeWorldIndex=initial;
+    _homeScenePages=PageController(initialPage:initial);
+    _homeCollectionPages=PageController(initialPage:initial);
+    _collectionWorldPages=PageController(initialPage:initial);
+    _showEvents = widget.extra['events'] == true;
+    if(widget.id==21){
+    _otpChallengeId=obj(widget.extra['challenge'])['challenge_id'] as String?;
+    if(_otpChallengeId!=null)_resendAvailableAt=DateTime.now().add(const Duration(seconds:60));
     _otpTicker=Timer.periodic(const Duration(seconds:1),(_){if(mounted)setState((){});});
   }}
   int get _otpWait => _resendAvailableAt==null?0:math.max(0,_resendAvailableAt!.difference(DateTime.now()).inSeconds+1);
   @override void dispose(){
+    widget.session.removeListener(_onRecoveredSession);
     _nameField.dispose();_emailField.dispose();_passwordField.dispose();_confirmPasswordField.dispose();
-    _otpTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();super.dispose();
+    _otpTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();
+    _homeScenePages.dispose();
+    _homeCollectionPages.dispose();
+    _collectionWorldPages.dispose();
+    _shopArtStore.dispose();super.dispose();
   }
   Widget _field(String title,TextEditingController controller,{bool secret=false,int lines=1,
     TextInputType? keyboard}) => Padding(padding:const EdgeInsets.symmetric(vertical:7),child:TextField(
@@ -1452,6 +2253,18 @@ class _ScreenPageState extends State<ScreenPage> {
       title:Text(s.tr('أؤكد أن عمري 13 عامًا أو أكثر','I confirm I am 13 years of age or older')),
       onChanged:(v)=>setState(()=>_confirmedAge=v??false))),
     PQAction(label:s.tr('إنشاء حساب','Create Account'),onPressed:(!_acceptedTerms||!_confirmedAge)?null:()=>_perform(()async{
+      if(_nameField.text.trim().length<2 || _nameField.text.trim().length>40){
+        _notice(s.tr('الاسم يجب أن يكون من 2 إلى 40 حرفًا','Name must be 2–40 characters'));
+        return;
+      }
+      if(!_emailField.text.contains('@') || !_emailField.text.contains('.')){
+        _notice(s.tr('أدخل بريدًا إلكترونيًا صحيحًا','Enter a valid email address'));
+        return;
+      }
+      if(_passwordField.text.length<6 || _passwordField.text.length>64){
+        _notice(s.tr('كلمة المرور من 6 إلى 64 حرفًا','Password must be 6–64 characters'));
+        return;
+      }
       if (_passwordField.text != _confirmPasswordField.text) {
         _notice(s.tr('كلمتا المرور غير متطابقتين', 'Passwords do not match'));
         return;
@@ -1467,12 +2280,16 @@ class _ScreenPageState extends State<ScreenPage> {
     return _authLayout([
       _authArt('mail'),
       const SizedBox(height:16),
-      Text('${s.tr('رمز من 6 أرقام أُرسل إلى','6-digit code sent to')} ${widget.extra['email']??''}'),
+      Text(_otpChallengeId==null
+        ? s.tr('لم يتأكد إرسال الرمز. اضغط إعادة الإرسال عند توفر الخدمة.',
+            'Verification delivery is pending. Request a new code when available.')
+        : '${s.tr('رمز من 6 أرقام أُرسل إلى','6-digit code sent to')} ${widget.extra['email']??''}'),
       TextField(controller:_codeField,keyboardType:TextInputType.number,
         maxLength:6,autofillHints:const [AutofillHints.oneTimeCode],
+        onChanged:(_)=>setState((){}),
         inputFormatters:[FilteringTextInputFormatter.digitsOnly],
         decoration:InputDecoration(labelText:s.tr('رمز التحقق','Verification Code'))),
-      PQAction(label:s.tr('تأكيد','Verify'),onPressed:_codeField.text.length!=6?null:()=>_perform(()async{
+      PQAction(label:s.tr('تأكيد','Verify'),onPressed:(_codeField.text.length!=6||_otpChallengeId==null)?null:()=>_perform(()async{
         await s.verifyOtp(_otpChallengeId??'',_codeField.text.trim(),purpose);_home();
       })),
       const SizedBox(height:8),
@@ -1515,17 +2332,51 @@ class _ScreenPageState extends State<ScreenPage> {
       onChanged:(v)=>setState(()=>_confirmedAge=v??false))),
     PQAction(label:s.tr('ابدأ كضيف','Start as Guest'),onPressed:!_confirmedAge?null:()=>_perform(
       ()=>s.startGuest(ageConfirmed:_confirmedAge),next:2)),
+    const SizedBox(height:8),
+    PQAction(label:s.tr('العب دون اتصال (تدريب)','Play offline (practice)'),outlined:true,
+      onPressed:!_confirmedAge?null:()=>_perform(s.startOfflinePractice,next:2)),
     const SizedBox(height:16),PQAction(label:s.tr('إنشاء حساب','Create Account'),outlined:true,onPressed:()=>_navigate(20)),
   ]);
   Widget _avatars()=>_scroll(_stack([
-    const PQSectionTitle(text:'Choose Avatar'),
-    for(final name in const ['explorer_boy_blue','explorer_boy_glasses','explorer_elder_scout',
-      'explorer_elder_turquoise','explorer_girl_orange','explorer_girl_purple',
-      'explorer_man_orange','explorer_woman_yellow'])
-      PQCard(child:ListTile(leading:const Icon(Icons.face,color:PQColors.gold),title:Text(name),
-        trailing:const Icon(Icons.check_circle_outline),
-        onTap:()=>_perform(()async{await s.saveProfile({'avatar':name});},next:26))),
+    Text(s.tr('اختر شخصيتك','Choose your avatar'),
+      textAlign:TextAlign.center,
+      style:Theme.of(context).textTheme.headlineSmall),
+    const SizedBox(height:6),
+    Text(s.tr('اختر صورة شخصيتك. يعمل حتى دون إنترنت.',
+      'Choose your portrait. Available offline.'),
+      textAlign:TextAlign.center),
+    const SizedBox(height:14),
+    PuzzleAvatarPicker(
+      selectedId:'${s.player['avatar']??''}',arabic:s.arabic,
+      onSelected:(value)=>_perform(()async{
+        await s.chooseAvatar(value);
+      },next:26),
+    ),
   ]));
+  Future<void> _confirmAccountLogout() async {
+    final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>
+      AlertDialog(
+        title:Text(s.tr('تسجيل الخروج','Log Out')),
+        content:Text(s.tr(
+          'تأكيد تسجيل الخروج؟ البازل اللي تم تحميلها على الجهاز هتفضل محفوظة، والمكافآت تعتمد على السيرفر.',
+          'Sign out? Puzzles cached on this device remain saved. Rewards are server-authoritative.')),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(ctx,false),
+            child:Text(s.tr('إلغاء','Cancel'))),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,true),
+            child:Text(s.tr('تسجيل الخروج','Log Out'))),
+        ],
+      ));
+    if(confirmed!=true || !mounted)return;
+    await _perform(()async{
+      await s.logout();
+      if(!mounted)return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder:(_)=>ScreenPage(session:s,id:18)),
+        (_)=>false);
+    });
+  }
+
   Widget _account()=>_scroll(_stack([
     PQCard(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text(s.displayName,style:Theme.of(context).textTheme.headlineSmall),
@@ -1536,7 +2387,17 @@ class _ScreenPageState extends State<ScreenPage> {
     _menuItem(Icons.face,25,s.tr('اختر شخصية','Choose Avatar')),
     _menuItem(Icons.security,28,s.tr('الخصوصية والأمان','Privacy & Security')),
     _menuItem(Icons.verified_user,40,s.tr('الموافقات','Consents')),
-    if(s.guest)PQAction(label:s.tr('احفظ تقدم الضيف','Save Guest Progress'),onPressed:()=>_navigate(29)),
+    PQCard(child:PQLanguageSwitcher(
+      arabic:s.arabic,onChanged:s.setLanguage)),
+    PQAction(
+      label:s.tr('تسجيل الخروج','Log Out'),
+      outlined:true,onPressed:_confirmAccountLogout),
+    if(s.guest)PQAction(
+      label:s.tr('إنشاء حساب لحفظ تقدمك','Create an Account'),
+      onPressed:()=>_navigate(20)),
+    if(s.previousGuestToken!=null)PQAction(
+      label:s.tr('دمج تقدم الضيف السابق','Merge Previous Guest Progress'),
+      outlined:true,onPressed:()=>_navigate(29)),
   ]));
   Widget _editProfile()=>_scroll(_stack([
     const PQSectionTitle(text:'Edit Profile'),
@@ -1880,11 +2741,47 @@ class _ScreenPageState extends State<ScreenPage> {
     action: () => _navigate(3),
   );
 
-  bool _push=false,_personalizedAds=false,_consentLoaded=false;
+  bool _push=false,_promotionalPush=false,_personalizedAds=false,_consentLoaded=false;
+  String _pushRegistrationLabel(){
+    switch(s.pushRegistrationState){
+      case 'registered':return s.tr(
+        '✅ الجهاز مُسجّل لاستقبال Push', '✅ This device is registered for Push');
+      case 'build_not_configured':return s.tr(
+        'هذه النسخة غير مهيّأة لـ Firebase Push. يلزم APK جديد بإعداد Firebase صحيح؛ تسجيل الدخول أو الموافقة وحدهما لا يكفيان.',
+        'This APK has no Firebase Push configuration. A correctly configured app build is required; signing in or allowing alerts alone cannot register a device.');
+      case 'login_required':return s.tr('سجّل الدخول لربط الجهاز بحسابك.',
+        'Sign in to link this device to your account.');
+      case 'os_permission_missing':return s.tr(
+        'إذن الإشعارات مرفوض في إعدادات الهاتف.',
+        'Notification permission is disabled in system settings.');
+      case 'fcm_token_unavailable':return s.tr(
+        'Firebase لم يُرجع رمزًا للجهاز. تحقق من اتصال الإنترنت وإعداد Firebase.',
+        'Firebase did not provide a device token. Check connectivity and Firebase configuration.');
+      case 'registration_failed':return s.tr(
+        'تعذّر ربط الجهاز بالسيرفر. تحقق من الإنترنت وإعداد Firebase وحاول مجددًا.',
+        'Could not register this device with the server. Check connectivity and Firebase, then retry.');
+      case 'consent_off':return s.tr(
+        'الإشعارات معطّلة باختيارك.', 'Notifications are disabled by your choice.');
+      default:return s.tr(
+        'لم يتم تسجيل جهاز Push بعد.', 'No Push device has been registered yet.');
+    }
+  }
   Widget _consent(){
+    if(!PushService.enabledInBuild){
+      // AdMob QA units are nonpersonalized demo requests. Do not expose
+      // Push controls, request OS permission, or submit consent to the
+      // production account from this separate test-signed application.
+      return _scroll(_stack([
+        const PQSectionTitle(text:'Privacy Consent'),
+        PQCard(child:Text(s.tr(
+          'هذه نسخة QA مخصصة لتجربة اللعب والإعلانات التجريبية فقط. الإشعارات وإدارة موافقتها متاحتان في التطبيق الأصلي، ولا تُغيّر هذه النسخة أي إعداد إشعارات في حسابك.',
+          'This QA build is for game testing and sample ads only. Notifications and consent are managed in the original app; this build will not change your account notification settings.'))),
+      ]));
+    }
     if(!_consentLoaded){
       final prefs=obj(s.player['preferences']);
       _push=prefs['push']==true;
+      _promotionalPush=prefs['promotional_push']==true;
       _personalizedAds=prefs['personalized_ads']==true;
       _consentLoaded=true;
     }
@@ -1892,16 +2789,47 @@ class _ScreenPageState extends State<ScreenPage> {
     const PQSectionTitle(text:'Privacy Consent'),
     PQCard(child:SwitchListTile(title:Text(s.tr('الإشعارات الاختيارية','Optional notifications')),
       value:_push,onChanged:(v)=>setState(()=>_push=v))),
+    PQCard(child:SwitchListTile(
+      title:Text(s.tr('عروض وصور العوالم الجديدة (اختياري)',
+        'New world previews and promotional alerts (optional)')),
+      subtitle:Text(s.tr('موافقة منفصلة يمكن إلغاؤها من هنا',
+        'Separate consent; disable at any time')),
+      value:_push && _promotionalPush,
+      onChanged:_push?(v)=>setState(()=>_promotionalPush=v):null)),
     PQCard(child:SwitchListTile(title:Text(s.tr('إعلانات مخصصة','Personalized ads')),
       value:_personalizedAds,onChanged:(v)=>setState(()=>_personalizedAds=v))),
+    PQCard(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Text(s.tr('حالة تسجيل الجهاز للإشعارات','Push device registration status'),
+        style:const TextStyle(fontWeight:FontWeight.bold)),
+      const SizedBox(height:8),
+      Text(_pushRegistrationLabel()),
+      if(s.authenticated && !s.offline && _push &&
+          s.pushRegistrationState!='registered' &&
+          s.pushRegistrationState!='build_not_configured')
+        PQAction(label:s.tr('إعادة محاولة تسجيل الجهاز','Retry device registration'),
+          onPressed:()=>_perform(()async{
+            final registered=await s.retryPushRegistration();
+            if(mounted)setState((){});
+            _notice(registered
+              ?s.tr('تم تسجيل الجهاز لاستقبال الإشعارات.','Device registered for Push.')
+              :_pushRegistrationLabel());
+          })),
+    ])),
     PQCard(child:Text(s.tr('التتبع والتسويق والتحليلات غير الضرورية مغلقة افتراضيًا.','Non-essential tracking, marketing and analytics are off by default.'))),
     PQAction(label:s.tr('حفظ الخيارات','Save Choices'),onPressed:()=>_perform(()async{
-      await s.mutate('account/consent',{
-        'document_version':'v1','choices':{'notifications':_push,
-          'personalized_ads':_personalizedAds,'terms_accepted':true},
-      });
-      try{await s.configurePush(_push);}
-      catch(e){_notice(_errorText(e));}
+      final requested=_push;
+      final granted=await s.setNotificationChoice(requested,
+          personalizedAds:_personalizedAds,promotionalPush:_promotionalPush);
+      if(mounted)setState((){
+          _push=granted;
+          if(!granted)_promotionalPush=false;
+        });
+      if(requested && !granted) _notice(s.tr(
+        'الإشعارات غير مسموحة على الجهاز. يمكنك تغييرها من إعدادات الهاتف.',
+        'Notifications are disabled on this device. You can change this in system settings.'));
+      else if(requested && s.pushRegistrationState!='registered')
+        _notice(_pushRegistrationLabel());
+      else _notice(s.tr('تم حفظ اختياراتك.','Your choices were saved.'));
     })),
   ]));
   }
