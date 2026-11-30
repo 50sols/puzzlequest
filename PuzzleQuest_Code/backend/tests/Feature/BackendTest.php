@@ -90,7 +90,45 @@ final class BackendTest extends TestCase {
     public function test_completion_grants_500_once_and_replay_only_improves_rating(): void {$u=$this->guest();$a=$this->start($u);$result=$this->complete($u,$a['id']);$this->assertSame('completed',$result['state']);$this->assertSame(3,$result['rating']);$this->assertSame(800,$result['wallet']['coins']);$replay=$this->start($u);$this->complete($u,$replay['id']);$this->assertSame(800,app(Wallet::class)->balance($u['player']['id'])['coins']);$this->assertSame(3,(int)DB::table('progress')->where('user_id',$u['player']['id'])->sum('best_stars'));}
     public function test_invalid_snap_does_not_place_or_grant(): void {$u=$this->guest();$a=$this->start($u);$events=$this->events($a['id']);$events[0]['anchor']=[9999,9999];$this->postJson('/api/v1/attempts/'.$a['id'].'/events',['events'=>$events],$this->headers($u))->assertUnprocessable();$this->assertSame([],Json::read(DB::table('attempts')->where('id',$a['id'])->value('placed')));}
     public function test_countdown_expiry_fails_and_pause_does_not_spend_game_time(): void {$u=$this->guest();$a=$this->start($u);$this->travel(10)->seconds();$paused=$this->postJson('/api/v1/attempts/'.$a['id'].'/clock',['action'=>'pause'],$this->headers($u))->assertOk()->json();$this->travel(100)->seconds();$view=$this->getJson('/api/v1/attempts/'.$a['id'],$this->headers($u))->assertOk()->json();$this->assertSame($paused['elapsed_ms'],$view['elapsed_ms']);$this->postJson('/api/v1/attempts/'.$a['id'].'/clock',['action'=>'resume'],$this->headers($u))->assertOk();$this->travel(361)->seconds();$this->postJson('/api/v1/attempts/'.$a['id'].'/events',['events'=>$this->events($a['id'])],$this->headers($u))->assertOk()->assertJsonPath('state','timed_out');$this->assertDatabaseCount('progress',0);}
-    public function test_hint_only_counts_when_consumed_and_caps_rating(): void {$u=$this->guest();$a=$this->start($u);$this->postJson('/api/v1/attempts/'.$a['id'].'/assistance',['type'=>'hint'],$this->headers($u))->assertOk();$result=$this->complete($u,$a['id']);$this->assertSame(2,$result['rating']);$this->assertSame(1,$result['wallet']['hints']);}
+    public function test_hint_only_counts_when_consumed_and_caps_rating(): void {$u=$this->guest();$a=$this->start($u);$this->postJson('/api/v1/attempts/'.$a['id'].'/assistance',
+    ['type'=>'hint','piece_id'=>'piece_000'],$this->headers($u))->assertOk()
+    ->assertJsonPath('piece_id','piece_000');$result=$this->complete($u,$a['id']);$this->assertSame(2,$result['rating']);$this->assertSame(1,$result['wallet']['hints']);}
+    public function test_hint_requires_selected_unplaced_piece_without_charging_for_invalid_selection(): void {
+        $u=$this->guest();$a=$this->start($u);
+        $uid=$u['player']['id'];
+        $wallet=app(Wallet::class)->balance($uid);
+        $endpoint='/api/v1/attempts/'.$a['id'].'/assistance';
+        $this->postJson($endpoint,['type'=>'hint'],$this->headers($u))->assertUnprocessable();
+        $this->postJson($endpoint,['type'=>'hint','piece_id'=>'foreign_piece'],
+            $this->headers($u))->assertUnprocessable();
+        $this->assertSame($wallet['hints'],app(Wallet::class)->balance($uid)['hints']);
+        $this->assertSame(0,DB::table('attempts')->where('id',$a['id'])->value('hints_used'));
+        $piece=Json::read(DB::table('attempts')->where('id',$a['id'])->value('snapshot'))['manifest']['pieces'][5]['id'];
+        $this->postJson($endpoint,['type'=>'hint','piece_id'=>$piece],
+            $this->headers($u))->assertOk()->assertJsonPath('piece_id',$piece);
+        $this->assertSame($wallet['hints']-1,app(Wallet::class)->balance($uid)['hints']);
+    }
+    public function test_daily_claims_survive_new_sessions_and_cycle_after_seven_days(): void {
+        $u=$this->guest();$uid=$u['player']['id'];
+        for($day=1;$day<=8;$day++){
+            $this->getJson('/api/v1/rewards/daily',$this->headers($u))
+                ->assertOk()->assertJsonPath('next_day',$day>7?1:$day)
+                ->assertJsonPath('claimed_today',false);
+            $r=$this->postJson('/api/v1/rewards/daily/claim',[],
+                $this->headers($u))->assertOk();
+            $r->assertJsonPath('claimed_day',$day>7?1:$day)
+                ->assertJsonPath('total_claims',$day)
+                ->assertJsonPath('claimed_today',true);
+            $this->getJson('/api/v1/rewards/daily',$this->headers($u))
+                ->assertOk()->assertJsonPath('total_claims',$day)
+                ->assertJsonPath('claimed_day',$day>7?1:$day)
+                ->assertJsonPath('claimed_today',true);
+            $this->postJson('/api/v1/rewards/daily/claim',[],
+                $this->headers($u))->assertConflict();
+            if($day<8)$this->travel(1)->days();
+        }
+        $this->assertSame(8,DB::table('claims')->where('user_id',$uid)->where('type','daily')->count());
+    }
     public function test_shuffle_purchase_is_atomic_and_requires_paused_attempt(): void {$u=$this->guest();$a=$this->start($u);$this->postJson('/api/v1/attempts/'.$a['id'].'/assistance',['type'=>'shuffle','confirm_purchase'=>true],$this->headers($u))->assertConflict();$this->postJson('/api/v1/attempts/'.$a['id'].'/clock',['action'=>'pause'],$this->headers($u))->assertOk();$this->postJson('/api/v1/attempts/'.$a['id'].'/assistance',['type'=>'shuffle','confirm_purchase'=>true],$this->headers($u))->assertOk()->assertJsonPath('wallet.coins',150);$this->assertSame(1,DB::table('attempts')->where('id',$a['id'])->value('shuffles_used'));}
     public function test_daily_rewards_are_single_claim_utc_and_missing_days_do_not_reset(): void {$u=$this->guest();$this->postJson('/api/v1/rewards/daily/claim',[],$this->headers($u))->assertOk()->assertJsonPath('wallet.coins',350);$this->postJson('/api/v1/rewards/daily/claim',[],$this->headers($u))->assertConflict();$this->travel(3)->days();$this->postJson('/api/v1/rewards/daily/claim',[],$this->headers($u))->assertOk()->assertJsonPath('wallet.coins',425);}
     public function test_village_landmark_requires_puzzle_completion_then_explicit_restoration(): void {

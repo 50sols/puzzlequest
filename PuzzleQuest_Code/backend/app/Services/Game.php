@@ -106,18 +106,20 @@ final class Game {
         $this->wallet->change($uid,'first:'.$a->level_id,['coins'=>500],['attempt_id'=>$id]);
         $this->awardBadges($uid);
     }
-    public function assist(int $uid,string $id,string $type,bool $buy,string $operation): array {
+    public function assist(int $uid,string $id,string $type,bool $buy,string $operation,?string $pieceId=null): array {
         $a=$this->owned($uid,$id);$v=Json::read($a->snapshot);if($a->offline||!in_array($a->state,['playing','paused'],true)||$this->elapsed($a)>=$v['level_time_limit_seconds']*1000)Json::fail('attempt_not_eligible',409);
         $remaining=array_values(array_diff(array_column($v['manifest']['pieces'],'id'),Json::read($a->placed)));
         if($type==='shuffle'&&count($remaining)<2)Json::fail('not_enough_unplaced_pieces',409);
         if($type==='hint'&&!$remaining)Json::fail('no_unplaced_piece',409);
+        if($type==='hint'&&($pieceId===null||!in_array($pieceId,$remaining,true)))
+            Json::fail('hint_piece_must_be_selected_and_unplaced',422);
         if($type==='shuffle'){
             if($a->state!=='paused')Json::fail('shuffle_requires_pause',409);
             $price=(int)collect(config('puzzlequest.rules.store.offers'))->firstWhere('id','shuffle_pack')['price_coins'];
             $balance=$this->wallet->balance($uid);if($balance['shuffle_uses']>0)$this->wallet->change($uid,'shuffle:'.$operation,['shuffle_uses'=>-1]);elseif($buy)$this->wallet->change($uid,'shuffle-buy:'.$operation,['coins'=>-$price]);else Json::fail('shuffle_confirmation_required',409,['price_coins'=>$price]);
             shuffle($remaining);DB::table('attempts')->where('id',$id)->increment('shuffles_used');return ['tray_order'=>$remaining,'wallet'=>$this->wallet->balance($uid)];
         }
-        if($type==='hint'){$this->wallet->change($uid,'hint:'.$operation,['hints'=>-1]);DB::table('attempts')->where('id',$id)->increment('hints_used');$piece=collect($v['manifest']['pieces'])->firstWhere('id',$remaining[0]);return ['piece_id'=>$piece['id'],'target_anchor'=>$piece['snap_anchor_px'],'wallet'=>$this->wallet->balance($uid)];}
+        if($type==='hint'){$this->wallet->change($uid,'hint:'.$operation,['hints'=>-1]);DB::table('attempts')->where('id',$id)->increment('hints_used');$piece=collect($v['manifest']['pieces'])->firstWhere('id',$pieceId);return ['piece_id'=>$piece['id'],'target_anchor'=>$piece['snap_anchor_px'],'wallet'=>$this->wallet->balance($uid)];}
         Json::fail('unsupported_assistance');
     }
     public function reserve(int $uid,string $attempt,string $resource,int $quantity): array {

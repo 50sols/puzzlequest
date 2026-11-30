@@ -11,9 +11,49 @@ final class Rewards {
         if($v['once_per_player'])DB::table('claims')->insert(['user_id'=>$uid,'type'=>'purchase_once','reference'=>$offer,'created_at'=>now()]);return ['wallet'=>$result,'offer'=>$offer];
     }
     public function daily(int $uid,bool $claim=false): array {
-        $history=DB::table('claims')->where('user_id',$uid)->where('type','daily')->orderByDesc('id');$last=$history->first();$claimedToday=$history->clone()->where('reference',now()->toDateString())->exists();$next=$last?(Json::read($last->payload)['day']%7)+1:1;
-        if($claim){if($claimedToday)Json::fail('already_claimed_today',409);$reward=config('puzzlequest.rules.daily_reward.days')[$next-1];$this->wallet->change($uid,'daily:'.now()->toDateString(),['coins'=>(int)$reward['coins'],'hints'=>(int)$reward['hints']]);DB::table('claims')->insert(['user_id'=>$uid,'type'=>'daily','reference'=>now()->toDateString(),'payload'=>Json::encode(['day'=>$next]),'created_at'=>now()]);$claimedToday=true;}
-        return ['claimed_today'=>$claimedToday,'next_day'=>$next,'calendar'=>config('puzzlequest.rules.daily_reward.days'),'next_reset_at'=>now()->addDay()->startOfDay()->toIso8601String(),'wallet'=>$this->wallet->balance($uid)];
+        // Durable seven-day cycle is derived from this player's historical DB
+        // claims, NOT a device cache, a temporary token or current date alone.
+        // One row per UTC day, with an explicit claimed_day for mobile display.
+        return DB::transaction(function()use($uid,$claim){
+            DB::table('users')->where('id',$uid)->lockForUpdate()->first();
+            $today=now('UTC')->toDateString();
+            $history=DB::table('claims')->where('user_id',$uid)
+                ->where('type','daily')->orderBy('reference')->get();
+            $last=$history->last();
+            $claimedToday=$history->contains('reference',$today);
+            $lastIndex=$last ? (int)(Json::read($last->payload)['day']??0) : 0;
+            // A legacy claim may lack a payload: preserve historical count.
+            if($lastIndex<1||$lastIndex>7)
+                $lastIndex=$history->count()>0?(($history->count()-1)%7)+1:0;
+            $next=($lastIndex%7)+1;
+            $claimedDay=$claimedToday?$lastIndex:null;
+            $calendar=config('puzzlequest.rules.daily_reward.days');
+            if($claim){
+                if($claimedToday)Json::fail('already_claimed_today',409);
+                $reward=$calendar[$next-1];
+                $this->wallet->change($uid,'daily:'.$today,
+                    ['coins'=>(int)$reward['coins'],'hints'=>(int)$reward['hints']]);
+                DB::table('claims')->insert([
+                    'user_id'=>$uid,'type'=>'daily','reference'=>$today,
+                    'payload'=>Json::encode(['day'=>$next]),
+                    'created_at'=>now('UTC'),
+                ]);
+                $claimedToday=true;
+                $claimedDay=$next;
+                $next=($next%7)+1;
+                $historyCount=$history->count()+1;
+            }else $historyCount=$history->count();
+            return [
+                'claimed_today'=>$claimedToday,
+                'claimed_day'=>$claimedDay,
+                'last_claimed_date'=>$last?->reference,
+                'total_claims'=>$historyCount,
+                'next_day'=>$next,
+                'calendar'=>$calendar,
+                'next_reset_at'=>now('UTC')->addDay()->startOfDay()->toIso8601String(),
+                'wallet'=>$this->wallet->balance($uid),
+            ];
+        },3);
     }
     public function missions(int $uid): array {
         $rows=[];foreach(['daily'=>now()->startOfDay(),'weekly'=>now()->startOfWeek(\Carbon\CarbonInterface::MONDAY)]as$period=>$start){$successes=DB::table('attempts')->where('user_id',$uid)->where('state','completed')->where('completed_at','>=',$start)->get();$pieces=DB::table('game_events')->where('user_id',$uid)->where('type','piece_placed')->where('created_at','>=',$start)->count();foreach(config('puzzlequest.rules.missions.'.$period)as$m){$progress=match($m['type']){'successful_attempts'=>$successes->count(),'unique_correct_piece_placements'=>$pieces,'successful_attempt_without_any_used_assistance'=>$successes->filter(fn($a)=>$a->hints_used+$a->shuffles_used+$a->full_images_used===0)->count(),default=>0};$ref=$m['id'].':'.$start->toDateString();$rows[]=$m+['period'=>$period,'cycle'=>$start->toDateString(),'progress'=>$progress,'eligible'=>$progress>=$m['target'],'claimed'=>DB::table('claims')->where('user_id',$uid)->where('type','mission')->where('reference',$ref)->exists()];}}

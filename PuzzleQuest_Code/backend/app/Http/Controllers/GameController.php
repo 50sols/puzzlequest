@@ -18,7 +18,12 @@ final class GameController extends Controller {
     public function clock(Request $r,string $id){$d=$r->validate(['action'=>'required|in:pause,resume,ad-start']);return response()->json($this->game->clock($this->uid($r),$id,$d['action']));}
     private function events(Request $r,string $key='events'): array{return $r->validate([$key=>'required|array|min:1|max:100',$key.'.*.event_id'=>'required|uuid',$key.'.*.piece_id'=>'required|string|max:32',$key.'.*.anchor'=>'required|array|size:2',$key.'.*.anchor.*'=>'required|numeric|between:-1000,2000'])[$key];}
     public function eventsBatch(Request $r,string $id){return response()->json($this->game->eventBatch($this->uid($r),$id,$this->events($r)));}
-    public function assist(Request $r,string $id){$d=$r->validate(['type'=>'required|in:hint,shuffle','confirm_purchase'=>'sometimes|boolean']);return response()->json($this->game->assist($this->uid($r),$id,$d['type'],$d['confirm_purchase']??false,$r->attributes->get('operation_key')));}
+    public function assist(Request $r,string $id){$d=$r->validate(['type'=>'required|in:hint,shuffle',
+    'piece_id'=>'required_if:type,hint|string|max:32',
+    'confirm_purchase'=>'sometimes|boolean']);
+    return response()->json($this->game->assist($this->uid($r),$id,$d['type'],
+        $d['confirm_purchase']??false,$r->attributes->get('operation_key'),
+        $d['piece_id']??null));}
     public function reserve(Request $r,string $id){$d=$r->validate(['resource'=>'required|in:hints,shuffle_uses,full_image_uses','quantity'=>'required|integer|between:1,10']);return response()->json($this->game->reserve($this->uid($r),$id,$d['resource'],$d['quantity']));}
     public function sync(Request $r,string $id){$events=$this->events($r,'journal');$d=$r->validate(['elapsed_ms'=>'required|integer|min:0','allocations'=>'present|array|max:30','allocations.*.allocation_id'=>'required|uuid','allocations.*.used'=>'required|integer|min:0']);return response()->json($this->game->sync($this->uid($r),$id,$events,$d['elapsed_ms'],$d['allocations']));}
     public function shop(){
