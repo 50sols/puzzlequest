@@ -57,7 +57,14 @@ final class Game {
     public function owned(int $uid,string $id): object { $a=DB::table('attempts')->where('id',$id)->where('user_id',$uid)->lockForUpdate()->first();if(!$a)Json::fail('attempt_not_found',404);return $a; }
     public function elapsed(object $a): int { return (int)$a->elapsed_ms+($a->active_since?(int)max(0,CarbonImmutable::parse($a->active_since)->diffInMilliseconds(now())):0); }
     public function view(int $uid,string $id): array {
-        $a=$this->owned($uid,$id);$v=Json::read($a->snapshot);$elapsed=$this->elapsed($a);return ['id'=>$a->id,'level_id'=>$a->level_id,'revision_id'=>$a->revision_id,'state'=>($a->state==='playing'&&$elapsed>=$v['level_time_limit_seconds']*1000)?'timed_out':$a->state,'offline'=>(bool)$a->offline,'placed_piece_ids'=>Json::read($a->placed),'elapsed_ms'=>$elapsed,'remaining_ms'=>max(0,$v['level_time_limit_seconds']*1000-$elapsed),'hints_used'=>$a->hints_used,'shuffles_used'=>$a->shuffles_used,'full_image_uses'=>$a->full_images_used,'rating'=>$a->rating,'score'=>$a->score,'rank_verified'=>(bool)$a->rank_verified,'ticket_expires_at'=>$a->ticket_expires_at,'wallet'=>$this->wallet->balance($uid)];
+        $a=$this->owned($uid,$id);$v=Json::read($a->snapshot);$elapsed=$this->elapsed($a);
+        $coins=0;$bonusClaimed=false;
+        if($a->state==='completed'){
+            $first=DB::table('ledger')->where('user_id',$uid)->where('reference','first:'.$a->level_id)->first();
+            $coins=$first&&(Json::read($first->metadata)['attempt_id']??null)===$id?500:0;
+            $bonusClaimed=DB::table('reward_requests')->where('attempt_id',$id)->where('type','bonus_coins')->where('state','granted')->exists();
+        }
+        return ['id'=>$a->id,'level_id'=>$a->level_id,'revision_id'=>$a->revision_id,'state'=>($a->state==='playing'&&$elapsed>=$v['level_time_limit_seconds']*1000)?'timed_out':$a->state,'offline'=>(bool)$a->offline,'placed_piece_ids'=>Json::read($a->placed),'elapsed_ms'=>$elapsed,'remaining_ms'=>max(0,$v['level_time_limit_seconds']*1000-$elapsed),'hints_used'=>$a->hints_used,'shuffles_used'=>$a->shuffles_used,'full_image_uses'=>$a->full_images_used,'rating'=>$a->rating,'score'=>$a->score,'coins_awarded'=>$coins,'bonus_coins_claimed'=>$bonusClaimed,'rank_verified'=>(bool)$a->rank_verified,'ticket_expires_at'=>$a->ticket_expires_at,'wallet'=>$this->wallet->balance($uid)];
     }
     public function clock(int $uid,string $id,string $action): array {
         $a=$this->owned($uid,$id);if($a->offline||!in_array($a->state,['playing','paused','ad_playing'],true))Json::fail('invalid_attempt_state',409);
