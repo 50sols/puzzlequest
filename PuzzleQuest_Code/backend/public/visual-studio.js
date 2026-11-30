@@ -245,6 +245,117 @@
       imagePickers.get(field)?.refresh();
     }
   };
+  // Published-world drag-and-drop changes only catalog display order. Stage
+  // codes (world.position-N) and all immutable game revisions stay untouched.
+  const orderList=E('world-order-list');
+  if(orderList&&data.can_reorder_worlds){
+    const save=E('world-order-save'),reset=E('world-order-reset'),status=E('world-order-status');
+    let baseline=worlds.filter(w=>w.published).map(w=>w.id);
+    let pending=[...baseline],dragging=null,busy=false;
+    const dirty=()=>pending.some((id,i)=>id!==baseline[i]);
+    const report=(message,error=false)=>{
+      status.textContent=message;
+      status.classList.toggle('is-error',error);
+    };
+    const render=()=>{
+      orderList.replaceChildren();
+      save.disabled=busy||!dirty();
+      reset.disabled=busy||!dirty();
+      for(const [index,id] of pending.entries()){
+        const world=worlds.find(w=>w.id===id);
+        if(!world)continue;
+        const row=document.createElement('li');
+        row.className='vs-order-row';row.draggable=!busy;row.dataset.worldId=id;
+        const grip=document.createElement('span');grip.className='vs-order-grip';
+        grip.setAttribute('aria-hidden','true');grip.textContent='⠿';
+        const number=document.createElement('strong');number.className='vs-order-number';
+        number.textContent=String(index+1);
+        const title=document.createElement('span');title.className='vs-order-name';
+        title.textContent=name(world);
+        const code=document.createElement('code');code.textContent=id;
+        const arrows=document.createElement('span');arrows.className='vs-order-arrows';
+        const step=(delta)=>{
+          const current=pending.indexOf(id),next=current+delta;
+          if(next<0||next>=pending.length||busy)return;
+          [pending[current],pending[next]]=[pending[next],pending[current]];
+          report('الترتيب الجديد غير محفوظ بعد.');render();
+          const moved=Array.from(orderList.querySelectorAll('li'))[next];
+          moved?.querySelector('.vs-order-arrow')?.focus();
+        };
+        for(const [glyph,delta,label] of [['↑',-1,'رفع'],['↓',1,'خفض']]){
+          const button=document.createElement('button');button.type='button';
+          button.className='secondary vs-order-arrow';button.textContent=glyph;
+          button.disabled=busy||index+delta<0||index+delta>=pending.length;
+          button.setAttribute('aria-label',label+' ترتيب '+name(world));
+          button.addEventListener('click',()=>step(delta));arrows.append(button);
+        }
+        row.append(grip,number,title,code,arrows);
+        row.addEventListener('dragstart',event=>{
+          if(busy){event.preventDefault();return;}
+          dragging=id;row.classList.add('is-dragging');
+          event.dataTransfer.effectAllowed='move';
+          event.dataTransfer.setData('text/plain',id);
+        });
+        row.addEventListener('dragover',event=>{
+          if(!dragging||dragging===id)return;
+          event.preventDefault();event.dataTransfer.dropEffect='move';
+          row.classList.add('is-drop-target');
+        });
+        row.addEventListener('dragleave',()=>row.classList.remove('is-drop-target'));
+        row.addEventListener('drop',event=>{
+          event.preventDefault();row.classList.remove('is-drop-target');
+          if(!dragging||dragging===id)return;
+          const moved=dragging;dragging=null;
+          pending.splice(pending.indexOf(moved),1);
+          const midpoint=row.getBoundingClientRect().top+row.getBoundingClientRect().height/2;
+          pending.splice(pending.indexOf(id)+(event.clientY>midpoint?1:0),0,moved);
+          report('الترتيب الجديد غير محفوظ بعد.');render();
+        });
+        row.addEventListener('dragend',()=>{
+          dragging=null;
+          orderList.querySelectorAll('li').forEach(item=>item.classList.remove('is-dragging','is-drop-target'));
+        });
+        orderList.append(row);
+      }
+      if(!pending.length)report('لا توجد عوالم منشورة لإعادة ترتيبها.');
+    };
+    reset.addEventListener('click',()=>{
+      pending=[...baseline];report('تم إلغاء التغييرات غير المحفوظة.');render();
+    });
+    save.addEventListener('click',async()=>{
+      if(busy||!dirty())return;
+      if(!window.confirm('حفظ ترتيب ظهور العوالم المنشورة لجميع اللاعبين؟'))return;
+      busy=true;report('جارٍ حفظ الترتيب على السيرفر…');render();
+      try{
+        const form=new FormData();
+        form.append('_token',document.querySelector('meta[name="csrf-token"]').content);
+        form.append('action','world_reorder');
+        form.append('expected_revision',data.world_order_revision);
+        pending.forEach((id,index)=>form.append('world_ids['+index+']',id));
+        const response=await fetch('/admin/visual-studio',{
+          method:'POST',credentials:'same-origin',
+          headers:{'Accept':'application/json'},body:form,
+        });
+        const body=await response.json().catch(()=>({}));
+        if(!response.ok)throw new Error(Object.values(body.errors||{}).flat().join(' — ')||
+          body.message||'تعذر حفظ ترتيب العوالم.');
+        if(!body.saved||!Array.isArray(body.world_ids))throw new Error('استجابة حفظ غير مكتملة.');
+        baseline=[...body.world_ids];pending=[...baseline];
+        data.world_order_revision=body.revision;
+        const rank=new Map(baseline.map((id,index)=>[id,index]));
+        worlds.sort((a,b)=>{
+          if(Boolean(a.published)!==Boolean(b.published))return a.published?-1:1;
+          const ai=rank.get(a.id)??Number.MAX_SAFE_INTEGER;
+          const bi=rank.get(b.id)??Number.MAX_SAFE_INTEGER;
+          return ai-bi||(a.position-b.position)||a.id.localeCompare(b.id);
+        });
+        worldsList();report('✓ تم حفظ ترتيب العوالم المنشورة، وسيظهر بالترتيب الجديد في كتالوج اللعبة.');
+      }catch(error){
+        report(error.message||'تعذر حفظ الترتيب. لم يتغير ترتيب العرض على السيرفر.',true);
+      }finally{busy=false;render();}
+    });
+    render();
+  }
   const worldsList=()=>{
     clear(E('world-list'),worlds.length?'':'لا توجد عوالم');
     for(const w of worlds)E('world-list').append(listButton(name(w),
