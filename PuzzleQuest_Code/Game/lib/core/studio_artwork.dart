@@ -97,6 +97,29 @@ class StudioArtworkStore {
       if(entity is! File)continue;
       final name=entity.uri.pathSegments.last;
       if(!RegExp(r'^[a-f0-9]{64}
+      final stat=await entity.stat();
+      items.add(FileStatEntry(entity,stat.size,stat.modified));
+      size+=stat.size;
+    }
+    if(size<=maxArtworkBytes)return;
+    items.sort((a,b)=>a.accessed.compareTo(b.accessed));
+    for(final item in items){
+      if(size<=maxArtworkBytes)break;
+      if(protectedDigests.contains(item.file.uri.pathSegments.last))continue;
+      try{
+        await item.file.delete();size-=item.bytes;
+      }catch(_){/* A locked/active file will be retried on next cleanup. */}
+    }
+  }
+
+  void dispose() => _http.close();
+}
+class FileStatEntry {
+  const FileStatEntry(this.file,this.bytes,this.accessed);
+  final File file;
+  final int bytes;
+  final DateTime accessed;
+}
 }
 ).hasMatch(name))continue;
       final stat=await entity.stat();
@@ -121,5 +144,4 @@ class FileStatEntry {
   final File file;
   final int bytes;
   final DateTime accessed;
-}
 }
