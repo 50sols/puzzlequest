@@ -313,6 +313,7 @@ class _ScreenPageState extends State<ScreenPage> {
   Widget _stack(List<Widget> children)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children);
   Widget _splash() => LayoutBuilder(builder: (context, bounds) {
     final scale = math.min(1.0, math.min(bounds.maxWidth / 390, bounds.maxHeight / 844));
+    final displayedProgress=s.ready?1.0:s.startupProgress;
     return Center(child: SizedBox(width: 390 * scale, height: 844 * scale,
       child: Stack(children: [
         Positioned(left: 48 * scale, top: 160 * scale,
@@ -326,27 +327,29 @@ class _ScreenPageState extends State<ScreenPage> {
           child: Container(decoration: _splashPanel(),
             padding: EdgeInsets.symmetric(horizontal: 8 * scale),
             child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Text(s.tr('جارٍ التحميل…', 'Loading…'),
-              style: TextStyle(fontSize: 12 * scale)),
-            const SizedBox(height: 8),
+            Row(children:[
+              Expanded(child:Text(s.tr('جارٍ التحميل…', 'Loading…'),
+                maxLines:1,style:TextStyle(fontSize:12*scale))),
+              Text('${(displayedProgress*100).round()}%',
+                key:const ValueKey('splash-loading-percent'),
+                textDirection:TextDirection.ltr,
+                style:TextStyle(fontSize:12*scale,fontWeight:FontWeight.bold)),
+            ]),
+            SizedBox(height:4*scale),
             Semantics(
               label:s.tr('تقدم تحميل التطبيق','App startup progress'),
-              value:'${(s.startupProgress*100).round()}%',
+              value:'${(displayedProgress*100).round()}%',
               child:ClipRRect(borderRadius:BorderRadius.circular(8),
                 child:TweenAnimationBuilder<double>(
-                  tween:Tween<double>(begin:0,end:s.startupProgress),
+                  tween:Tween<double>(begin:0,end:displayedProgress),
                   duration:s.reduceMotion || MediaQuery.disableAnimationsOf(context)
                     ?Duration.zero:const Duration(milliseconds:180),
                   builder:(context,value,_)=>LinearProgressIndicator(
                     key:const ValueKey('splash-loading-progress'),
-                    value:value,minHeight:7,color:PQColors.gold,
+                    value:value,minHeight:7*scale,color:PQColors.gold,
                     backgroundColor:PQColors.background),
                 )),
             ),
-            Text('${(s.startupProgress*100).round()}%',
-              key:const ValueKey('splash-loading-percent'),
-              textDirection:TextDirection.ltr,
-              style:TextStyle(fontSize:12*scale,fontWeight:FontWeight.bold)),
           ]))),
       ]),
     ));

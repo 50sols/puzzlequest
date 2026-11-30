@@ -71,6 +71,10 @@ void main() {
     addTearDown(session.dispose);
     await tester.pumpWidget(PuzzleQuestApp(session:session));
     await tester.pump();
+    // Real splash completion is shown at 100% before entering the app and
+    // (production only) offering notification permission.
+    expect(find.text('100%'),findsOneWidget);
+    await tester.pump(const Duration(milliseconds:350));
     await tester.pump();
     if(PushService.enabledInBuild){
       expect(find.text('فعّل الإشعارات'),findsOneWidget);
@@ -88,6 +92,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(PuzzleQuestApp(session:session));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds:350));
     await tester.pump();
     expect(find.text('فعّل الإشعارات'),findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
