@@ -559,14 +559,18 @@ class _ScreenPageState extends State<ScreenPage> {
               'Local play available — rewards require internet'),
             maxLines:1,overflow:TextOverflow.ellipsis,
             style:TextStyle(color:PQColors.muted,fontSize:10*scale))),
-        // Keep the pre-existing developer-only rewarded-ad preview reachable
-        // without introducing any scroll or changing the production UI.
+        // QA controls are explicitly tapped; do not autoplay test ads.
         if(RewardedAdsService.canPreviewTestAd)
-          SizedBox(height:32*scale,child:TextButton.icon(
-            onPressed:()=>_perform(RewardedAdsService.previewTestAd),
-            icon:const Icon(Icons.ondemand_video,size:16),
-            label:Text(s.tr('إعلان تجريبي','Test ad')),
-          )),
+          SizedBox(height:32*scale,child:Row(children:[
+            Expanded(child:TextButton.icon(
+              onPressed:()=>_perform(RewardedAdsService.previewTestAd),
+              icon:const Icon(Icons.ondemand_video,size:15),
+              label:Text(s.tr('مكافأة Test','Reward test'),maxLines:1))),
+            Expanded(child:TextButton.icon(
+              onPressed:()=>_perform(RewardedAdsService.previewTestInterstitial),
+              icon:const Icon(Icons.play_circle_outline,size:15),
+              label:Text(s.tr('فاصل Test','Interstitial test'),maxLines:1))),
+          ])),
         SizedBox(height:72*scale,child:Padding(
           padding:EdgeInsets.symmetric(horizontal:5*scale),
           child:Directionality(
