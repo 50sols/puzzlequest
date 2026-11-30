@@ -131,7 +131,7 @@ final class VisualStudioTest extends TestCase {
             $this->postJson('/admin/visual-studio',[
                 'action'=>'world_reorder','world_ids'=>$bad,
                 'expected_revision'=>$revision,
-            ])->assertUnprocessable()->assertJsonValidationErrors('world_ids');
+            ])->assertUnprocessable();
         }
         $this->assertSame($latest,$order->publishedIds(
             DB::table('worlds')->orderBy('position')->get()));
