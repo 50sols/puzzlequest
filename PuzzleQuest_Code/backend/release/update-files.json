@@ -16,5 +16,9 @@
     "resources/views/admin/visual-studio.blade.php",
     "resources/views/admin/world-bulk.blade.php"
   ],
-  "notes": "v1.0.20 → v1.0.22: combined v1.0.21 bulk import occupied-position safe allocation plus owner-only drag-and-drop ordering for published worlds. Persist display order in protected settings without changing canonical world.position, immutable level IDs/codes, user progress or published puzzle art. Existing Flutter builds receive presentation ranks through the existing world position catalog field, while canonical_position is preserved as an additional field. No migrations or Composer dependency changes."
+  "notes": "v1.0.20 → v1.0.22: combined v1.0.21 bulk import occupied-position safe allocation plus owner-only drag-and-drop ordering for published worlds. Persist display order in protected settings without changing canonical world.position, immutable level IDs/codes, user progress or published puzzle art. Existing Flutter builds receive presentation ranks through the existing world position catalog field, while canonical_position is preserved as an additional field. No migrations or Composer dependency changes.",
+  "supported_from_versions": [
+    "1.0.20",
+    "1.0.21"
+  ]
 }
