@@ -23,7 +23,7 @@ final class Game {
             ->where('level_id',$previous->id)->where('best_stars','>=',1)->exists();
     }
     public function catalog(?int $uid): array {
-        $worlds=DB::table('worlds')->orderBy('position')->get()->map(function($w){
+        $worlds=app(WorldDisplayOrder::class)->sorted(DB::table('worlds')->orderBy('position')->get())->map(function($w){
             // World metadata can launch before its first puzzle ZIP. Public
             // metadata is informative only: never implies a playable stage.
             $first=DB::table('levels')->where('world_id',$w->id)
