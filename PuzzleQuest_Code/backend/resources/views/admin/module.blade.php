@@ -6,7 +6,7 @@
 @if($module===9 && $admin->role==='owner')
 <section><h2>🎯 AdMob — الإعلانات والتوزيع الذكي</h2>
 <p>Android Production App ID (ثابت وقت بناء APK، وليس Ad Unit ID): <code>{{ $data['ad_android_app_id'] }}</code></p>
-<p>تظهر في نسخة QA وحدات Google التجريبية فقط؛ حفظ معرّفات الإنتاج هنا لا يفعّل تحصيل إيرادات أو إعلانات مدفوعة تلقائيًا. يجب تهيئة إصدار الإنتاج واعتماد الخصوصية والتحقق من SSV أولًا.</p>
+<p>تظهر في نسخة QA وحدات Google التجريبية فقط؛ حفظ معرّفات الإنتاج هنا لا يفعّل تحصيل إيرادات أو إعلانات مدفوعة تلقائيًا. يجب تهيئة إصدار الإنتاج واعتماد الخصوصية والتحقق من SSV أولًا. اضبط Rewarded Ad Unit بمكافأة item=puzzle_reward وamount=1، ثم اربط Google SSV بـ /api/v1/ads/ssv.</p>
 <form method="post" action="/admin/module/9">@csrf
 <input type="hidden" name="action" value="ad_policy">
 @php($ad=$data['ad_configuration'])
