@@ -1,18 +1,14 @@
 {
-  "from_version": "1.0.16",
-  "version": "1.0.17",
+  "from_version": "1.0.17",
+  "version": "1.0.18",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
     "app/Http/Controllers/AdminController.php",
-    "app/Http/Controllers/GameController.php",
-    "app/Services/AdConfiguration.php",
-    "app/Services/Ads.php",
-    "app/Services/Game.php",
-    "config/admin_forms.php",
+    "app/Http/Controllers/AdminPushTestController.php",
+    "app/Services/Fcm.php",
     "config/puzzlequest.php",
-    "resources/views/admin/module.blade.php",
-    "routes/api.php"
+    "resources/views/admin/module.blade.php"
   ],
-  "notes": "v1.0.16 -> v1.0.17: QA-only AdMob sample creatives in Flutter, owner-configured production Banner / Interstitial / Rewarded unit IDs, server-authoritative nonintrusive interstitial policy (3 levels, 8 minutes, rolling-30-minute cap), and browser dashboard controls. Ads are not enabled for paid production by merely saving IDs; owner/publisher legal and SSV acceptance remain required. Zero data-destructive migrations. Includes opt-in 500-coin first-completion bonus only after signed SSV (one grant per attempt, no QA grants)."
+  "notes": "v1.0.17 -> v1.0.18: diagnose single-player Firebase test sends (HTTP status, safe provider message ref, device platform, no secrets); prioritize Test Push notification delivery and configure Android high-importance channel; retain explicit consent, inactive token quarantine, idempotent inbox and account isolation. Native Flutter Android/iOS foreground notification handling is delivered separately in a matching newly signed app. No database migrations or Composer dependency changes."
 }
