@@ -33,19 +33,41 @@ final class AdminPushTestController extends Controller {
         $title=['ar'=>$d['title'],'en'=>$d['title']];
         $body=['ar'=>$d['body'],'en'=>$d['body']];
         $notifications->inbox((int)$user->id,$logical,'system',$title,$body,['screen'=>'inbox']);
+        $accepted=false;
+        $providerHttp=null;
+        $providerError=null;
+        $providerId=null;
         try{
             // One permitted device only, no retries for ambiguous responses.
             $result=$fcm->send(Crypt::decryptString($device->token),
                 ['title'=>$d['title'],'body'=>$d['body']],
                 ['logical_id'=>$logical,'screen'=>'inbox','test'=>'1']);
             $accepted=(bool)($result['accepted']??false);
+            $providerHttp=(int)($result['status']??0);
+            $providerError=$result['error']??null;
+            if($accepted&&is_string($result['name']??null))
+                $providerId=substr($result['name'],-40);
             if(!$accepted&&in_array($result['error']??null,['UNREGISTERED','INVALID_ARGUMENT'],true))
                 DB::table('push_devices')->where('id',$device->id)->update(['active'=>false,'updated_at'=>now()]);
-        }catch(\Throwable $e){$accepted=false;}
-        $settings->audit((int)$admin->id,'admin.push_test',(string)$user->id,
-            ['provider_accepted'=>$accepted,'device_count'=>1]);
+        }catch(\Throwable $e){
+            $accepted=false;
+            // Keep transport errors generic and never expose credentials,
+            // private keys, tokens or upstream response bodies.
+            $providerError='TRANSPORT_ERROR';
+        }
+        $settings->audit((int)$admin->id,'admin.push_test',(string)$user->id,[
+            'provider_accepted'=>$accepted,'provider_http'=>$providerHttp,
+            'provider_error'=>$providerError,'provider_message_id'=>$providerId,
+            'device_count'=>1,'device_platform'=>$device->platform,
+            'device_registered_at'=>$device->updated_at,
+            'device_receipt_verified'=>false,
+        ]);
         return $accepted
-            ?redirect('/admin/module/12')->with('success','قبل Firebase الإشعار التجريبي للمستخدم المختار. تأكد من وصوله إلى الهاتف فعليًا.')
-            :redirect('/admin/module/12')->withErrors(['push'=>'لم يؤكد Firebase قبول الاختبار. لا إعادة إرسال تلقائية؛ افحص إعدادات المزود والجهاز.']);
+            ?redirect('/admin/module/12')->with('success',
+                'قبل Firebase طلب الإرسال (HTTP '.$providerHttp.'). هذا لا يثبت وصول الإشعار للهاتف؛ اختبره والتطبيق مفتوح ومغلق وراجع سجل الاختبارات بالأسفل.')
+            :redirect('/admin/module/12')->withErrors([
+                'push'=>'لم يقبل Firebase اختبار الإرسال ('.($providerHttp?:'خطأ اتصال').
+                    ', '.($providerError?:'غير معروف').'). راجع سجل الاختبار، أذونات الجهاز وإعدادات FCM.',
+            ]);
     }
 }

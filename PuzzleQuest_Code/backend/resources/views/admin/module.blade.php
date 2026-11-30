@@ -34,7 +34,21 @@
 <label>نص رسالة Push<textarea name="body" maxlength="300" required placeholder="رسالة تجريبية للتحقق من وصول إشعارات PuzzleQuest."></textarea></label></div>
 <label class="check"><input type="checkbox" name="confirmed" value="1" required> أوافق على إرسال الإشعار إلى مستخدم واحد فقط.</label>
 <button type="submit">📲 إرسال Test Push</button>
-</form><p>يشترط تفعيل اللاعب لموافقة Push وتوافر جهاز مسجل؛ حد الاختبارات 5 يوميًا، ولا تظهر رموز Firebase.</p>
+</form><p>يشترط تفعيل اللاعب لموافقة Push وتوافر جهاز مسجل؛ حد الاختبارات 5 يوميًا، ولا تظهر رموز Firebase. لا تخلط بين قبول Firebase ووصول الإشعار للجهاز.</p>
+<h3>سجل آخر اختبارات Push — للمشرف العام فقط</h3>
+<div class="table-wrap"><table><thead><tr><th>الوقت</th><th>اللاعب</th><th>الجهاز</th><th>قبول Firebase</th><th>HTTP</th><th>مرجع الرسالة</th><th>الاستلام</th></tr></thead><tbody>
+@forelse(($data['push_test_history']??[]) as $record)
+<tr>
+<td>{{ $record->created_at }}</td>
+<td>#{{ $record->subject }}</td>
+<td>{{ $record->details['device_platform']??'—' }}</td>
+<td>{{ ($record->details['provider_accepted']??false)?'مقبول':'مرفوض' }}</td>
+<td>{{ $record->details['provider_http']??'—' }}</td>
+<td><code>{{ $record->details['provider_message_id']??($record->details['provider_error']??'—') }}</code></td>
+<td>غير مؤكد — تحقق من الهاتف</td>
+</tr>
+@empty<tr><td colspan="7">لا توجد اختبارات مسجلة حتى الآن.</td></tr>@endforelse
+</tbody></table></div>
 </section>
 @endif
 @if($module===6)<section><form method="get"><label>بحث بالبريد أو الاسم<input name="q" value="{{ request('q') }}"></label><button class="secondary">بحث</button></form></section>@endif

@@ -53,6 +53,16 @@ final class AdminController extends Controller {
                     });
                     $data['push_test_ready']=$data['push_test_users']->where('push_ready',true)->count();
                     $data['push_test_query']=$search;
+                    // Owner-visible transport diagnostics: no FCM token or
+                    // Google service account secrets are recorded or rendered.
+                    $data['push_test_history']=DB::table('audits')
+                        ->where('action','admin.push_test')->orderByDesc('created_at')
+                        ->limit(8)->get(['subject','metadata','created_at'])
+                        ->map(function($item){
+                            $item->details=Json::read($item->metadata?:'{}');
+                            unset($item->metadata);
+                            return $item;
+                        });
                 }
                 break;
             case 13:$data['tab']=$r->query('tab','general');$data['settings']=DB::table('settings')->get(['key','secret','updated_at']);$data['legal']=DB::table('legal_documents')->get();$data['admins']=DB::table('admins')->get(['id','name','email','role','active']);$data['runtime']=['version'=>app(Updates::class)->version(),'PHP'=>PHP_VERSION,'Laravel'=>app()->version(),'domain'=>config('app.url'),'Firebase'=>config('puzzlequest.firebase_project'),'Google Audience'=>config('puzzlequest.google_client_id')];break;

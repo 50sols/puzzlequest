@@ -14,7 +14,23 @@ final class Fcm {
         return Cache::remember($cache,3300,function()use($c){$jwt=JWT::encode(['iss'=>$c['client_email'],'scope'=>'https://www.googleapis.com/auth/firebase.messaging','aud'=>'https://oauth2.googleapis.com/token','iat'=>time(),'exp'=>time()+3600],$c['private_key'],'RS256');$response=Http::asForm()->timeout(10)->post('https://oauth2.googleapis.com/token',['grant_type'=>'urn:ietf:params:oauth:grant-type:jwt-bearer','assertion'=>$jwt])->throw()->json();if(empty($response['access_token']))throw new \RuntimeException('FCM OAuth token unavailable');return $response['access_token'];});
     }
     public function send(string $token,array $titleBody,array $data): array {
-        $response=Http::withToken($this->accessToken())->timeout(12)->post('https://fcm.googleapis.com/v1/projects/'.config('puzzlequest.firebase_project').'/messages:send',['message'=>['token'=>$token,'notification'=>$titleBody,'data'=>array_map('strval',$data),'android'=>['priority'=>'normal'],'apns'=>['headers'=>['apns-priority'=>'5']]]]);
+        // Test notifications should be prompt, unlike background bulk updates.
+        // Firebase accepting a message still does NOT prove device delivery.
+        $test=($data['test']??'')==='1';
+        $android=[
+            'priority'=>$test?'high':'normal',
+            'notification'=>['channel_id'=>'puzzlequest_push'],
+        ];
+        if($test)$android['ttl']='120s';
+        $response=Http::withToken($this->accessToken())->timeout(12)
+            ->post('https://fcm.googleapis.com/v1/projects/'.config('puzzlequest.firebase_project').'/messages:send',[
+                'message'=>[
+                    'token'=>$token,'notification'=>$titleBody,
+                    'data'=>array_map('strval',$data),
+                    'android'=>$android,
+                    'apns'=>['headers'=>['apns-priority'=>'10']],
+                ],
+            ]);
         return ['accepted'=>$response->successful(),'status'=>$response->status(),'name'=>$response->json('name'),'error'=>$response->json('error.status')];
     }
 }

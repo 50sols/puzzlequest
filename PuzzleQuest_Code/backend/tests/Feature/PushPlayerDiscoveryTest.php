@@ -1,11 +1,11 @@
 <?php
 namespace Tests\Feature;
 
-use App\Services\Identity;
+use App\Services\{Fcm,Identity,Settings};
 use App\Support\Json;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\{Crypt,DB,Hash};
+use Illuminate\Support\Facades\{Crypt,DB,Hash,Http};
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -64,6 +64,38 @@ final class PushPlayerDiscoveryTest extends TestCase {
             ->where('active',true)->where('permission',true)->count());
         $this->assertSame(true,Json::read(DB::table('users')
             ->where('id',$uid)->value('preferences'))['push']);
+    }
+
+    public function test_fcm_sends_urgent_test_notification_on_explicit_android_channel(): void {
+        $key=openssl_pkey_new([
+            'private_key_type'=>OPENSSL_KEYTYPE_RSA,'private_key_bits'=>2048,
+        ]);
+        $this->assertNotFalse($key);
+        openssl_pkey_export($key,$pem);
+        app(Settings::class)->set('firebase_credentials',[
+            'project_id'=>'puzzlequest50sols',
+            'client_email'=>'test@puzzlequest50sols.iam.gserviceaccount.com',
+            'private_key'=>$pem,
+        ],true);
+        Http::fake([
+            'https://oauth2.googleapis.com/token'=>Http::response(['access_token'=>'fake-access'],200),
+            'https://fcm.googleapis.com/v1/projects/puzzlequest50sols/messages:send'=>
+                Http::response(['name'=>'projects/puzzlequest50sols/messages/1234567'],200),
+        ]);
+        $result=app(Fcm::class)->send('not-a-real-fcm-token',
+            ['title'=>'Test','body'=>'Push'],
+            ['test'=>'1','screen'=>'inbox']);
+        $this->assertTrue($result['accepted']);
+        $this->assertSame(200,$result['status']);
+        Http::assertSent(function($request){
+            if(!str_contains($request->url(),'fcm.googleapis.com'))return false;
+            $message=$request['message'];
+            return ($message['android']['priority']??null)==='high'
+                &&($message['android']['ttl']??null)==='120s'
+                &&($message['android']['notification']['channel_id']??null)==='puzzlequest_push'
+                &&($message['apns']['headers']['apns-priority']??null)==='10'
+                &&($message['data']['test']??null)==='1';
+        });
     }
 
     public function test_opted_in_guest_is_selectable_without_leaking_fcm_token(): void {
