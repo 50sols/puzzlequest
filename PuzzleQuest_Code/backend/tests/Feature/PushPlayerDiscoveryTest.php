@@ -1,0 +1,77 @@
+<?php
+namespace Tests\Feature;
+
+use App\Services\Identity;
+use App\Support\Json;
+use Database\Seeders\DatabaseSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\{Crypt,DB,Hash};
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+final class PushPlayerDiscoveryTest extends TestCase {
+    use RefreshDatabase;
+
+    protected function setUp(): void {
+        parent::setUp();
+        $this->seed(DatabaseSeeder::class);
+    }
+
+    private function owner(): int {
+        return DB::table('admins')->insertGetId([
+            'name'=>'Owner','email'=>'owner-test@example.com',
+            'password'=>Hash::make('Not-A-Production-Password-123'),
+            'role'=>'owner','active'=>true,'created_at'=>now(),'updated_at'=>now(),
+        ]);
+    }
+
+    public function test_player_search_includes_guests_and_explains_missing_permission(): void {
+        $guest=app(Identity::class)->guest([
+            'device_name'=>'Test phone','platform'=>'android',
+            'device_id'=>(string)Str::uuid(),
+        ]);
+        $id=$guest['player']['id'];
+        $this->withSession(['admin_id'=>$this->owner(),'admin_reauth_at'=>time()]);
+        $this->get('/admin/module/12?user_q='.$id)
+            ->assertOk()
+            ->assertSee('ضيف / Guest')
+            ->assertSee('لا يوجد جهاز Push مسجل')
+            ->assertDontSee('@guest.invalid');
+        $this->get('/admin/module/12?user_q=never-existing-player')
+            ->assertOk()
+            ->assertSee('نتائج البحث: 0');
+    }
+
+    public function test_opted_in_guest_is_selectable_without_leaking_fcm_token(): void {
+        $guest=app(Identity::class)->guest([
+            'device_name'=>'Test phone','platform'=>'android',
+            'device_id'=>(string)Str::uuid(),
+        ]);
+        $id=$guest['player']['id'];
+        DB::table('users')->where('id',$id)->update([
+            'preferences'=>Json::encode(['push'=>true]),
+        ]);
+        $token='example-private-fcm-test-token-for-guest-123456';
+        DB::table('push_devices')->insert([
+            'id'=>(string)Str::uuid(),'user_id'=>$id,
+            'api_token_id'=>DB::table('api_tokens')->where('user_id',$id)->value('id'),
+            'token'=>Crypt::encryptString($token),
+            'token_hash'=>hash('sha256',$token),
+            'platform'=>'android','permission'=>true,'active'=>true,
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $this->withSession(['admin_id'=>$this->owner(),'admin_reauth_at'=>time()]);
+        $this->get('/admin/module/12?user_q='.$id)
+            ->assertOk()->assertSee('جاهز للإرسال')
+            ->assertSee('الجاهزون: 1')
+            ->assertDontSee($token);
+        // A guest with explicit consent and a permitted device is valid:
+        // without production credentials the failure is Firebase, not guest status.
+        $this->post('/admin/push-test',[
+            'user_id'=>$id,'title'=>'Test push',
+            'body'=>'Test body','confirmed'=>'1',
+        ])->assertRedirect('/admin/module/12')->assertSessionHasErrors([
+            'push'=>'إعداد Firebase FCM غير مكتمل؛ لم يتم الإرسال.',
+        ]);
+    }
+}
