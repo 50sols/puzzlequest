@@ -22,9 +22,10 @@ final class WorldDisplayOrder {
 
     /** @param Collection<int,object> $worlds */
     public function sorted(Collection $worlds): Collection {
-        $rank=array_flip($this->savedIds());
-        return $worlds->sort(function($a,$b)use($rank){
-            if((bool)$a->published !== (bool)$b->published)
+        $stored=$this->savedIds();
+        $rank=array_flip($stored);
+        return $worlds->sort(function($a,$b)use($rank,$stored){
+            if($stored!==[] && (bool)$a->published !== (bool)$b->published)
                 return $a->published ? -1 : 1;
             if($a->published){
                 $aRank=$rank[$a->id]??PHP_INT_MAX;
