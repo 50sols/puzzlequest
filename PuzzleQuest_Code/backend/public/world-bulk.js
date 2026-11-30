@@ -102,8 +102,11 @@
       if(data.existing_world)
         message('⚠️ تحديث عالم موجود: '+data.existing_levels+' مراحل مطابقة، '+data.new_levels+' مراحل جديدة.');
       if(data.position_reconciled)
-        message('✓ ترتيب العالم على السيرفر '+data.effective_world_position+
-          ' مختلف عن ZIP ('+data.requested_world_position+'). سيتم توحيد أكواد البازل تلقائيًا، مع الإبقاء على ترتيب السيرفر.');
+        message(data.existing_world
+          ? '✓ ترتيب العالم على السيرفر '+data.effective_world_position+
+              ' مختلف عن ZIP ('+data.requested_world_position+'). سيتم توحيد أكواد البازل تلقائيًا، مع الإبقاء على ترتيب السيرفر.'
+          : '✓ الترتيب '+data.requested_world_position+' مشغول بعالم آخر. تم تخصيص الترتيب '+data.effective_world_position+
+              ' لهذا العالم الجديد وتعديل أكواد المراحل مؤقتًا. لن يتغير ترتيب أي عالم موجود أو ملف ZIP الأصلي.');
       approval.hidden = false; ready();
     } catch (err) { reset(); message(err.message, true); }
     finally { check.disabled = secondsRemaining()>0; }
