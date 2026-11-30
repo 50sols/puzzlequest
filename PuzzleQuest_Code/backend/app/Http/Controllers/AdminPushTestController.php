@@ -21,7 +21,7 @@ final class AdminPushTestController extends Controller {
             return redirect('/admin/module/12')->withErrors(['push'=>'أعد تأكيد كلمة مرور المالك قبل إرسال الاختبار.']);
         $user=DB::table('users')->find($d['user_id']);
         $prefs=Json::read($user->preferences?:'{}');
-        if($user->status!=='active'||$user->is_guest||!($prefs['push']??false))
+        if($user->status!=='active'||!($prefs['push']??false))
             return redirect('/admin/module/12')->withErrors(['push'=>'اللاعب غير نشط أو لم يمنح موافقة إشعارات Push.']);
         $device=DB::table('push_devices')->where('user_id',$user->id)
             ->where('active',true)->where('permission',true)->orderByDesc('updated_at')->first();
