@@ -48,6 +48,27 @@
 </div>
 
 <div class="vs-pane is-active" id="pane-worlds">
+  @if($canReorderWorlds)
+  <section class="vs-published-order">
+    <div class="vs-order-heading"><div>
+      <h2>↕️ ترتيب العوالم المنشورة — سحب وإفلات</h2>
+      <p>اسحب العالم لمكانه الجديد ثم اضغط «حفظ الترتيب». يمكنك أيضًا استخدام السهمين من الهاتف أو لوحة المفاتيح.</p>
+      <p class="vs-hint">هذا يغيّر ترتيب ظهور العوالم في التطبيق فقط؛ لا يغيّر World ID أو كود مراحل البازل أو تقدم اللاعبين.</p>
+    </div></div>
+    <ol id="world-order-list" class="vs-order-list" aria-label="العوالم المنشورة حسب ترتيب ظهورها"></ol>
+    <div class="vs-order-actions">
+      <button type="button" id="world-order-save" disabled>💾 حفظ الترتيب في اللعبة</button>
+      <button type="button" class="secondary" id="world-order-reset" disabled>إلغاء التغييرات</button>
+      <span id="world-order-status" role="status" aria-live="polite"></span>
+    </div>
+    <details><summary>تأكيد هوية المالك إذا انتهت صلاحيتها</summary>
+      <form method="post" action="/admin/reauth" class="inline">
+        @csrf<label>كلمة المرور<input type="password" name="password" autocomplete="current-password" required></label>
+        <button type="submit" class="secondary">تأكيد الهوية</button>
+      </form>
+    </details>
+  </section>
+  @endif
   <div class="vs-split">
     <section><h2>قائمة العوالم</h2><p>اختر عالمًا لعرض وتعديل عنوانه أو إضافة عالم جديد.</p>
       <div class="vs-card-list" id="world-list"></div>
