@@ -101,20 +101,28 @@ final class WorldBulkImportTest extends TestCase {
         $this->assertCount(2,$data['levels']);
         $this->assertSame([16,36],array_column($data['levels'][0]['puzzles'],'piece_count'));
     }
-    public function test_complete_valid_existing_studio_puzzle_imports_as_unpublished_world(): void {
+    public function test_new_world_with_occupied_position_reallocates_safely_for_direct_and_staged_import(): void {
         $this->login();
         $source=base_path('public/content/green_valley_house_001/14b7da7ba829cffc58b2');
         $this->assertFileExists($source.'/master.png');
         $this->assertFileExists($source.'/manifest.json');
         $worldId='bulk_'.strtolower(Str::random(10));
         $levelId='level_001_'.$worldId;
+        // A seeded world already owns this position. Its ID and stage codes
+        // must survive this new world's preview, import and resumable job.
+        $requestedPosition=(int)DB::table('worlds')->orderBy('position')->value('position');
+        $originalWorldId=DB::table('worlds')->where('position',$requestedPosition)->value('id');
+        $this->assertNotNull($originalWorldId);
+        $effectivePosition=$requestedPosition;
+        while(DB::table('worlds')->where('position',$effectivePosition)->exists())$effectivePosition++;
+        $this->assertLessThanOrEqual(10000,$effectivePosition);
         $puzzle=tempnam(sys_get_temp_dir(),'pq-inner-');
         $outer=tempnam(sys_get_temp_dir(),'pq-outer-');
         $created=[];
         $oldMedia=DB::table('studio_media')->pluck('id')->all();
         try {
             $title=['ar'=>'قلعة الاختبار','en'=>'Test Castle'];
-            $meta=['level_id'=>$levelId,'world_id'=>$worldId,'display_code'=>'97-1',
+            $meta=['level_id'=>$levelId,'world_id'=>$worldId,'display_code'=>$requestedPosition.'-1',
                 'position'=>1,'title'=>$title,'piece_count'=>16,
                 'level_time_limit_seconds'=>1200,'three_star_seconds'=>360,
                 'two_star_seconds'=>720,'previous_level_id'=>null];
@@ -136,9 +144,9 @@ final class WorldBulkImportTest extends TestCase {
             $this->assertTrue($zip->close());
             $world=[
                 'schema_version'=>'puzzlequest.world_bulk.v1',
-                'world'=>['id'=>$worldId,'position'=>97,'title'=>['ar'=>'عالم الاختبار','en'=>'Bulk World'],
+                'world'=>['id'=>$worldId,'position'=>$requestedPosition,'title'=>['ar'=>'عالم الاختبار','en'=>'Bulk World'],
                     'cover'=>['path'=>'images/cover.png'],'background'=>['path'=>'images/background.png']],
-                'levels'=>[['id'=>$levelId,'position'=>1,'display_code'=>'97-1','title'=>$title,
+                'levels'=>[['id'=>$levelId,'position'=>1,'display_code'=>$requestedPosition.'-1','title'=>$title,
                     'image'=>['path'=>'images/level-001.png'],
                     'puzzles'=>[['piece_count'=>16,'path'=>'puzzles/level-001-16.zip']]]],
             ];
@@ -153,7 +161,11 @@ final class WorldBulkImportTest extends TestCase {
                 'mode'=>'preview',
                 'bundle'=>new UploadedFile($outer,'bulk-world.zip','application/zip',null,true),
             ])->assertOk()->assertJsonPath('world.id',$worldId)
-                ->assertJsonPath('levels.0.piece_counts.0',16);
+                ->assertJsonPath('levels.0.piece_counts.0',16)
+                ->assertJsonPath('requested_world_position',$requestedPosition)
+                ->assertJsonPath('effective_world_position',$effectivePosition)
+                ->assertJsonPath('position_reconciled',true)
+                ->assertJsonPath('levels.0.display_code',$effectivePosition.'-1');
             $this->assertDatabaseMissing('worlds',['id'=>$worldId]);
             $this->postJson('/admin/visual-studio/bulk',[
                 'mode'=>'import','expected_sha256'=>$preview->json('sha256'),
@@ -161,8 +173,10 @@ final class WorldBulkImportTest extends TestCase {
                 'bundle'=>new UploadedFile($outer,'bulk-world.zip','application/zip',null,true),
             ])->assertCreated()->assertJsonPath('world_id',$worldId)
                 ->assertJsonPath('published',false)->assertJsonCount(1,'revisions');
-            $this->assertDatabaseHas('worlds',['id'=>$worldId,'published'=>0]);
-            $this->assertDatabaseHas('levels',['id'=>$levelId,'published'=>0,'active_revision_id'=>null]);
+            $this->assertDatabaseHas('worlds',['id'=>$worldId,'position'=>$effectivePosition,'published'=>0]);
+            $this->assertDatabaseHas('worlds',['id'=>$originalWorldId,'position'=>$requestedPosition]);
+            $this->assertDatabaseHas('levels',['id'=>$levelId,'display_code'=>$effectivePosition.'-1',
+                'published'=>0,'active_revision_id'=>null]);
             $this->assertDatabaseHas('content_revisions',['level_id'=>$levelId,'state'=>'ready']);
             $this->assertSame(2,DB::table('studio_documents')
                 ->where('world_id',$worldId)->where('state','draft')->count());
