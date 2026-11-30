@@ -2,7 +2,7 @@
 namespace App\Services;
 
 use App\Support\Json;
-use Illuminate\Support\Facades\{DB,File,Storage};
+use Illuminate\Support\Facades\{DB,File,Storage,Cache};
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -174,8 +174,7 @@ final class WorldBulkImport {
             return $callback($p,hash_file('sha256',$archive));
         }finally{if(is_dir($stage))File::deleteDirectory($stage);}
     }
-    public function preview(string $archive): array {
-        return $this->withArchive($archive,function(array $p,string $sha){
+    private function previewSummary(array $p,string $sha): array {
             $world=$this->existingWorld($p['world'],$p['levels']);
             $existing=0;
             foreach($p['levels'] as $l)
@@ -199,7 +198,10 @@ final class WorldBulkImport {
                         :'العالم موجود: سيتم تحديث المراحل المطابقة وإضافة الناقصة دون حذف القديمة. النسخ المنشورة تظل محفوظة. فحص هندسة القطع الكامل يتم قبل الاستيراد.')
                     :'عالم جديد: فحص SHA والهوية ناجح. فحص هندسة القطع الكامل يتم قبل الاستيراد.',
             ];
-        });
+    }
+    public function preview(string $archive): array {
+        return $this->withArchive($archive,fn(array $p,string $sha)=>
+            $this->previewSummary($p,$sha));
     }
 
     /**
@@ -302,6 +304,239 @@ final class WorldBulkImport {
             'sha256'=>hash('sha256',$bytes),'created_by'=>$actor,'created_at'=>now()]);
         return $id;
     }
+
+    /**
+     * cPanel-safe cooperative import: a ZIP is uploaded and validated once,
+     * then each short authenticated HTTP request handles one stage. No SSH,
+     * detached PHP worker, Cron job or production command is required.
+     * Staged versions remain unpublished until the final atomic commit.
+     */
+    private function jobDir(string $id): string {
+        if(!preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/D',$id))
+            abort(404,'Invalid bulk job');
+        return Storage::disk('local')->path('world-bulk-jobs/'.$id);
+    }
+    private function saveJob(array $job): void {
+        $dir=$this->jobDir($job['id']);
+        if(!is_dir($dir))$this->invalid('ملفات الاستيراد المؤقتة غير متاحة.');
+        $temporary=$dir.'/state.tmp';
+        $encoded=Json::encode($job);
+        if(file_put_contents($temporary,$encoded,LOCK_EX)!==strlen($encoded)
+            || !rename($temporary,$dir.'/state.json'))
+            $this->invalid('تعذر حفظ نقطة استكمال الاستيراد.');
+        @chmod($dir.'/state.json',0600);
+    }
+    private function loadJob(string $id,int $actor): array {
+        $file=$this->jobDir($id).'/state.json';
+        if(!is_file($file)||is_link($file))abort(404,'Bulk job not found');
+        $job=Json::read(file_get_contents($file));
+        if(($job['actor']??null)!==$actor)abort(403,'Bulk job owner mismatch');
+        if(time()-(int)($job['created_at']??0)>14400)
+            throw ValidationException::withMessages(['job'=>'انتهت صلاحية حزمة الاستيراد المؤقتة. ارفع ZIP من جديد.']);
+        return $job;
+    }
+    private function jobResponse(array $job): array {
+        $total=count($job['payload']['levels'])+2;
+        $stage=(int)($job['step']??0);
+        $done=$job['phase']==='done';
+        return ['job_id'=>$job['id'],'sha256'=>$job['sha256'],
+            'world_id'=>$job['payload']['world']['id'],
+            'world'=>$job['summary']['world'],'existing_world'=>$job['summary']['existing_world'],
+            'phase'=>$job['phase'],'completed_steps'=>$done?$total:$stage,
+            'total_steps'=>$total,'progress_percent'=>$done?100:(int)floor(100*$stage/$total),
+            'published'=>$done?(bool)$job['publish']:false,'updated_existing'=>$job['summary']['existing_world'],
+            'level_count'=>count($job['payload']['levels']),
+            'url'=>'/admin/visual-studio?tab=worlds&world='.$job['payload']['world']['id'].'#worlds',
+            'revisions'=>$done?$job['revisions']:[]];
+    }
+    private function pruneJobs(): void {
+        $parent=Storage::disk('local')->path('world-bulk-jobs');
+        if(!is_dir($parent))return;
+        foreach(array_slice(scandir($parent)?:[],0,40) as $id){
+            if(!preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/D',$id))continue;
+            $dir=$parent.'/'.$id;$file=$dir.'/state.json';
+            if(is_link($dir)||!is_dir($dir)||!is_file($file))continue;
+            $state=Json::read(file_get_contents($file));
+            if(time()-(int)($state['created_at']??0)>86400)
+                File::deleteDirectory($dir);
+        }
+    }
+    public function prepareJob(string $archive,int $actor): array {
+        $this->pruneJobs();
+        $id=(string)Str::uuid();$dir=$this->jobDir($id);
+        if(!is_dir($dir)&&!mkdir($dir,0700,true))$this->invalid('تعذر تخصيص مساحة للاستيراد.');
+        try{
+            $entries=$this->zip->extract($archive,$dir.'/workspace',250,629145600);
+            $payload=$this->normalizeExistingPosition($this->read($dir.'/workspace',$entries));
+            $sha=hash_file('sha256',$archive);
+            $summary=$this->previewSummary($payload,$sha);
+            $job=['id'=>$id,'actor'=>$actor,'sha256'=>$sha,'created_at'=>time(),
+                'phase'=>'prepared','step'=>0,'publish'=>false,'allow_update'=>false,
+                'summary'=>$summary,'payload'=>$payload,'world_doc'=>null,
+                'level_docs'=>[],'active'=>[],'revisions'=>[]];
+            $this->saveJob($job);
+            return $summary+['job_id'=>$id];
+        }catch(\Throwable $e){
+            File::deleteDirectory($dir);
+            throw $e;
+        }
+    }
+    public function jobStatus(string $id,int $actor): array {
+        return $this->jobResponse($this->loadJob($id,$actor));
+    }
+    public function beginJob(string $id,int $actor,string $sha,string $worldId,bool $publish,bool $allowUpdate): array {
+        $job=$this->loadJob($id,$actor);
+        if(!hash_equals($job['sha256'],$sha)||$worldId!==$job['payload']['world']['id'])
+            $this->invalid('الحزمة أو معرف العالم اختلف بعد المعاينة.');
+        if($job['phase']!=='prepared')
+            return $this->jobResponse($job); // Retry after response loss
+        $existing=$this->existingWorld($job['payload']['world'],$job['payload']['levels'])!==null;
+        if($existing && !$allowUpdate)
+            $this->invalid('العالم موجود بالفعل. أوافق على تحديثه أولًا.');
+        $lease='puzzlequest-bulk-owner-'.$worldId;
+        if(!Cache::add($lease,$id,14400) && Cache::get($lease)!==$id)
+            throw ValidationException::withMessages(['job'=>'هناك استيراد آخر جارٍ لهذا العالم.']);
+        $job['phase']='working';$job['publish']=$publish;$job['allow_update']=$allowUpdate;
+        $this->saveJob($job);
+        return $this->jobResponse($job);
+    }
+    private function removeNewFiles(array $created): void {
+        foreach(array_reverse($created) as [$type,$path]){
+            if($type==='file'&&is_file($path))@unlink($path);
+            if($type==='dir'&&is_dir($path))File::deleteDirectory($path);
+        }
+    }
+    public function advanceJob(string $id,int $actor,bool $freshReauth): array {
+        $guard=Cache::lock('puzzlequest-bulk-job-'.$id,150);
+        if(!$guard->get())abort(409,'طلب آخر يعالج نفس خطوة الاستيراد.');
+        $worldGuard=null;
+        try {
+            $job=$this->loadJob($id,$actor);
+            if($job['phase']==='done')return $this->jobResponse($job);
+            if($job['phase']!=='working')$this->invalid('ابدأ الاستيراد بعد الموافقة أولًا.');
+            $p=$job['payload'];$w=$p['world'];$count=count($p['levels']);
+            if(Cache::get('puzzlequest-bulk-owner-'.$w['id'])!==$id)
+                $this->invalid('انتهت ملكية جلسة الاستيراد. راجع الحالة قبل الاستكمال.');
+            $worldGuard=Cache::lock('puzzlequest-bulk-'.$w['id'],150);
+            if(!$worldGuard->get())abort(409,'توجد عملية تعديل أخرى على العالم.');
+            $created=[];
+            try {
+                if($job['step']===0){
+                    $worldDoc=DB::transaction(function()use($job,$p,$w,$actor,&$created) {
+                        $existing=$this->existingWorld($w,$p['levels']);
+                        if($existing&&!$job['allow_update'])
+                            $this->invalid('لا توجد موافقة على تعديل العالم.');
+                        if(!$existing)
+                            DB::table('worlds')->insert([
+                                'id'=>$w['id'],'title'=>Json::encode($w['title']),
+                                'position'=>$w['position'],'published'=>false,
+                                'created_at'=>now(),'updated_at'=>now()]);
+                        $media=[];
+                        foreach([$w['cover_path'],$w['background_path']] as $path)
+                            $media[$path]=$this->saveImage($p['images'][$path],$actor,$created);
+                        return $this->art(['kind'=>'world_art','slug'=>'world_'.$w['id'],
+                            'world_id'=>$w['id'],'title'=>$w['title'],'position'=>$w['position'],
+                            'payload'=>['cover_asset_id'=>$media[$w['cover_path']],
+                                'background_asset_id'=>$media[$w['background_path']]]],
+                            $actor,$job['allow_update']);
+                    });
+                    $job['world_doc']=['id'=>$worldDoc['id'],'revision'=>$worldDoc['draft_revision']];
+                }elseif($job['step']<=$count){
+                    $l=$p['levels'][$job['step']-1];
+                    [$levelDoc,$revisions,$active]=DB::transaction(function()use($job,$l,$w,$actor,&$created) {
+                        if(!DB::table('worlds')->where('id',$w['id'])->exists())
+                            $this->invalid('العالم غير موجود عند تجهيز المرحلة.');
+                        if(!DB::table('levels')->where('id',$l['id'])->exists()){
+                            // The entire world and its historic IDs remain unchanged.
+                            $this->existingWorld($w,[$l]);
+                            DB::table('levels')->insert([
+                                'id'=>$l['id'],'world_id'=>$w['id'],'display_code'=>$l['display_code'],
+                                'position'=>$l['position'],'previous_level_id'=>$l['previous_level_id'],
+                                'title'=>Json::encode($l['title']),'published'=>false,
+                                'created_at'=>now(),'updated_at'=>now()]);
+                        }
+                        foreach($l['puzzles'] as $part)
+                            $this->content->validate($part['dir'],$part['meta'],$part['manifest']);
+                        $image=$this->saveImage($job['payload']['images'][$l['image_path']],$actor,$created);
+                        $document=$this->art(['kind'=>'level_art',
+                            'slug'=>'stage_image_'.substr(hash('sha256',$l['id']),0,32),
+                            'world_id'=>$w['id'],'title'=>$l['title'],'position'=>$l['position'],
+                            'payload'=>['level_id'=>$l['id'],'image_asset_id'=>$image]],
+                            $actor,$job['allow_update']);
+                        $revisions=[];$active=null;
+                        foreach($l['puzzles'] as $part){
+                            $revision=hash_file('sha256',$part['dir'].'/manifest.json').'-'.
+                                substr(hash_file('sha256',$part['dir'].'/level.json'),0,12);
+                            $destination=public_path('content/'.$l['id'].'/'.$revision);
+                            $existing=$this->existingRevision($part,$l['id'],$revision);
+                            if(!$existing){
+                                if(is_dir($destination))$this->invalid('إصدار موجود بملفات غير مسجلة.');
+                                $created[]=['dir',$destination];
+                                $existing=$this->content->import($part['full']);
+                            }
+                            $revisions[]=['level_id'=>$l['id'],'piece_count'=>$part['piece_count'],
+                                'revision_id'=>$existing['id'],'state'=>$existing['state']];
+                            $active ??= $existing['id'];
+                        }
+                        return [$document,$revisions,$active];
+                    });
+                    $job['level_docs'][]=['id'=>$levelDoc['id'],'revision'=>$levelDoc['draft_revision']];
+                    array_push($job['revisions'],...$revisions);
+                    $job['active'][$l['id']]=$active;
+                }else{
+                    if($job['publish']){
+                        if(!$freshReauth)
+                            throw ValidationException::withMessages(['reauth'=>'انتهت صلاحية تأكيد كلمة المرور. أعد تأكيد الهوية ثم استكمل النشر.']);
+                        DB::transaction(function()use($job,$w,$p,$actor){
+                            // The only live switch is the final atomic transaction.
+                            foreach($job['active'] as $levelId=>$revisionId){
+                                $revision=DB::table('content_revisions')->where('id',$revisionId)->lockForUpdate()->first();
+                                if(!$revision||$revision->level_id!==$levelId)
+                                    $this->invalid('لم يكتمل استيراد إحدى حزم البازل.');
+                                if($revision->state==='ready')$this->content->publish($revisionId,true);
+                                elseif($revision->state!=='published'||
+                                    DB::table('levels')->where('id',$levelId)->value('active_revision_id')!==$revisionId)
+                                    $this->invalid('إصدار أقدم منشور لا يمكن تنشيطه دون مراجعة.');
+                            }
+                            foreach($job['level_docs'] as $document)
+                                $this->docs->publish($document['id'],$actor,(int)$document['revision']);
+                            if(!$job['world_doc'])$this->invalid('صورة العالم غير جاهزة.');
+                            $this->docs->publish($job['world_doc']['id'],$actor,(int)$job['world_doc']['revision']);
+                            DB::table('worlds')->where('id',$w['id'])
+                                ->update(['title'=>Json::encode($w['title']),'published'=>true,'updated_at'=>now()]);
+                            foreach($p['levels'] as $l)
+                                DB::table('levels')->where('id',$l['id'])
+                                    ->update(['title'=>Json::encode($l['title']),'updated_at'=>now()]);
+                        });
+                        foreach($job['revisions'] as &$revision)
+                            if(($job['active'][$revision['level_id']]??null)===$revision['revision_id'])
+                                $revision['state']='published';
+                        unset($revision);
+                    }
+                    $this->settings->audit($actor,$job['publish']?'visual.world_bulk_chunk_publish':'visual.world_bulk_chunk_draft',
+                        $w['id'],['levels'=>$count,'revisions'=>count($job['revisions'])]);
+                    $job['phase']='done';
+                    $job['step']=$count+2;
+                    $this->saveJob($job);
+                    if(Cache::get('puzzlequest-bulk-owner-'.$w['id'])===$id)
+                        Cache::forget('puzzlequest-bulk-owner-'.$w['id']);
+                    // The final result persists but multi-hundred MB stages are removed.
+                    File::deleteDirectory($this->jobDir($id).'/workspace');
+                    return $this->jobResponse($job);
+                }
+                $job['step']++;
+                $this->saveJob($job);
+                return $this->jobResponse($job);
+            }catch(\Throwable $e){
+                $this->removeNewFiles($created);
+                throw $e;
+            }
+        }finally{
+            if($worldGuard)$worldGuard->release();
+            $guard->release();
+        }
+    }
+
     public function import(string $archive,string $expectedSha,int $actor,bool $publish=false,bool $allowUpdate=false): array {
         return $this->withArchive($archive,function(array $p,string $actual)use($expectedSha,$actor,$publish,$allowUpdate){
             if(!hash_equals($expectedSha,$actual))$this->invalid('تغيّر ZIP بعد المعاينة.');
