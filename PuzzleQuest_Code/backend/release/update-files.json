@@ -4,6 +4,7 @@
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
+    "app/Http/Controllers/AdminController.php",
     "app/Http/Controllers/AdminPushTestController.php",
     "app/Http/Controllers/AuthController.php",
     "app/Http/Controllers/ContentAssetController.php",
@@ -34,5 +35,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "v1.0.14→v1.0.15: reconcile uploaded world ZIP position differences for an existing world by immutable world ID. Preserve server ordering and stage IDs; safely normalize staged level.json and puzzle ZIPs to the live stage codes without touching the original ZIP or player revisions. Owner-authorized existing-world imports may replace unpublished artwork drafts; published snapshots and progress remain protected. Requires signed release and staging QA."
+  "notes": "v1.0.14→v1.0.15: include owner-only Push test player lookup for active accounts (including guests), consent/device readiness and single-recipient testing; reconcile uploaded world ZIP position differences for an existing world by immutable world ID. Preserve server ordering and stage IDs; safely normalize staged level.json and puzzle ZIPs to the live stage codes without touching the original ZIP or player revisions. Owner-authorized existing-world imports may replace unpublished artwork drafts; published snapshots and progress remain protected. Requires signed release and staging QA."
 }
