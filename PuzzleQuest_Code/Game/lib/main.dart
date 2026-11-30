@@ -7,7 +7,6 @@ import 'core/theme.dart';
 import 'screens/screens.dart';
 import 'widgets/pq_widgets.dart';
 import 'core/ad_policy.dart';
-import 'core/ads_service.dart';
 import 'core/orientation.dart';
 
 Future<void> main() async {
