@@ -73,7 +73,8 @@ class PushService {
     });
   }
   Future<void> disable() async {
-    _tokenSubscription?.cancel();
+    registrationState='consent_off';
+    await _tokenSubscription?.cancel();
     if(!enabledInBuild)return;
     try{
       final messaging=FirebaseMessaging.instance;
