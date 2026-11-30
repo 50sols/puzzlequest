@@ -22,3 +22,6 @@
 - No migration or Composer dependency changes. No seed reset.
 - Build and archive verification alone are **not** proof of a successful staged Upgrade, Fresh Install or production deployment. Before applying, confirm the installed version is exactly 1.0.20, verify Ed25519 signature and checksums with the trusted public key, make a validated backup and rehearse on staging.
 - Apply ONLY through **Admin → Settings → System → System Updates**. Do not unzip directly over an installed cPanel site.
+
+## Build provenance
+- Trusted Setup and Update artifacts must come from the same exact tested commit and matching SHA-256 manifest; production installation remains a separately gated action.
