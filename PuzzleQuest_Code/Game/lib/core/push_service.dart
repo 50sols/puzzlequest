@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'session.dart';
 
 /// FCM/APNs registration is opt-in; Inbox is still available without Push.
@@ -11,9 +12,24 @@ class PushService {
   PushService(this.session);
   final PuzzleSession session;
   static const enabledInBuild = bool.fromEnvironment('PUSH_CONFIGURED',defaultValue:false);
+  static const choiceKey = 'puzzlequest.notifications.first_choice.v1';
+  static const MethodChannel _native = MethodChannel('puzzlequest/notifications');
+
+  /// Called only following an explicit player Allow tap; does not require FCM.
+  static Future<bool> requestSystemPermission() async {
+    try { return await _native.invokeMethod<bool>('request') ?? false; }
+    on PlatformException { return false; }
+    on MissingPluginException { return false; }
+  }
+  static Future<bool> hasSystemPermission() async {
+    try { return await _native.invokeMethod<bool>('status') ?? false; }
+    on PlatformException { return false; }
+    on MissingPluginException { return false; }
+  }
   StreamSubscription<String>? _tokenSubscription;
   Future<bool> configure({required bool userConsent}) async {
     if(!userConsent || !enabledInBuild || !session.authenticated)return false;
+    if(!await hasSystemPermission())return false;
     await Firebase.initializeApp();
     final messaging=FirebaseMessaging.instance;
     await messaging.setAutoInitEnabled(true);
