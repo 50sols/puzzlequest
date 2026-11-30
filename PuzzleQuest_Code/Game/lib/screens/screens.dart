@@ -2677,12 +2677,13 @@ class _ScreenPageState extends State<ScreenPage> {
       value:_personalizedAds,onChanged:(v)=>setState(()=>_personalizedAds=v))),
     PQCard(child:Text(s.tr('التتبع والتسويق والتحليلات غير الضرورية مغلقة افتراضيًا.','Non-essential tracking, marketing and analytics are off by default.'))),
     PQAction(label:s.tr('حفظ الخيارات','Save Choices'),onPressed:()=>_perform(()async{
-      await s.mutate('account/consent',{
-        'document_version':'v1','choices':{'notifications':_push,
-          'personalized_ads':_personalizedAds,'terms_accepted':true},
-      });
-      try{await s.configurePush(_push);}
-      catch(e){_notice(_errorText(e));}
+      final requested=_push;
+      final granted=await s.setNotificationChoice(requested,personalizedAds:_personalizedAds);
+      if(mounted)setState(()=>_push=granted);
+      if(requested && !granted) _notice(s.tr(
+        'الإشعارات غير مسموحة على الجهاز. يمكنك تغييرها من إعدادات الهاتف.',
+        'Notifications are disabled on this device. You can change this in system settings.'));
+      else _notice(s.tr('تم حفظ اختياراتك.','Your choices were saved.'));
     })),
   ]));
   }
