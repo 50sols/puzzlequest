@@ -18,6 +18,12 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Google sample App ID for QA; publisher Android App ID for
+        // signed production. This is a native compile-time identifier.
+        manifestPlaceholders["ADMOB_APP_ID"] =
+            if (providers.gradleProperty("localTestRelease").orNull == "true")
+                "ca-app-pub-3940256099942544~3347511713"
+            else "ca-app-pub-3218037275900725~5247785686"
     }
     buildTypes {
         getByName("release") {
