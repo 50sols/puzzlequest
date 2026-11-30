@@ -11,11 +11,14 @@ import 'models.dart';
 import 'push_service.dart';
 import 'ad_policy.dart';
 import 'world_downloads.dart';
+import 'studio_artwork.dart';
 
 class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   PuzzleSession({ApiClient? client}) : api = client ?? ApiClient();
   final ApiClient api;
   final WorldContentDownloads worldDownloads=WorldContentDownloads();
+  final StudioArtworkStore _artworkPrefetch=StudioArtworkStore();
+  Future<void>? _artPrefetchJob;
   PushService? _pushService;
   /// Not an OS permission flag: records the last FCM registration outcome.
   String get pushRegistrationState => !PushService.enabledInBuild
@@ -495,6 +498,35 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     if (data.isEmpty) throw const FormatException('Empty content catalog');
     levels = data;worlds=arr(inner['worlds']); catalogData = inner;
     catalogEpoch++;
+    // Nonblocking warm-up. Only the published world cover/current background
+    // is fetched; other art loads on demand and stays pinned by SHA-256.
+    if(_artPrefetchJob==null){
+      final art=obj(inner['studio_assets']);
+      final docs=arr(inner['studio_content']).map(obj);
+      final prioritized=docs.where((d)=>d['kind']=='world_art').toList()
+        ..sort((a,b){
+          final x=a['world_id']==selectedWorldId?0:1;
+          final y=b['world_id']==selectedWorldId?0:1;
+          return x.compareTo(y);
+        });
+      final entries=<Map<String,dynamic>>[];
+      for(final document in prioritized){
+        final payload=obj(document['payload']);
+        for(final key in ['cover_asset_id','background_asset_id']){
+          final id=payload[key]?.toString()??'';
+          if(id.isEmpty)continue;
+          final candidate=obj(art[id]);
+          if(candidate.isNotEmpty)entries.add(candidate);
+        }
+      }
+      if(entries.isNotEmpty){
+        _artPrefetchJob=() async {
+          try{
+            for(final entry in entries.take(12))await _artworkPrefetch.fileFor(entry);
+          }finally{_artPrefetchJob=null;}
+        }();
+      }
+    }
     if(worlds.isNotEmpty && !worlds.map(obj).any((world) =>
       world['id']==selectedWorldId && world['published']==true)){
       selectedWorldId='green_valley';
@@ -677,5 +709,5 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() { _statusTimer?.cancel(); _recoveryTimer?.cancel();
     if(_watchingRecovery)WidgetsBinding.instance.removeObserver(this);
-    _pushService?.dispose();worldDownloads.dispose();api.dispose();super.dispose();}
+    _pushService?.dispose();worldDownloads.dispose();_artworkPrefetch.dispose();api.dispose();super.dispose();}
 }
