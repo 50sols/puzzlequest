@@ -57,7 +57,7 @@ pbcopy < "$HOME/.puzzlequest-play-upload/ANDROID_KEYSTORE_BASE64.txt"
 - `enable_push`: `false` افتراضيًا حتى إثبات استقبال FCM وPOST /push/devices على جهاز فعلي.
 - `enable_paid_ads`: `false` افتراضيًا حتى اكتمال تهيئة الوحدات الحقيقية واختبار AdMob SSV. الإعلانات التجريبية ممنوعة تمامًا في بناء Play، وتُعطّل الإعلانات لو لم تُعتمد.
 
-ينفذ Workflow تثبيت Flutter 3.47.6 وJava 17 وAndroid API 36، يفحص المصدر والـFirebase والـSHA والنسخة والـLockfile، ثم `flutter analyze` و`flutter test`. يفك Keystore مؤقتًا داخل Runner، يبني الحزمة الموقعة من `com.puzzlequest50sols.com`، ويتحقق من `jarsigner` وZIP ويرفع Artifact باسم `PuzzleQuest-Play-Signed-AAB` يحتوي فقط على:
+ينفذ Workflow تثبيت Flutter 3.47.6 وJava 17 وAndroid API 36، يفحص المصدر والـFirebase والـSHA والنسخة والاعتمادات، ثم `flutter analyze` و`flutter test`. **يُعيد Flutter حل اعتماداته ثم يتحقق من SHA-256 `ceb79f3250cd040b6d86c2ac37be22717682d8240d209dc6d44c9b788185b76d` المحدد من `pubspec.lock` المستخرج من اختبار QA الناجح Run #46393539784/Artifact #15364763143، ويرفض أي اختلاف بدل تمرير تحديثات غير مراجعة.** لا يُعد هذا بديلًا عن تحديث ملف Lockfile بالمستودع لاحقًا. يفك Keystore مؤقتًا داخل Runner، يبني الحزمة الموقعة من `com.puzzlequest50sols.com`، ويتحقق من `jarsigner` وZIP ويرفع Artifact باسم `PuzzleQuest-Play-Signed-AAB` يحتوي فقط على:
 - `PuzzleQuest-Play-v1.2.1-code7-<sha12>.aab` (أو الأرقام التي أدخلتها).
 - `SHA256SUMS.txt`.
 - `BUILD_INFO.json`.
