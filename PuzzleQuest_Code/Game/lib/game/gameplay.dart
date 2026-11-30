@@ -44,6 +44,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   PuzzleBoardGame? _board;
   PlacementJournal? _journal;
   Map<String,Uint8List> _pieceImages = {};
+  Map<String,Path> _guideContours = {};
   Uint8List? _master;
   String? _attemptId;
   int _seenRecoveryEpoch=0;
@@ -129,9 +130,26 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _reportLoading(0.08, 'Preparing puzzle pieces');
       if(!manifest.valid||manifest.pieces.length!=widget.level.pieceCount)throw StateError('Invalid puzzle geometry');
       final images=<String,Uint8List>{};
+      final guideContours=<String,Path>{};
       for(final piece in manifest.pieces){
         images[piece.id]=await _content.bytes(widget.level,piece.imagePath,
           bundledPath:widget.level.downloadable?null:widget.level.bundledPiece(piece));
+        // Exact SVG contours shipped with the same immutable piece revision.
+        // Legacy bundled puzzles may omit masks; never substitute an incorrect
+        // straight-line grid when their true cut geometry is unavailable.
+        if(piece.maskPath.isNotEmpty){
+          try {
+            final mask=await _content.bytes(widget.level,piece.maskPath,
+              bundledPath:widget.level.downloadable?null:
+                'assets/puzzles/${widget.level.assetFolder}/${piece.maskPath}');
+            guideContours[piece.id]=PuzzleBoardGuides.pathFromMaskSvg(
+              utf8.decode(mask),piece.target);
+          } catch (_) {
+            // Published content guarantees its revision-pinned masks. An
+            // invalid/missing remote mask must not silently render bad guides.
+            if(widget.level.downloadable) rethrow;
+          }
+        }
         _reportLoading(0.08+0.72*images.length/manifest.pieces.length,
           'Loading pieces (${images.length}/${manifest.pieces.length})');
       }
@@ -195,7 +213,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         manifest.pieces.where((p)=>journal.placed.contains(p.id)).toList());
       if(!mounted)return;
       setState((){
-        _manifest=manifest;_pieceImages=images;_master=master;
+        _manifest=manifest;_pieceImages=images;_guideContours=guideContours;_master=master;
         _attemptId=id;_journal=journal;_board=game;
         // Each attempt receives a shuffled visual tray, without consuming
         // server-authoritative paid Shuffle assistance or touching positions.
@@ -459,7 +477,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(!mounted)return;
     setState((){
       _loading=true;_loadProgress=0;_loadStage='Preparing puzzle';_error=null;_board=null;_journal=null;_attemptId=null;
-      _master=null;_manifest=null;_pieceImages={};_selected=null;_hintPieceId=null;
+      _master=null;_manifest=null;_pieceImages={};_guideContours={};_selected=null;_hintPieceId=null;
       _boardFlashTimer?.cancel();_boardFlash=null;
       _trayOrder=[];_elapsed=0;
       _finished=false;_paused=false;_exiting=false;_localComplete=false;_syncPending=false;_pendingSave=false;
@@ -713,7 +731,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
                     child: Image.memory(_master!, fit: BoxFit.fill,
                       gaplessPlayback: true, excludeFromSemantics: true))),
                 IgnorePointer(child:CustomPaint(
-                  painter:PuzzleBoardGuides(pieceCount:manifest.pieces.length),
+                  painter:PuzzleBoardGuides(boardSize:manifest.boardSize,
+                     contours:_guideContours),
                   child:const SizedBox.expand())),
                 GameWidget(game:board),
                 if(_boardFlash!=null)
