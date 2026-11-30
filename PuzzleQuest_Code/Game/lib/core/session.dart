@@ -297,6 +297,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       offline=true;status='$error';
       if(_bundledLevels.isNotEmpty)_useBundledLevels();
     }finally{ready=true;notifyListeners();}
+    unawaited(syncStoredNotificationChoice());
   }
 
   Future<void> startOfflinePractice() async {
@@ -358,6 +359,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       // Authentication succeeded. A catalog outage must not make signup fail.
     }
     if(!offline)await _flushPendingAvatar();
+    unawaited(syncStoredNotificationChoice());
   }
   Map<String,dynamic> get device => {'device_name':'PuzzleQuest Mobile',
     'platform': defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android'};
@@ -563,6 +565,60 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       player={...player,'avatar':pending};notifyListeners();
     }
   }
+  /// Remembers a first-launch or Settings decision; a refusal never opens
+  /// the OS prompt. Consent and native authorization are distinct.
+  Future<bool> setNotificationChoice(bool allow, {bool? personalizedAds}) async {
+    final permitted=allow && await PushService.requestSystemPermission();
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setBool(PushService.choiceKey,permitted);
+    if(authenticated && !offline){
+      final current=obj(player['preferences']);
+      final ads=personalizedAds??(current['personalized_ads']==true);
+      await api.post('account/consent',{
+        'document_version':'v1',
+        'choices':{'notifications':permitted,'personalized_ads':ads},
+      });
+      player={...player,'preferences':{...current,'push':permitted,'personalized_ads':ads}};
+      await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+      notifyListeners();
+    }
+    if(permitted){
+      // If this APK has no publisher Firebase configuration yet, choice
+      // remains saved but no FCM token is registered or delivery claimed.
+      try { await configurePush(true); } catch (_) {}
+    }else{
+      await configurePush(false);
+    }
+    return permitted;
+  }
+
+  /// Apply the installation's saved consent after guest creation, sign-in,
+  /// OTP verification and cold-start recovery (without showing OS UI again).
+  Future<void> syncStoredNotificationChoice() async {
+    if(!authenticated || offline)return;
+    final prefs=await SharedPreferences.getInstance();
+    final saved=prefs.getBool(PushService.choiceKey);
+    if(saved==null)return;
+    final permitted=saved && await PushService.hasSystemPermission();
+    try {
+      final current=obj(player['preferences']);
+      if(current['push']!=permitted){
+        await api.post('account/consent',{
+          'document_version':'v1',
+          'choices':{'notifications':permitted,
+            'personalized_ads':current['personalized_ads']==true},
+        });
+        player={...player,'preferences':{...current,'push':permitted}};
+        await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+        notifyListeners();
+      }
+      if(permitted)await configurePush(true);
+      else await configurePush(false);
+    } catch (_) {
+      // Retry after a later login / launch; local state is not server consent.
+    }
+  }
+
   Future<void> configurePush(bool consent) async {
     _pushService ??= PushService(this);
     if(consent){await _pushService!.configure(userConsent:true);}
