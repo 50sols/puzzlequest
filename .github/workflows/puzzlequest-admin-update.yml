@@ -255,7 +255,7 @@ jobs:
                   assert '..' not in pathlib.PurePosixPath(info.filename).parts
                   assert (info.external_attr>>16)&0o170000!=0o120000
           with open('dist/SHA256SUMS.txt','a',encoding='utf-8') as checks:
-              checks.write(hashlib.sha256(name.read_bytes()).hexdigest()+'  '+name.name+'\\n')
+              checks.write(hashlib.sha256(name.read_bytes()).hexdigest()+'  '+name.name+'\n')
           print('Setup ZIP CRC, required files, exact SHA and basic path safety: VERIFIED')
           PY
           (cd dist && sha256sum -c SHA256SUMS.txt)
