@@ -1934,25 +1934,40 @@ class _ScreenPageState extends State<ScreenPage> {
         fit:BoxFit.contain,errorBuilder:(_,__,___)=>fallback);
     });
   }
-  Widget _shop()=>_data('shop',(data)=>_scroll(_stack([
-    PQCard(child:Text('${s.tr('رصيدك','Balance')} 🪙 ${s.coins}  •  💡 ${s.hints}')),
-    for(final item in arr(data['offers']))
-      PQCard(child:Row(children:[
-        _shopImage(obj(item)),
-        const SizedBox(width:12),
-        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,
-          children:[
-            Text(_offerTitle('${obj(item)['id']}'),
-              style:Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height:8),
-            Text('${number(obj(item)['price_coins'])} 🪙'),
-            const SizedBox(height:8),
-            FilledButton(onPressed:()=>_confirmPurchase(obj(item)),
-              child:Text(s.tr('تأكيد الشراء','Confirm purchase'))),
-          ])),
-      ])),
-    if(arr(data['offers']).isEmpty)PQEmpty(text:s.tr('لا توجد منتجات متاحة','No offers available')),
-  ])));
+  Widget _shop()=>_data('shop',(data){
+    final offers=arr(data['offers']).map(obj).toList();
+    return _scroll(_stack([
+      PQCard(child:Text('${s.tr('رصيدك','Balance')} 🪙 ${s.coins}  •  💡 ${s.hints}')),
+      if(offers.isNotEmpty)GridView.builder(
+        key:const ValueKey('shop-two-column-grid'),
+        shrinkWrap:true,primary:false,
+        physics:const NeverScrollableScrollPhysics(),
+        itemCount:offers.length,
+        gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount:2,mainAxisSpacing:10,crossAxisSpacing:10,
+          childAspectRatio:.60),
+        itemBuilder:(context,index){
+          final offer=offers[index];
+          return PQCard(child:Column(
+            mainAxisAlignment:MainAxisAlignment.spaceBetween,
+            children:[
+              SizedBox(height:76,child:Center(child:_shopImage(offer))),
+              Text(_offerTitle('${offer['id']}'),
+                textAlign:TextAlign.center,maxLines:2,
+                overflow:TextOverflow.ellipsis,
+                style:Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontWeight:FontWeight.bold)),
+              Text('${number(offer['price_coins'])} 🪙',
+                textDirection:TextDirection.ltr),
+              SizedBox(width:double.infinity,child:FilledButton(
+                onPressed:()=>_confirmPurchase(offer),
+                child:Text(s.tr('شراء','Buy'),maxLines:1))),
+            ],
+          ));
+        }),
+      if(offers.isEmpty)PQEmpty(text:s.tr('لا توجد منتجات متاحة','No offers available')),
+    ]));
+  });
   Future<void> _confirmPurchase(Map<String,dynamic> offer)async{
     final yes=await showDialog<bool>(context:context,builder:(ctx)=>PuzzleDialog(
       title:Text(s.tr('تأكيد الشراء','Confirm purchase')),
