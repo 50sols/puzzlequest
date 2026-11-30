@@ -9,7 +9,7 @@ B64_FILE="$KEY_DIR/ANDROID_KEYSTORE_BASE64.txt"
 ALIAS="puzzlequest_upload"
 
 printf '\nPuzzleQuest — Google Play Upload Key (first release)\n'
-printf '------------------------------------------------\n'
+printf '%s\n' '------------------------------------------------'
 printf 'This runs on YOUR Mac only; no secret material is sent to GitHub.\n\n'
 
 if ! command -v keytool >/dev/null 2>&1; then
