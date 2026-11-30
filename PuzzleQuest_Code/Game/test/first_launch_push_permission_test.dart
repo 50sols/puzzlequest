@@ -23,6 +23,8 @@ void main() {
         .defaultBinaryMessenger.setMockMethodCallHandler(channel,null));
     final session=PuzzleSession();
     addTearDown(session.dispose);
+    // Even if the OS granted permission, a QA build cannot register FCM.
+    expect(session.pushRegistrationState,'build_not_configured');
     expect(await session.setNotificationChoice(false),isFalse);
     expect(requestCount,0);
     expect((await SharedPreferences.getInstance()).getBool(PushService.choiceKey),isFalse);
