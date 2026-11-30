@@ -1,7 +1,14 @@
 name: PuzzleQuest | Play Store Signed AAB
 
-# Explicit manual publisher build; no push/PR or automatic Play upload.
+# One-shot owner-authorized CI run on the signing branch, and manual builds.
+# Push is restricted to edits of THIS workflow and a gated commit message.
+# No PR triggers or automatic upload to Google Play.
 on:
+  push:
+    branches:
+      - feat/puzzlequest-play-aab-signing-20261130
+    paths:
+      - .github/workflows/puzzlequest-play-aab.yml
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -38,6 +45,7 @@ concurrency:
 
 jobs:
   signed-aab:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'ci(play): owner-authorized one-off signed AAB'))
     name: Exact-SHA QA and signed original-package AAB
     runs-on: ubuntu-latest
     timeout-minutes: 65
@@ -53,9 +61,9 @@ jobs:
 
       - name: Guard source SHA and version
         env:
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
-          VERSION_NAME: ${{ inputs.version_name }}
-          VERSION_CODE: ${{ inputs.version_code }}
+          EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
+          VERSION_NAME: ${{ inputs.version_name || '1.2.1' }}
+          VERSION_CODE: ${{ inputs.version_code || '7' }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -169,10 +177,10 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          VERSION_NAME: ${{ inputs.version_name }}
-          VERSION_CODE: ${{ inputs.version_code }}
-          PUSH_CONFIGURED: ${{ inputs.enable_push }}
-          LIVE_ADS: ${{ inputs.enable_paid_ads }}
+          VERSION_NAME: ${{ inputs.version_name || '1.2.1' }}
+          VERSION_CODE: ${{ inputs.version_code || '7' }}
+          PUSH_CONFIGURED: ${{ inputs.enable_push || false }}
+          LIVE_ADS: ${{ inputs.enable_paid_ads || false }}
         run: |
           set -euo pipefail
           echo "playStoreRelease=true" >> android/gradle.properties
@@ -184,10 +192,10 @@ jobs:
 
       - name: Verify signed AAB and record hashes
         env:
-          VERSION_NAME: ${{ inputs.version_name }}
-          VERSION_CODE: ${{ inputs.version_code }}
-          PUSH_CONFIGURED: ${{ inputs.enable_push }}
-          LIVE_ADS: ${{ inputs.enable_paid_ads }}
+          VERSION_NAME: ${{ inputs.version_name || '1.2.1' }}
+          VERSION_CODE: ${{ inputs.version_code || '7' }}
+          PUSH_CONFIGURED: ${{ inputs.enable_push || false }}
+          LIVE_ADS: ${{ inputs.enable_paid_ads || false }}
         run: |
           set -euo pipefail
           BUNDLE="build/app/outputs/bundle/release/app-release.aab"
