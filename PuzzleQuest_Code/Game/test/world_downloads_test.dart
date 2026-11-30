@@ -68,4 +68,36 @@ void main(){
     expect(downloads.stateFor('animals').finished,isFalse);
     expect(downloads.stateFor('animals').percent,lessThan(100));
   });
+  test('warm-all downloads every published stage once, then reuses cache',()async{
+    final dir=await Directory.systemTemp.createTemp('pq-all-levels-');
+    addTearDown(()=>dir.delete(recursive:true));
+    var requests=0;
+    final store=ContentStore(cacheRoot:dir,client:MockClient((req)async{
+      requests++;
+      return http.Response.bytes(req.url.path.endsWith('master.png')
+        ?utf8.encode('master'):utf8.encode('piece'),200);
+    }));
+    final prefetch=WorldContentDownloads(store:store);
+    addTearDown(prefetch.dispose);
+    final stages=[sample('animal_one'),sample('animal_two'),
+      sample('unpublished',published:false)];
+    await prefetch.startAll(stages);
+    expect(prefetch.stateFor('__all__').finished,isTrue);
+    expect(prefetch.stateFor('__all__').percent,100);
+    expect(requests,4);
+    await prefetch.startAll(stages);
+    expect(requests,4);
+    // Process recreation uses the same immutable verified files.
+    final another=WorldContentDownloads(store:ContentStore(cacheRoot:dir,
+      client:MockClient((req)async{
+        requests++;
+        return http.Response.bytes(req.url.path.endsWith('master.png')
+          ?utf8.encode('master'):utf8.encode('piece'),200);
+      })));
+    addTearDown(another.dispose);
+    await another.startAll(stages);
+    expect(requests,4);
+    expect(stages.last.unlocked,isFalse);
+  });
+
 }

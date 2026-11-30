@@ -21,6 +21,28 @@ class WorldContentDownloads extends ChangeNotifier {
   final Map<String,WorldDownloadState> _states={};
   final Map<String,Future<void>> _jobs={};
   bool _disposed=false;
+  String? _warmedCatalogKey;
+
+  /// Sequentially warm every published remote stage, including masters and
+  /// individual pieces. The existing SHA-256 disk cache avoids repeat GETs.
+  /// A new revision key triggers fresh bytes. Does not unlock paid stages.
+  Future<void> startAll(List<LevelSpec> catalog) {
+    if(_disposed)return Future<void>.value();
+    final stages=catalog.where((level)=>level.published&&level.downloadable).toList();
+    final key=stages.map((l)=>l.id+':'+l.revision).join('|');
+    if(_warmedCatalogKey==key)return Future<void>.value();
+    final existing=_jobs['__all__'];
+    if(existing!=null)return existing;
+    final inProgress=_jobs.values.toList();
+    final future=() async {
+      if(inProgress.isNotEmpty)await Future.wait(inProgress);
+      if(_disposed)return;
+      await _download('__all__',stages);
+      if(stateFor('__all__').finished)_warmedCatalogKey=key;
+    }().whenComplete(()=>_jobs.remove('__all__'));
+    _jobs['__all__']=future;
+    return future;
+  }
 
   WorldDownloadState stateFor(String worldId)=>
       _states[worldId]??const WorldDownloadState();

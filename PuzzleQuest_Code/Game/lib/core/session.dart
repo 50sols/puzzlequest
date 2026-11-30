@@ -19,6 +19,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   final WorldContentDownloads worldDownloads=WorldContentDownloads();
   final StudioArtworkStore _artworkPrefetch=StudioArtworkStore();
   Future<void>? _artPrefetchJob;
+  String? _artPrefetchCatalogKey;
   PushService? _pushService;
   /// Not an OS permission flag: records the last FCM registration outcome.
   String get pushRegistrationState => !PushService.enabledInBuild
@@ -498,35 +499,6 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     if (data.isEmpty) throw const FormatException('Empty content catalog');
     levels = data;worlds=arr(inner['worlds']); catalogData = inner;
     catalogEpoch++;
-    // Nonblocking warm-up. Only the published world cover/current background
-    // is fetched; other art loads on demand and stays pinned by SHA-256.
-    if(_artPrefetchJob==null){
-      final art=obj(inner['studio_assets']);
-      final docs=arr(inner['studio_content']).map(obj);
-      final prioritized=docs.where((d)=>d['kind']=='world_art').toList()
-        ..sort((a,b){
-          final x=a['world_id']==selectedWorldId?0:1;
-          final y=b['world_id']==selectedWorldId?0:1;
-          return x.compareTo(y);
-        });
-      final entries=<Map<String,dynamic>>[];
-      for(final document in prioritized){
-        final payload=obj(document['payload']);
-        for(final key in ['cover_asset_id','background_asset_id']){
-          final id=payload[key]?.toString()??'';
-          if(id.isEmpty)continue;
-          final candidate=obj(art[id]);
-          if(candidate.isNotEmpty)entries.add(candidate);
-        }
-      }
-      if(entries.isNotEmpty){
-        _artPrefetchJob=() async {
-          try{
-            for(final entry in entries.take(12))await _artworkPrefetch.fileFor(entry);
-          }finally{_artPrefetchJob=null;}
-        }();
-      }
-    }
     if(worlds.isNotEmpty && !worlds.map(obj).any((world) =>
       world['id']==selectedWorldId && world['published']==true)){
       selectedWorldId='green_valley';
@@ -539,9 +511,44 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     final result = await api.get('catalog');
     _readCatalog(result);
     offline=false;
+    // First successful backend catalog load starts a serial device download:
+    // published world covers, stage photos, then SHA-verified puzzle masters
+    // and pieces. The app stays navigable and no work runs when offline.
+    unawaited(worldDownloads.startAll(levels));
+    _warmPublishedArtwork(catalogData);
+    unawaited(_warmShopArtwork());
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('puzzlequest.catalog',jsonEncode(result));
     await _flushPendingAvatar();
+  }
+  void _warmPublishedArtwork(Map<String,dynamic> catalog){
+    final assets=obj(catalog['studio_assets']);
+    final entries=assets.values.map(obj)
+        .where((e)=>e['sha256'] is String && e['url'] is String).toList();
+    final key=entries.map((e)=>e['sha256'].toString()).toList()..sort();
+    final stamp=key.join('|');
+    if(_artPrefetchJob!=null||_artPrefetchCatalogKey==stamp)return;
+    _artPrefetchJob=()async{
+      try{
+        // One request at a time, so shared hosting is not hammered. All
+        // published studio media (worlds/stages/villages) are warmed.
+        for(final entry in entries){
+          if(!authenticated || offline)break;
+          await _artworkPrefetch.fileFor(entry);
+        }
+        if(authenticated&&!offline)_artPrefetchCatalogKey=stamp;
+      }finally{_artPrefetchJob=null;}
+    }();
+  }
+  Future<void> _warmShopArtwork()async{
+    if(!authenticated || offline)return;
+    try{
+      final response=await api.get('shop');
+      for(final raw in arr(response['offers'])){
+        final art=obj(obj(raw)['art']);
+        if(art.isNotEmpty)await _artworkPrefetch.fileFor(art);
+      }
+    }catch(_){/* Optional artwork prefetch must never block gameplay. */}
   }
   LevelSpec? localLevel(String id) {
     for(final entry in _bundledLevels){if(entry.id==id)return entry.withUnlocked(true);}
