@@ -1,6 +1,6 @@
 # PuzzleQuest Dashboard v1.0.22 — Bulk World Import and Published World Drag Ordering
 
-**Single Update ZIP:** Dashboard 1.0.20 → 1.0.22 for the `cpanel_fixed_subdomain_v1` deployment, PHP 8.3+. Includes BOTH the v1.0.21 occupied-position import correction and the new drag-and-drop published-world order. No need to first install v1.0.21 if the server is still on 1.0.20. This ZIP cannot be applied directly to an already-installed 1.0.21; use the matching upgrade path instead.
+**Single Update ZIP:** Dashboard 1.0.20 → 1.0.22 for the `cpanel_fixed_subdomain_v1` deployment, PHP 8.3+. Includes BOTH the v1.0.21 occupied-position import correction and the new drag-and-drop published-world order. No need to first install v1.0.21 if the server is still on 1.0.20. For an already-installed 1.0.21, use the separately signed `PuzzleQuest-Update-v1.0.22-from-v1.0.21.zip` package in the same release artifact; do not use the 1.0.20-specific ZIP.
 
 ## Bulk import — safe occupied position reconciliation
 - New World ID with an occupied `world.position` is automatically allocated the first free position at/after the requested number.
