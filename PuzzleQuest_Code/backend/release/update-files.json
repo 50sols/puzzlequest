@@ -5,6 +5,7 @@
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
     "app/Services/WorldBulkImport.php",
+    "config/puzzlequest.php",
     "public/world-bulk.js",
     "resources/views/admin/world-bulk.blade.php",
     "resources/product/world-bulk-chatgpt-prompt.md"
