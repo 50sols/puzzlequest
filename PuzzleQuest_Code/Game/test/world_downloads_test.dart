@@ -81,11 +81,15 @@ void main(){
     addTearDown(prefetch.dispose);
     final stages=[sample('animal_one'),sample('animal_two'),
       sample('unpublished',published:false)];
-    await prefetch.startAll(stages);
+    // Print individual checkpoints so CI surfaces network vs. queue deadlocks.
+    // Avoid waiting for Flutter's generic 30-second test timeout.
+    await prefetch.startAll(stages).timeout(const Duration(seconds:8),
+      onTimeout:()=>throw StateError('startAll first run timed out; requests=$requests, state=${prefetch.stateFor('__all__').done}/${prefetch.stateFor('__all__').total}'));
     expect(prefetch.stateFor('__all__').finished,isTrue);
     expect(prefetch.stateFor('__all__').percent,100);
     expect(requests,4);
-    await prefetch.startAll(stages);
+    await prefetch.startAll(stages).timeout(const Duration(seconds:8),
+      onTimeout:()=>throw StateError('startAll same catalog retry timed out'));
     expect(requests,4);
     // Process recreation uses the same immutable verified files.
     final another=WorldContentDownloads(store:ContentStore(cacheRoot:dir,
@@ -95,7 +99,8 @@ void main(){
           ?utf8.encode('master'):utf8.encode('piece'),200);
       })));
     addTearDown(another.dispose);
-    await another.startAll(stages);
+    await another.startAll(stages).timeout(const Duration(seconds:8),
+      onTimeout:()=>throw StateError('startAll after fresh session timed out; requests=$requests'));
     expect(requests,4);
     expect(stages.last.unlocked,isFalse);
   });
