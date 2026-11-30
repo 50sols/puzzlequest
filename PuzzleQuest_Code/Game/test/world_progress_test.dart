@@ -17,6 +17,7 @@ void main(){
     final full=WorldProgress.forWorld(levels,'snow_land',{'c','d'},confirmed:true);
     final stale=WorldProgress.forWorld(levels,'snow_land',{'c','d'},confirmed:false);
     expect([zero.percent,half.percent,full.percent],[0,50,100]);
+    expect([zero.illuminatedFraction,half.illuminatedFraction,full.illuminatedFraction,stale.illuminatedFraction],[0,.5,1,0]);
     expect(zero.illumination,lessThan(half.illumination));
     expect(half.illumination,lessThan(full.illumination));
     expect(full.illumination,1);

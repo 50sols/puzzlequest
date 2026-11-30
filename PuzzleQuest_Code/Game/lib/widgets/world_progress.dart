@@ -14,5 +14,6 @@ class WorldProgress {
   }
   int get percent => confirmed&&total>0
     ?((completed*100)/total).round().clamp(0,100):0;
+  double get illuminatedFraction => percent / 100.0;
   double get illumination => confirmed&&total>0 ?0.22+0.78*(percent/100):0.22;
 }

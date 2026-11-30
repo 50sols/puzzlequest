@@ -27,6 +27,7 @@ import '../widgets/world_card_lighting.dart';
 import '../widgets/avatar_picker.dart';
 import '../widgets/published_village_scene.dart';
 import '../widgets/world_progress.dart';
+import '../widgets/world_image_reveal.dart';
 import '../game/gameplay.dart';
 import '../core/content.dart';
 import '../core/studio_artwork.dart';
@@ -532,7 +533,6 @@ class _ScreenPageState extends State<ScreenPage> {
           itemBuilder:(context,index){
             final worldId=ids[index];
             final progress=_progressFor(worldId,data);
-            final brightness=Color.lerp(Colors.black,Colors.white,progress.illumination)!;
             return Semantics(
               button:true,
               label:_homeWorldTitle(worldId)+' · '+
@@ -541,9 +541,9 @@ class _ScreenPageState extends State<ScreenPage> {
               child:InkWell(
                 key:ValueKey('home-open-world-$worldId'),
                 onTap:()=>unawaited(_openHomeWorldLevels(worldId)),
-                child:ClipRect(child:ColorFiltered(
-                  colorFilter:ColorFilter.mode(brightness,BlendMode.modulate),
-                  // Image tap opens the stage grid; no building steals taps.
+                child:ClipRect(child:WorldImageReveal(
+                  percent:progress.percent,
+                  // A single panorama, with the confirmed portion completely lit.
                   child:IgnorePointer(child:_villageScene(area.maxHeight,
                     worldId:worldId))))));
           },
