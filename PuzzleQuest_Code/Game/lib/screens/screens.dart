@@ -1207,51 +1207,52 @@ class _ScreenPageState extends State<ScreenPage> {
       size: size, color: earned ? Colors.white : Colors.white38),
   );
 
-  Widget _levelGridTile(LevelSpec level, int position, int stars) {
-    final playable = level.unlocked || stars > 0;
-    final completed = stars > 0;
-    final lighting = PQLevelTileLighting.forState(
-      playable: playable, completed: completed);
+  Widget _levelGridTile(LevelSpec level,int position,int stars){
+    final playable=level.unlocked || stars>0;
+    final completed=stars>0;
+    final lighting=PQLevelTileLighting.forState(
+      playable:playable,completed:completed);
+    final imageId=_publishedLevelImage(level.id);
+    final master=VerifiedLevelImage(level:level,fit:BoxFit.cover);
     return Semantics(
-      label: s.tr(
+      label:s.tr(
         'المرحلة ${level.code}، ${completed ? 'مكتملة' : playable ? 'متاحة للعب' : 'مقفولة'}',
         'Level ${level.code}, ${completed ? 'completed' : playable ? 'ready to play' : 'locked'}'),
-      enabled: playable,
-      button: playable,
-      child: Container(
-        decoration: lighting.outer,
-        child: Material(color: Colors.transparent,
-          borderRadius: PQLevelTileLighting.radius,
-          clipBehavior: Clip.antiAlias,
-          child: Ink(
-            decoration: lighting.face,
-            child: InkWell(onTap: playable ? () => _navigate(5, {'level': level.id}) : null,
-              child: Padding(padding: const EdgeInsets.all(4),
-                child: FittedBox(fit: BoxFit.scaleDown,
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text('$position', style: TextStyle(
-                      color: playable ? PQColors.white : PQColors.muted,
-                      fontSize: 26, fontWeight: FontWeight.w800,
-                      shadows: lighting.textShadows)),
-                    if(_publishedLevelImage(level.id).isNotEmpty)
-                      SizedBox(width:48,height:35,child:ClipRRect(
-                        borderRadius:BorderRadius.circular(5),
-                        child:_verifiedStudioArtwork(_publishedLevelImage(level.id),
-                          fallback:const Icon(Icons.image_outlined,size:21,color:Colors.white60),
-                          fit:BoxFit.cover))),
-                    if (completed)
-                      Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
-                        for (var i = 0; i < 3; i++)
-                          _levelRatingStar(17, earned: i < stars),
-                      ])
-                    else if (playable)
-                      Icon(Icons.play_circle_fill_rounded,
-                        color: lighting.iconColor, size: 25)
-                    else
-                      Opacity(opacity: .72, child: _levelGridIcon('lock', 20)),
-                  ]),
-                ),
-              ),
+      enabled:playable,button:playable,
+      child:Container(
+        decoration:lighting.outer,
+        child:Material(color:Colors.transparent,
+          borderRadius:PQLevelTileLighting.radius,
+          clipBehavior:Clip.antiAlias,
+          child:Ink(
+            decoration:lighting.face,
+            child:InkWell(onTap:playable?()=>_navigate(5,{'level':level.id}):null,
+              child:Stack(fit:StackFit.expand,children:[
+                // Published stage image fills the WHOLE tile. If no stage
+                // artwork is assigned, the SHA-pinned puzzle master is shown.
+                _verifiedStudioArtwork(imageId,fallback:master,fit:BoxFit.cover),
+                ColoredBox(color:Colors.black.withValues(
+                  alpha:playable?.25:.64)),
+                DecoratedBox(decoration:BoxDecoration(gradient:LinearGradient(
+                  begin:Alignment.topCenter,end:Alignment.bottomCenter,
+                  colors:[Colors.transparent,
+                    Colors.black.withValues(alpha:.78)]))),
+                Positioned(top:4,left:6,child:Text('$position',
+                  style:TextStyle(color:Colors.white,fontSize:19,
+                    fontWeight:FontWeight.w800,
+                    shadows:lighting.textShadows))),
+                if(completed)Positioned(left:0,right:0,bottom:4,
+                  child:Row(mainAxisAlignment:MainAxisAlignment.center,
+                    textDirection:TextDirection.ltr,children:[
+                    for(var i=0;i<3;i++)
+                      _levelRatingStar(16,earned:i<stars),
+                  ]))
+                else Positioned(bottom:3,right:4,
+                  child:playable
+                    ?Icon(Icons.play_circle_fill_rounded,
+                        color:lighting.iconColor,size:23)
+                    :_levelGridIcon('lock',20)),
+              ])),
             ),
           ),
         ),
@@ -1629,92 +1630,83 @@ class _ScreenPageState extends State<ScreenPage> {
     final missions=arr(data['missions']).map(obj).toList();
     final entries=_showEvents?const <Map<String,dynamic>>[]:missions;
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Padding(padding:const EdgeInsets.fromLTRB(14,7,14,7),
+      Padding(padding:const EdgeInsets.fromLTRB(12,6,12,6),
         child:_designTabs(s.tr('المهام','Missions'),s.tr('الأحداث','Events'),
-          _showEvents,(value)=>setState((){
-            _showEvents=value;
-            _missionPage=0;
-          }))),
-      Expanded(child:entries.isEmpty
-        ?Center(child:Padding(padding:const EdgeInsets.all(16),
-          child:_previewPanel(minHeight:96,child:Text(
-            _showEvents?s.tr('لا توجد فعاليات متاحة حاليًا',
-              'No events are available right now.')
-            :s.tr('لا توجد مهام منشورة حاليًا. يمكنك التحديث عند توفر مهام جديدة.',
-              'No missions are published right now. Refresh to check again.'),
-            textAlign:TextAlign.center))))
-        :Column(children:[
-          Expanded(child:PageView.builder(
-            key:ValueKey('mission-carousel-\$_showEvents-${s.recoveryEpoch}'),
-            itemCount:entries.length,
-            onPageChanged:(index)=>setState(()=>_missionPage=index),
-            itemBuilder:(context,index)=>Align(
-              alignment:Alignment.topCenter,
-              child:Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:12),
-                child:_missionCard(entries[index]))),
-          )),
-          Padding(padding:const EdgeInsets.only(bottom:5),
-            child:Text('${math.min(_missionPage+1,entries.length)} / ${entries.length}',
-              textDirection:TextDirection.ltr,
-              style:const TextStyle(color:PQColors.muted))),
-        ])),
-      // This stays pinned immediately above the missions footer.
-      Padding(padding:const EdgeInsets.fromLTRB(12,4,12,8),
-        child:Material(color:Colors.transparent,
-          borderRadius:BorderRadius.circular(16),clipBehavior:Clip.antiAlias,
-          child:InkWell(onTap:()=>_navigate(33),
-            child:_previewPanel(minHeight:78,child:Row(children:[
-              _previewArt('treasure_chest',52),
-              const SizedBox(width:10),
-              Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
-                mainAxisSize:MainAxisSize.min,children:[
-                  Text(s.tr('المكافأة اليومية','Daily Reward'),
-                    style:Theme.of(context).textTheme.titleMedium),
-                  Text(s.tr('اعرض تقويم المكافآت','View the reward calendar'),
-                    style:const TextStyle(fontSize:12)),
-                ])),
-            ]))),
-        )),
+          _showEvents,(value)=>setState(()=>_showEvents=value))),
+      Expanded(child:ListView(
+        key:const ValueKey('missions-single-scroll-list'),
+        padding:const EdgeInsets.fromLTRB(12,6,12,12),
+        children:[
+          if(entries.isEmpty)
+            Padding(padding:const EdgeInsets.symmetric(vertical:14),
+              child:_previewPanel(minHeight:85,child:Text(
+                _showEvents?s.tr('لا توجد فعاليات متاحة حاليًا',
+                    'No events are available right now.')
+                :s.tr('لا توجد مهام منشورة حاليًا.',
+                    'No missions are published right now.'),
+                textAlign:TextAlign.center))),
+          for(final entry in entries)_missionCard(entry),
+          const SizedBox(height:5),
+          Material(color:Colors.transparent,
+            borderRadius:BorderRadius.circular(14),clipBehavior:Clip.antiAlias,
+            child:InkWell(onTap:()=>_navigate(33),
+              child:_previewPanel(minHeight:68,child:Row(children:[
+                _previewArt('treasure_chest',43),
+                const SizedBox(width:10),
+                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+                  mainAxisSize:MainAxisSize.min,children:[
+                    Text(s.tr('المكافأة اليومية','Daily Reward'),
+                      style:Theme.of(context).textTheme.titleMedium),
+                    Text(s.tr('عرض تقويم المكافآت','View reward calendar'),
+                      style:const TextStyle(fontSize:11)),
+                  ])),
+                const Icon(Icons.chevron_left_rounded,color:PQColors.gold),
+              ]))),
+          ),
+        ]),
+      ),
     ]);
   });
 
-  Widget _missionCard(Map<String, dynamic> mission) {
-    final progress = number(mission['progress']);
-    final goal = number(mission['target']);
-    final title = mission['name'] is Map ? localized(mission['name'], s.arabic)
-        : '${mission['name'] ?? mission['id']}';
-    return Padding(padding: const EdgeInsets.only(bottom: 10),
-      child: _previewPanel(minHeight: 94, child: Column(children: [
-        Row(children: [
-          _previewArt('puzzle_piece', 48),
-          const SizedBox(width: 12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 6),
-            Row(children: [
-              Expanded(child: _designProgress(progress, goal)),
-              const SizedBox(width: 8),
-              Text('$progress / $goal', textDirection: TextDirection.ltr),
-            ]),
-          ])),
-          const SizedBox(width: 10),
-          Column(children: [
-            _previewArt('coins_stack', 32),
-            Text('+${number(mission['reward_coins'])}', textDirection: TextDirection.ltr),
+  Widget _missionCard(Map<String,dynamic> mission){
+    final progress=number(mission['progress']);
+    final goal=number(mission['target']);
+    final title=mission['name'] is Map
+      ?localized(mission['name'],s.arabic)
+      :'${mission['name']??mission['id']}';
+    return Padding(padding:const EdgeInsets.only(bottom:8),
+      child:_previewPanel(minHeight:77,child:Row(children:[
+        _previewArt('puzzle_piece',40),
+        const SizedBox(width:9),
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+          mainAxisSize:MainAxisSize.min,children:[
+          Text(title,maxLines:2,overflow:TextOverflow.ellipsis,
+            style:const TextStyle(fontWeight:FontWeight.bold,fontSize:13)),
+          const SizedBox(height:7),
+          _designProgress(progress,goal),
+          const SizedBox(height:3),
+          Text('$progress / $goal',textDirection:TextDirection.ltr,
+            style:const TextStyle(fontSize:11,color:PQColors.muted)),
+        ])),
+        const SizedBox(width:8),
+        Column(mainAxisSize:MainAxisSize.min,children:[
+          Row(mainAxisSize:MainAxisSize.min,children:[
+            _previewArt('coins_stack',25),
+            const SizedBox(width:3),
+            Text('+${number(mission['reward_coins'])}',
+              textDirection:TextDirection.ltr,
+              style:const TextStyle(fontWeight:FontWeight.bold,fontSize:12)),
           ]),
+          const SizedBox(height:4),
+          PQMissionClaimButton(compact:true,
+            eligible:mission['eligible']==true && !s.offline && !s.isStale('missions'),
+            claimed:mission['claimed']==true,arabic:s.arabic,
+            onClaim:()=>_perform(()async{
+              await s.mutate('missions/${mission['id']}/claim');
+              if(mounted)_reload('missions');
+            })),
         ]),
-        const SizedBox(height: 12),
-        PQMissionClaimButton(
-          eligible: mission['eligible'] == true && !s.offline && !s.isStale('missions'),
-          claimed: mission['claimed'] == true,
-          arabic: s.arabic,
-          onClaim: () => _perform(() async {
-            await s.mutate('missions/${mission['id']}/claim');
-            if (mounted) _reload('missions');
-          }),
-        ),
-      ])),
-    );
+      ])));
   }
 
   Widget _designTabs(String first, String second, bool secondSelected, ValueChanged<bool> onSelect) =>
@@ -2080,9 +2072,12 @@ class _ScreenPageState extends State<ScreenPage> {
     final day = number(data['next_day']);
     final claimed = data['claimed_today'] == true;
     // The calendar GET reports the next day, including after today's claim.
-    final claimedDay = claimed && day > 0 && day <= calendar.length
-        ? (day == 1 ? calendar.length : day - 1)
-        : null;
+    // Server-approved day survives app restarts and does not move backward.
+    final serverClaimedDay=number(data['claimed_day']);
+    final claimedDay=claimed && serverClaimedDay>0
+      ?serverClaimedDay
+      :claimed && day>0 && day<=calendar.length
+        ? (day==1?calendar.length:day-1) : null;
     final reward = day > 0 && day <= calendar.length ? obj(calendar[day - 1]) : null;
     final coins = number(reward?['coins']);
     return Stack(fit: StackFit.expand, children: [
