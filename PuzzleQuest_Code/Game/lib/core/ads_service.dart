@@ -143,7 +143,9 @@ class RewardedAdsService {
     }
     if (!buildConfigured || !PuzzleAdPolicy.instance.canServe)
       throw StateError('Production AdMob has not passed the go-live gate');
-    final request=await session.api.post('ads/requests',{'attempt_id':attemptId,'type':kind});
+    final platform=defaultTargetPlatform==TargetPlatform.iOS?'ios':'android';
+    final request=await session.api.post('ads/requests',
+      {'attempt_id':attemptId,'type':kind,'platform':platform});
     final rewardId='${request['reward_request_id']}';
     final ssv=obj(request['ssv']);
     final unit='${request['ad_unit']}';
