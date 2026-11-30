@@ -149,5 +149,30 @@ final class BackendTest extends TestCase {
     public function test_deleted_or_revoked_token_cannot_access_any_player_data(): void {$u=$this->guest();$this->postJson('/api/v1/auth/logout',[],$this->headers($u))->assertOk();$this->getJson('/api/v1/me',$this->headers($u))->assertUnauthorized();}
     public function test_dst_fold_and_gap_have_deterministic_utc_conversion(): void {$this->assertSame('2026-11-01 05:30',LocalSchedule::utc('2026-11-01 01:30','America/New_York')->format('Y-m-d H:i'));$this->assertSame('2026-03-08 07:00',LocalSchedule::utc('2026-03-08 02:30','America/New_York')->format('Y-m-d H:i'));$this->assertSame('2026-11-25 15:00',LocalSchedule::utc('2026-11-25 18:00','Asia/Kuwait')->format('Y-m-d H:i'));}
     public function test_ssv_requires_real_signature_and_duplicate_callback_never_grants_twice(): void {$u=$this->guest();$a=$this->start($u);config(['puzzlequest.ad_units'=>['12345']]);$request=$this->postJson('/api/v1/ads/requests',['attempt_id'=>$a['id'],'type'=>'hint'],$this->headers($u))->assertCreated()->json();$key=openssl_pkey_new(['config'=>__DIR__.'/../Fixtures/openssl.cnf','private_key_type'=>OPENSSL_KEYTYPE_EC,'curve_name'=>'prime256v1']);$public=openssl_pkey_get_details($key)['key'];Cache::put('admob:ssv:keys',[['keyId'=>7,'pem'=>$public]],3600);$query=http_build_query(['ad_network'=>'1','ad_unit'=>'12345','custom_data'=>$request['reward_request_id'],'reward_amount'=>'1','reward_item'=>'hint','timestamp'=>(string)(now()->timestamp*1000),'transaction_id'=>'transaction-1','user_id'=>(string)$u['player']['id']],'','&',PHP_QUERY_RFC3986);openssl_sign($query,$signature,$key,OPENSSL_ALGO_SHA256);$url='/api/v1/ads/ssv?'.$query.'&signature='.rtrim(strtr(base64_encode($signature),'+/','-_'),'=').'&key_id=7';$this->getJson($url)->assertOk();$this->getJson($url)->assertOk()->assertJsonPath('duplicate',true);$this->assertSame(3,app(Wallet::class)->balance($u['player']['id'])['hints']);$this->getJson(str_replace('reward_amount=1','reward_amount=2',$url))->assertBadRequest();}
+    public function test_bonus_coins_requires_first_completion_and_signed_ssv_once(): void {
+        $u=$this->guest();$uid=$u['player']['id'];$a=$this->start($u);
+        config(['puzzlequest.ad_units'=>['12345']]);
+        $this->postJson('/api/v1/ads/requests',['attempt_id'=>$a['id'],'type'=>'bonus_coins'],$this->headers($u))->assertStatus(409);
+        $completed=$this->complete($u,$a['id']);
+        $this->assertSame(500,$completed['coins_awarded']);
+        $this->assertFalse($completed['bonus_coins_claimed']);
+        $request=$this->postJson('/api/v1/ads/requests',['attempt_id'=>$a['id'],'type'=>'bonus_coins'],$this->headers($u))->assertCreated()->json();
+        $this->postJson('/api/v1/ads/requests',['attempt_id'=>$a['id'],'type'=>'bonus_coins'],$this->headers($u))->assertStatus(409);
+        $key=openssl_pkey_new(['config'=>__DIR__.'/../Fixtures/openssl.cnf','private_key_type'=>OPENSSL_KEYTYPE_EC,'curve_name'=>'prime256v1']);
+        $public=openssl_pkey_get_details($key)['key'];
+        Cache::put('admob:ssv:keys',[['keyId'=>17,'pem'=>$public]],3600);
+        $query=http_build_query(['ad_network'=>'1','ad_unit'=>'12345',
+            'custom_data'=>$request['reward_request_id'],'reward_amount'=>'1',
+            'reward_item'=>'puzzle_reward','timestamp'=>(string)(now()->timestamp*1000),
+            'transaction_id'=>'bonus-verified-transaction-1','user_id'=>(string)$uid],
+            '','&',PHP_QUERY_RFC3986);
+        openssl_sign($query,$signature,$key,OPENSSL_ALGO_SHA256);
+        $url='/api/v1/ads/ssv?'.$query.'&signature='.rtrim(strtr(base64_encode($signature),'+/','-_'),'=').'&key_id=17';
+        $this->getJson($url)->assertOk();
+        $this->getJson($url)->assertOk()->assertJsonPath('duplicate',true);
+        $this->assertSame(1300,app(Wallet::class)->balance($uid)['coins']);
+        $this->assertSame(1,DB::table('reward_requests')->where('attempt_id',$a['id'])->where('type','bonus_coins')->where('state','granted')->count());
+        $this->assertTrue($this->getJson('/api/v1/attempts/'.$a['id'],$this->headers($u))->assertOk()->json('bonus_coins_claimed'));
+    }
     public function test_private_profiles_and_guests_are_not_in_weekly_global(): void {$u=$this->guest();$a=$this->start($u);$this->complete($u,$a['id']);$this->getJson('/api/v1/leaderboard/weekly',$this->headers($u))->assertOk()->assertJsonCount(0,'rows');DB::table('users')->where('id',$u['player']['id'])->update(['is_guest'=>false,'email_verified_at'=>now(),'visibility'=>'public']);$this->getJson('/api/v1/leaderboard/weekly',$this->headers($u))->assertOk()->assertJsonCount(1,'rows');$this->getJson('/api/v1/leaderboard/all-time',$this->headers($u))->assertNotFound();}
 }
