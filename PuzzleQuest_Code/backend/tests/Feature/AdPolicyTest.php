@@ -21,6 +21,22 @@ final class AdPolicyTest extends TestCase {
    $this->post('/admin/module/9',$input)->assertSessionHasErrors();
    $this->assertSame('ca-app-pub-3218037275900725/0123456789',app(AdConfiguration::class)->unit('android','banner'));
  }
+ public function test_production_go_live_requires_legal_approval_real_units_and_owner(): void {
+   $owner=$this->owner();
+   $request=['action'=>'ad_live','live'=>'1','confirm'=>'1','ssv_confirmed'=>'1','privacy_confirmed'=>'1'];
+   $this->withSession(['admin_id'=>$owner,'admin_reauth_at'=>time()-601])->post('/admin/module/9',$request)->assertSessionHasErrors('reauth');
+   $this->withSession(['admin_reauth_at'=>time()])->post('/admin/module/9',$request)->assertSessionHasErrors();
+   app(\App\Services\Settings::class)->set('legal_approved',true);
+   $this->post('/admin/module/9',$request)->assertSessionHasErrors();
+   app(\App\Services\Settings::class)->set('ad_monetization',[
+      'banner_enabled'=>true,'interstitial_enabled'=>false,'rewarded_enabled'=>false,
+      'units'=>['android_banner'=>'ca-app-pub-3218037275900725/0123456789'],
+   ]);
+   $this->post('/admin/module/9',$request)->assertRedirect();
+   $this->assertTrue(app(AdConfiguration::class)->get()['production_live']);
+   $this->post('/admin/module/9',['action'=>'ad_live','live'=>'0','confirm'=>'1'])->assertRedirect();
+   $this->assertFalse(app(AdConfiguration::class)->get()['production_live']);
+ }
  public function test_interstitial_respects_three_levels_and_eight_minute_gate(): void {
    $g=app(Identity::class)->guest(['device_name'=>'Test','platform'=>'android','device_id'=>(string)Str::uuid()]);
    $uid=$g['player']['id'];
