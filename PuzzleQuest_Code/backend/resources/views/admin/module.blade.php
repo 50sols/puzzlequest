@@ -31,7 +31,8 @@
 <form method="post" action="/admin/push-test">@csrf
 <div class="form-grid"><label>المستخدم المستهدف<select name="user_id" required><option value="">اختر اللاعب</option>@foreach(($data['push_test_users']??[]) as $user)<option value="{{ $user->id }}" @disabled(!$user->push_ready)>{{ $user->is_guest?'ضيف / Guest':$user->name }} (#{{ $user->id }}){{ $user->email?' — '.$user->email:'' }} — {{ $user->push_status }}</option>@endforeach</select></label>
 <label>عنوان الإشعار<input name="title" value="PuzzleQuest — Test Push" maxlength="100" required></label>
-<label>نص رسالة Push<textarea name="body" maxlength="300" required placeholder="رسالة تجريبية للتحقق من وصول إشعارات PuzzleQuest."></textarea></label></div>
+<label>نص رسالة Push<textarea name="body" maxlength="300" required placeholder="رسالة تجريبية للتحقق من وصول إشعارات PuzzleQuest."></textarea></label>
+<label>صورة عالم مع الإشعار (اختياري)<select name="world_id"><option value="">بدون صورة</option>@foreach(($data['promotion_worlds']??[]) as $world)<option value="{{ $world['id'] }}">{{ $world['title']['ar'] }} — {{ $world['title']['en'] }}</option>@endforeach</select></label></div>
 <label class="check"><input type="checkbox" name="confirmed" value="1" required> أوافق على إرسال الإشعار إلى مستخدم واحد فقط.</label>
 <button type="submit">📲 إرسال Test Push</button>
 </form><p>يشترط تفعيل اللاعب لموافقة Push وتوافر جهاز مسجل؛ حد الاختبارات 5 يوميًا، ولا تظهر رموز Firebase. لا تخلط بين قبول Firebase ووصول الإشعار للجهاز.</p>
@@ -51,6 +52,14 @@
 </tbody></table></div>
 </section>
 @endif
+@if($module===12 && count($data['promotion_worlds']??[])>0)
+<section><h3>🖼️ معاينة صور العوالم المتاحة للإشعارات</h3>
+<div class="cards">@foreach($data['promotion_worlds'] as $world)
+<article><img src="{{ $world['image_url'] }}" alt="{{ $world['title']['ar'] }}" loading="lazy"
+ style="max-width:100%;height:110px;object-fit:cover;border-radius:8px">
+<strong>{{ $world['title']['ar'] }}</strong><small>{{ $world['id'] }}</small></article>
+@endforeach</div><p>تُعرض صور أغلفة العوالم المنشورة فقط، وتُرفق عند اختيار العالم من جدول الإشعارات أو الإرسال التجريبي.</p></section>
+@endif
 @if($module===6)<section><form method="get"><label>بحث بالبريد أو الاسم<input name="q" value="{{ request('q') }}"></label><button class="secondary">بحث</button></form></section>@endif
 @if(isset($data['metrics']))<div class="cards">@foreach($data['metrics'] as $label=>$value)<article><small>{{ $label }}</small><strong>{{ number_format($value) }}</strong></article>@endforeach</div>@endif
 @if(isset($data['ticket'])&&$data['ticket'])<section><h2>{{ $data['ticket']->title }}</h2><p class="multiline">{{ $data['ticket']->description }}</p>@if($data['ticket']->image_path)<a href="/admin/support/{{ $data['ticket']->id }}/image">عرض الصورة الخاصة</a>@endif @foreach($data['replies'] as $reply)<blockquote>{{ $reply->body }}</blockquote>@endforeach</section>@endif
@@ -61,7 +70,7 @@
 </tbody></table></div></section></details>
 @endif
 @if(isset($data['backups']))<section><h2>الإصدار {{ $data['version'] }}</h2><ul>@foreach($data['backups'] as $backup)<li><a href="/admin/backups/{{ basename($backup) }}">{{ basename($backup) }}</a></li>@endforeach</ul><p>النسخ مشفرة. استعادة البيانات تحتاج APP_KEY الأصلي؛ لا تفترض أن Migration قابلة للعكس.</p></section>@endif
-<div class="form-cards">@foreach($forms as $form)@if(!$form['tabs']||in_array($data['tab']??'',$form['tabs'],true))<section><h2>{{ $form['title'] }}</h2><p>{{ $form['note'] }}</p><form method="post" enctype="multipart/form-data">@csrf<input type="hidden" name="action" value="{{ $form['action'] }}"><div class="form-grid">@foreach($form['fields'] as $field)@php($optional=in_array($field['name'],['wall_time','user_ids'],true)||$field['type']==='optional-checkbox')
+<div class="form-cards">@foreach($forms as $form)@if(!$form['tabs']||in_array($data['tab']??'',$form['tabs'],true))<section><h2>{{ $form['title'] }}</h2><p>{{ $form['note'] }}</p><form method="post" enctype="multipart/form-data">@csrf<input type="hidden" name="action" value="{{ $form['action'] }}"><div class="form-grid">@foreach($form['fields'] as $field)@php($optional=in_array($field['name'],['wall_time','user_ids','world_id'],true)||$field['type']==='optional-checkbox')
 @if($field['type']==='hidden')<input type="hidden" name="{{ $field['name'] }}" value="{{ $field['label'] }}">@elseif(in_array($field['type'],['checkbox','optional-checkbox'],true))<label class="check"><input type="checkbox" name="{{ $field['name'] }}" value="1" @required(!$optional)>{{ $field['label'] }}</label>@else<label>{{ $field['label'] }}@if($field['type']==='textarea')<textarea name="{{ $field['name'] }}" @required(!$optional)></textarea>@elseif($field['type']==='select')<select name="{{ $field['name'] }}">@foreach($field['options'] as $key=>$value)<option value="{{ is_array($value)?$value['value']:(is_int($key)?$value:$key) }}">{{ is_array($value)?$value['label']:$value }}</option>@endforeach</select>@else<input type="{{ $field['type'] }}" name="{{ $field['name'] }}" value="{{ !in_array($field['type'],['password','file'],true)&&$field['name']==='id'?request('id'):'' }}" @required(!$optional) @if($field['type']==='password') autocomplete="new-password" @endif>@endif</label>@endif @endforeach</div><button>تنفيذ وحفظ</button></form></section>@endif @endforeach</div>
 @foreach($data as $key=>$value)@if(!in_array($key,['metrics','ticket','replies','version','backups','tab','push_test_users','push_test_query'],true)&&!($module===11&&$key==='records')&&is_iterable($value)&&count($value))<section><h2>{{ $key }}</h2>@php($first=collect($value)->first())@if($key==='records'&&is_object($first))<div class="table-wrap"><table><thead><tr>@foreach(array_keys((array)$first) as $column)<th>{{ $column }}</th>@endforeach<th></th></tr></thead><tbody>@foreach($value as $row)<tr>@foreach((array)$row as $cell)<td>{{ is_scalar($cell)?$cell:json_encode($cell,JSON_UNESCAPED_UNICODE) }}</td>@endforeach<td>@if(isset($row->id)&&in_array($module,[3,6,10]))<a href="?id={{ urlencode($row->id) }}">تفاصيل</a>@endif</td></tr>@endforeach</tbody></table></div>@else<pre>{{ json_encode($value,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE) }}</pre>@endif</section>@endif @endforeach
 <details><summary>تأكيد الهوية للعمليات الحساسة</summary><form class="inline" method="post" action="/admin/reauth">@csrf<label>كلمة المرور<input type="password" name="password" autocomplete="current-password" required></label><button class="secondary">تأكيد الهوية</button></form></details><footer>بيانات فعلية من قاعدة البيانات · كل التغييرات مسجلة · {{ now()->utc()->format('Y-m-d H:i') }} UTC</footer></main></body></html>

@@ -1,7 +1,7 @@
 <?php
 namespace App\Http\Controllers;
 
-use App\Services\{Fcm,Notifications,Settings};
+use App\Services\{Fcm,Notifications,Settings,WorldNotificationImage};
 use App\Support\Json;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB,Crypt};
@@ -16,6 +16,7 @@ final class AdminPushTestController extends Controller {
             'title'=>'required|string|min:2|max:100',
             'body'=>'required|string|min:2|max:300',
             'confirmed'=>'required|accepted',
+            'world_id'=>'nullable|string|max:100',
         ]);
         if(time()-(int)$r->session()->get('admin_reauth_at',0)>600)
             return redirect('/admin/module/12')->withErrors(['push'=>'أعد تأكيد كلمة مرور المالك قبل إرسال الاختبار.']);
@@ -29,6 +30,8 @@ final class AdminPushTestController extends Controller {
             return redirect('/admin/module/12')->withErrors(['push'=>'لا يوجد جهاز مسجل وافق على استقبال Push لهذا المستخدم.']);
         try{$fcm->credentials();}
         catch(\Throwable $e){return redirect('/admin/module/12')->withErrors(['push'=>'إعداد Firebase FCM غير مكتمل؛ لم يتم الإرسال.']);}
+        $image=null;
+        if(!empty($d['world_id']))$image=app(WorldNotificationImage::class)->resolve($d['world_id']);
         $logical='admin-push-test:'.Str::uuid();
         $title=['ar'=>$d['title'],'en'=>$d['title']];
         $body=['ar'=>$d['body'],'en'=>$d['body']];
@@ -41,7 +44,8 @@ final class AdminPushTestController extends Controller {
             // One permitted device only, no retries for ambiguous responses.
             $result=$fcm->send(Crypt::decryptString($device->token),
                 ['title'=>$d['title'],'body'=>$d['body']],
-                ['logical_id'=>$logical,'screen'=>'inbox','test'=>'1']);
+                array_filter(['logical_id'=>$logical,'screen'=>'inbox','test'=>'1',
+                    'image_url'=>$image],fn($v)=>$v!==null));
             $accepted=(bool)($result['accepted']??false);
             $providerHttp=(int)($result['status']??0);
             $providerError=$result['error']??null;
@@ -61,6 +65,7 @@ final class AdminPushTestController extends Controller {
             'device_count'=>1,'device_platform'=>$device->platform,
             'device_registered_at'=>$device->updated_at,
             'device_receipt_verified'=>false,
+            'world_id'=>$d['world_id']??null,
         ]);
         return $accepted
             ?redirect('/admin/module/12')->with('success',
