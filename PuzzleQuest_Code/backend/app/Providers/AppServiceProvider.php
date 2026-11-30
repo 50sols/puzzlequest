@@ -27,6 +27,10 @@ class AppServiceProvider extends ServiceProvider
         // Bulk ZIP scans can be repeated during editing. Separate the cheap
         // preview and the destructive import budgets, and scope both to an
         // authenticated administrator rather than a shared cPanel office IP.
+        RateLimiter::for('world-bulk-begin',fn($r)=>Limit::perMinute(5)
+            ->by('pq:bulk-begin:'.($r->session()->get('admin_id')??$r->ip())));
+        RateLimiter::for('world-bulk-step',fn($r)=>Limit::perMinute(40)
+            ->by('pq:bulk-step:'.($r->session()->get('admin_id')??$r->ip())));
         RateLimiter::for('world-bulk',function($r){
             $actor=$r->attributes->get('admin');
             $identity=$actor ? 'admin:'.$actor->id : 'ip:'.$r->ip();

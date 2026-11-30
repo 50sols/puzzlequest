@@ -339,15 +339,17 @@ final class WorldBulkImport {
         $total=count($job['payload']['levels'])+2;
         $stage=(int)($job['step']??0);
         $done=$job['phase']==='done';
-        return ['job_id'=>$job['id'],'sha256'=>$job['sha256'],
+        return array_merge($job['summary'],['job_id'=>$job['id'],'sha256'=>$job['sha256'],
             'world_id'=>$job['payload']['world']['id'],
             'world'=>$job['summary']['world'],'existing_world'=>$job['summary']['existing_world'],
             'phase'=>$job['phase'],'completed_steps'=>$done?$total:$stage,
             'total_steps'=>$total,'progress_percent'=>$done?100:(int)floor(100*$stage/$total),
-            'published'=>$done?(bool)$job['publish']:false,'updated_existing'=>$job['summary']['existing_world'],
+            'published'=>$done?(bool)$job['publish']:false,
+            'publish_requested'=>(bool)$job['publish'],
+            'updated_existing'=>$job['summary']['existing_world'],
             'level_count'=>count($job['payload']['levels']),
             'url'=>'/admin/visual-studio?tab=worlds&world='.$job['payload']['world']['id'].'#worlds',
-            'revisions'=>$done?$job['revisions']:[]];
+            'revisions'=>$done?$job['revisions']:[]]);
     }
     private function pruneJobs(): void {
         $parent=Storage::disk('local')->path('world-bulk-jobs');

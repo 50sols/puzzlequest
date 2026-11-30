@@ -11,6 +11,9 @@ Route::get('/admin/visual-studio/bulk',[\App\Http\Controllers\WorldBulkControlle
 Route::get('/admin/visual-studio/bulk/template',[\App\Http\Controllers\WorldBulkController::class,'template']);
 Route::get('/admin/visual-studio/bulk/prompt',[\App\Http\Controllers\WorldBulkController::class,'prompt']);
 Route::post('/admin/visual-studio/bulk',[\App\Http\Controllers\WorldBulkController::class,'upload'])->middleware('throttle:world-bulk');
+Route::get('/admin/visual-studio/bulk/jobs/current',[\App\Http\Controllers\WorldBulkController::class,'current']);
+Route::post('/admin/visual-studio/bulk/jobs/begin',[\App\Http\Controllers\WorldBulkController::class,'begin'])->middleware('throttle:world-bulk-begin');
+Route::post('/admin/visual-studio/bulk/jobs/{id}/advance',[\App\Http\Controllers\WorldBulkController::class,'advance'])->whereUuid('id')->middleware('throttle:world-bulk-step');
 Route::post('/admin/visual-studio',[\App\Http\Controllers\VisualStudioController::class,'action']);
 Route::get('/admin/visual-studio/media/{id}',[\App\Http\Controllers\VisualStudioController::class,'media'])->whereUuid('id');
 Route::get('/admin/visual-studio/bundled',[\App\Http\Controllers\VisualStudioController::class,'bundledPreview']);

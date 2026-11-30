@@ -42,7 +42,11 @@ final class WorldBulkController extends Controller {
         $path=$r->file('bundle')->getRealPath();
         try{
             if($d['mode']==='preview')
-                return response()->json($bulk->preview($path))->header('Cache-Control','no-store');
+                {
+                    $summary=$bulk->prepareJob($path,(int)$actor->id);
+                    $r->session()->put('world_bulk_job_id',$summary['job_id']);
+                    return response()->json($summary)->header('Cache-Control','no-store');
+                }
             $publish=$d['mode']==='import_publish';
             if($publish){
                 abort_unless($actor->role==='owner',403);
@@ -69,4 +73,56 @@ final class WorldBulkController extends Controller {
             throw ValidationException::withMessages(['bundle'=>$e->getMessage()]);
         }
     }
+    /** Only session-bound, same-administrator jobs can be queried or resumed. */
+    public function current(Request $r,WorldBulkImport $bulk){
+        $actor=$this->actor($r);
+        $id=(string)$r->session()->get('world_bulk_job_id','');
+        if($id==='')return response()->json(['job_id'=>null])->header('Cache-Control','no-store');
+        try{return response()->json($bulk->jobStatus($id,(int)$actor->id))
+            ->header('Cache-Control','no-store');}
+        catch(\Symfony\Component\HttpKernel\Exception\HttpException $e){
+            $r->session()->forget('world_bulk_job_id');
+            return response()->json(['job_id'=>null])->header('Cache-Control','no-store');
+        }
+    }
+    public function begin(Request $r,WorldBulkImport $bulk){
+        $actor=$this->actor($r);
+        $d=$r->validate([
+            'job_id'=>'required|uuid',
+            'mode'=>'required|in:import,import_publish',
+            'expected_sha256'=>'required|regex:/^[a-f0-9]{64}$/D',
+            'confirm_world_id'=>'required|regex:/^[a-z0-9_]{3,70}$/D',
+            'draft_only'=>'exclude_unless:mode,import|required_if:mode,import|accepted',
+            'publish_qa'=>'exclude_unless:mode,import_publish|required_if:mode,import_publish|accepted',
+            'publish_confirm'=>'exclude_unless:mode,import_publish|required_if:mode,import_publish|accepted',
+            'update_existing'=>'nullable|boolean',
+        ]);
+        $job=$bulk->jobStatus($d['job_id'],(int)$actor->id);
+        $publish=$d['mode']==='import_publish';
+        $existing=(bool)$job['existing_world'];
+        if($publish||$existing){
+            abort_unless($actor->role==='owner',403);
+            if(time()-(int)$r->session()->get('admin_reauth_at',0)>600)
+                throw ValidationException::withMessages([
+                    'reauth'=>'أعد تأكيد كلمة مرور المالك خلال آخر 10 دقائق قبل بدء العملية.',
+                ]);
+        }
+        if($existing&&!$r->boolean('update_existing'))
+            throw ValidationException::withMessages(['update_existing'=>'وافق على تحديث العالم الموجود.']);
+        $result=$bulk->beginJob($d['job_id'],(int)$actor->id,
+            $d['expected_sha256'],$d['confirm_world_id'],$publish,$existing);
+        $r->session()->put('world_bulk_job_id',$d['job_id']);
+        return response()->json($result)->header('Cache-Control','no-store');
+    }
+    public function advance(Request $r,string $id,WorldBulkImport $bulk){
+        $actor=$this->actor($r);
+        $state=$bulk->jobStatus($id,(int)$actor->id);
+        if($state['publish_requested']||$state['existing_world'])
+            abort_unless($actor->role==='owner',403);
+        $fresh=time()-(int)$r->session()->get('admin_reauth_at',0)<=600;
+        $result=$bulk->advanceJob($id,(int)$actor->id,$fresh);
+        return response()->json($result,$result['phase']==='done'?200:202)
+            ->header('Cache-Control','no-store');
+    }
+
 }
