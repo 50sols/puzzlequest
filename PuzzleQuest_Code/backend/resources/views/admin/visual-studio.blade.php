@@ -80,7 +80,7 @@
         <label>معرّف العالم (English snake_case)<input name="id" id="world-id" pattern="[a-z0-9_]{3,80}" maxlength="80" required placeholder="magic_forest"></label>
         <div class="form-grid"><label>الاسم بالعربية<input name="title_ar" id="world-ar" maxlength="120" required></label>
           <label>English name<input name="title_en" id="world-en" maxlength="120" required></label></div>
-        <label>ترتيب العالم<input name="position" id="world-position" type="number" min="1" max="100000" value="4" required></label>
+        <label>رقم العالم الأصلي (خاص بأكواد المراحل، ولا يتغير بالسحب)<input name="position" id="world-position" type="number" min="1" max="100000" value="4" required></label>
         <p class="vs-hint">احفظ بيانات العالم أولًا، ثم أدخل المرحلة الأولى وصور الغلاف والخلفية، واعتمد فتح العالم من نفس الصفحة. لن يبدأ اللعب قبل نشر حزمة بازل صالحة.</p>
         <button>حفظ اسم العالم</button>
       </form>
