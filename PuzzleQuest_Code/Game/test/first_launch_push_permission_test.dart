@@ -1,0 +1,56 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:puzzlequest_game/core/push_service.dart';
+import 'package:puzzlequest_game/core/session.dart';
+import 'package:puzzlequest_game/main.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('Not now never asks the OS, while Allow stores the actual OS answer', () async {
+    SharedPreferences.setMockInitialValues({});
+    var requestCount=0;
+    const channel=MethodChannel('puzzlequest/notifications');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel,(call) async {
+          if(call.method=='request'){requestCount++;return true;}
+          if(call.method=='status')return true;
+          return false;
+        });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+        .defaultBinaryMessenger.setMockMethodCallHandler(channel,null));
+    final session=PuzzleSession();
+    addTearDown(session.dispose);
+    expect(await session.setNotificationChoice(false),isFalse);
+    expect(requestCount,0);
+    expect((await SharedPreferences.getInstance()).getBool(PushService.choiceKey),isFalse);
+    expect(await session.setNotificationChoice(true),isTrue);
+    expect(requestCount,1);
+    expect((await SharedPreferences.getInstance()).getBool(PushService.choiceKey),isTrue);
+  });
+
+  testWidgets('first launch shows opt-in once, refusal allows normal play',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final session=PuzzleSession()..ready=true;
+    addTearDown(session.dispose);
+    await tester.pumpWidget(PuzzleQuestApp(session:session));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('فعّل الإشعارات'),findsOneWidget);
+    expect(find.text('السماح بالإشعارات'),findsOneWidget);
+    await tester.tap(find.text('ليس الآن'));
+    await tester.pump();
+    await tester.pump();
+    expect((await SharedPreferences.getInstance()).getBool(PushService.choiceKey),false);
+    expect(find.text('فعّل الإشعارات'),findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(PuzzleQuestApp(session:session));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('فعّل الإشعارات'),findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}
