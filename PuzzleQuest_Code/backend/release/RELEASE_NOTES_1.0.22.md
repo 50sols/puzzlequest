@@ -18,3 +18,6 @@
 - Release payload includes the exact changed backend service, browser JS/CSS, Admin Blade, catalog API and documented bulk template. Production Setup ZIP for NEW sites is generated from the same commit with vendor and browser installer.
 - Confirm installed Dashboard **1.0.20**, verify trusted Ed25519 signature and SHA-256, take and verify backup, rehearse upgrade/recovery on staging, then install through **Settings → System → System Updates**. Never extract an update ZIP over cPanel files manually.
 - Laravel regression suite covers new-world occupied order and owner reorder, catalog ordering, unchanged canonical IDs/codes, permission, expired reauth and stale state. Build/CI success alone does not certify production upgrade, recovery or real-device testing.
+
+## Release provenance
+- Signed Setup ZIP and Update ZIP must be built from the exact SHA passing validation. Staging upgrade/restore and live deployment remain independent acceptance gates.
