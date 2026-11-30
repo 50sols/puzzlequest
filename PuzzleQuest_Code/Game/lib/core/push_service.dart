@@ -27,21 +27,43 @@ class PushService {
     on MissingPluginException { return false; }
   }
   StreamSubscription<String>? _tokenSubscription;
+  String registrationState = 'not_requested';
+
+  /// An OS "Allow" response is not proof that a device is registered.
+  /// Only a successful authenticated POST /push/devices marks it registered.
   Future<bool> configure({required bool userConsent}) async {
-    if(!userConsent || !enabledInBuild || !session.authenticated)return false;
-    if(!await hasSystemPermission())return false;
-    await Firebase.initializeApp();
-    final messaging=FirebaseMessaging.instance;
-    await messaging.setAutoInitEnabled(true);
-    final settings=await messaging.requestPermission(alert:true,badge:true,sound:true,provisional:false);
-    if(settings.authorizationStatus!=AuthorizationStatus.authorized)return false;
-    final token=await messaging.getToken();
-    if(token!=null)await _register(token);
-    _tokenSubscription?.cancel();
-    _tokenSubscription=messaging.onTokenRefresh.listen((token){
-      unawaited(_register(token).catchError((Object _){}));
-    });
-    return true;
+    if(!userConsent){registrationState='consent_off';return false;}
+    if(!enabledInBuild){registrationState='build_not_configured';return false;}
+    if(!session.authenticated){registrationState='login_required';return false;}
+    if(!await hasSystemPermission()){
+      registrationState='os_permission_missing';return false;
+    }
+    try {
+      await Firebase.initializeApp();
+      final messaging=FirebaseMessaging.instance;
+      await messaging.setAutoInitEnabled(true);
+      final settings=await messaging.requestPermission(
+        alert:true,badge:true,sound:true,provisional:false);
+      if(settings.authorizationStatus!=AuthorizationStatus.authorized){
+        registrationState='os_permission_missing';return false;
+      }
+      final token=await messaging.getToken();
+      if(token==null || token.isEmpty){
+        registrationState='fcm_token_unavailable';return false;
+      }
+      await _register(token);
+      registrationState='registered';
+      await _tokenSubscription?.cancel();
+      _tokenSubscription=messaging.onTokenRefresh.listen((token){
+        unawaited(_register(token).then((_){
+          registrationState='registered';
+        }).catchError((Object _){registrationState='registration_failed';}));
+      });
+      return true;
+    } catch (_) {
+      registrationState='registration_failed';
+      rethrow;
+    }
   }
   Future<void> _register(String token) async {
     await session.api.post('push/devices',{
