@@ -119,7 +119,7 @@ jobs:
           QA_FIREBASE
 
       - name: Build test-signed release mode APK
-        run: flutter build apk --release --no-pub --dart-define=PUSH_CONFIGURED=false
+        run: flutter build apk --release --no-pub --dart-define=PUSH_CONFIGURED=false --dart-define=ADS_TEST_MODE=true --dart-define=ADMOB_CONFIGURED=false
 
       - name: Verify APK signature and QA package identity
         run: |
@@ -129,6 +129,7 @@ jobs:
           TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           "$TOOLS/apksigner" verify --verbose "$APK"
           "$TOOLS/aapt" dump badging "$APK" | grep "package: name='com.puzzlequest50sols.com.qa'"
+          "$TOOLS/aapt" dump xmltree "$APK" AndroidManifest.xml | grep 'ca-app-pub-3940256099942544~3347511713'
           mkdir -p dist
           SHORT="$(echo "$GITHUB_SHA" | cut -c 1-12)"
           cp "$APK" "dist/PuzzleQuest-QA-$SHORT.apk"
@@ -143,6 +144,9 @@ jobs:
             'package_id':'com.puzzlequest50sols.com.qa',
             'signing':'ephemeral Android debug key',
             'push_configured':False,
+            'ads_test_mode':True,
+            'admob_app_id':'ca-app-pub-3940256099942544~3347511713',
+            'paid_ads_enabled':False,
             'firebase':'nonproduction build-only placeholder',
             'live_backend':'https://puzzlequest.50sols.com',
             'server_fix_deployed':False,

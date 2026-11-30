@@ -82,6 +82,8 @@ jobs:
           php -l app/Services/VillageRestoration.php
           php -l app/Http/Controllers/GameController.php
           php -l app/Http/Controllers/AdminController.php
+          php -l app/Services/AdConfiguration.php
+          php -l app/Services/Ads.php
           php -l app/Http/Controllers/AdminPushTestController.php
           php -l routes/web.php
           node --check public/world-bulk.js
@@ -127,20 +129,14 @@ jobs:
                   manifest = json.loads(archive.read('release.json'))
                   assert manifest['git_sha'] == os.environ['GITHUB_SHA']
                   assert manifest['deployment_layout'] == 'cpanel_fixed_subdomain_v1'
-                  assert manifest['from_version'] == '1.0.15'
-                  assert manifest['version'] == '1.0.16'
+                  assert manifest['from_version'] == '1.0.16'
+                  assert manifest['version'] == '1.0.17'
                   assert 'app/Http/Controllers/AdminController.php' in manifest['files']
-                  assert 'app/Services/Content.php' in manifest['files']
-                  assert 'public/visual-studio.js' in manifest['files']
-                  assert 'public/visual-studio.css' in manifest['files']
-                  assert 'resources/views/admin/visual-studio.blade.php' in manifest['files']
-                  assert 'app/Http/Controllers/VisualStudioController.php' in manifest['files']
-                  assert 'app/Services/WorldBulkImport.php' in manifest['files']
+                  assert 'app/Services/AdConfiguration.php' in manifest['files']
+                  assert 'app/Services/Ads.php' in manifest['files']
+                  assert 'resources/views/admin/module.blade.php' in manifest['files']
+                  assert 'routes/api.php' in manifest['files']
                   assert 'database/seeders/DatabaseSeeder.php' not in manifest['files']
-                  assert 'resources/product/APPROVED_PRODUCT_RULES.json' in manifest['files']
-                  assert 'app/Providers/AppServiceProvider.php' in manifest['files']
-                  assert 'public/world-bulk.js' in manifest['files']
-                  assert 'resources/product/world-bulk-template.json' in manifest['files']
               subprocess.run(['sha256sum', '-c', 'SHA256SUMS.txt'],
                              cwd=directory, check=True)
               print('CI-only signed ZIP contract validation: PASS')
@@ -150,18 +146,18 @@ jobs:
         if: ${{ success() }}
         run: |
           {
-            echo '### v1.0.16 Laravel update source validation passed'
+            echo '### v1.0.17 Laravel update source validation passed'
             echo 'The temporary test key and ZIP were discarded, and no deployable package was published.'
             echo 'For a trusted release, use Actions → PuzzleQuest | Signed Admin ZIP Update → Run workflow'
             echo 'after configuring the persistent Ed25519 release signing secrets.'
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish-signed-update:
-    name: Publish trusted v1.0.16 Admin ZIP
-    # Only the explicitly requested v1.0.16 release marker commit signs on push.
+    name: Publish trusted v1.0.17 Admin ZIP
+    # Only the explicitly requested v1.0.17 release marker commit signs on push.
     # Routine code pushes validate only, never produce a deployable artifact.
     if: >-
-      ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/level-content-download-cpanel-20261126' && github.event.head_commit.message == 'release(puzzlequest): one-time signed v1.0.16 artifact') }}
+      ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/level-content-download-cpanel-20261126' && github.event.head_commit.message == 'release(puzzlequest): one-time signed v1.0.17 artifact') }}
     needs: validate-update
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -212,15 +208,15 @@ jobs:
               assert archive.testzip() is None
               manifest=json.loads(archive.read('release.json'))
               assert manifest['git_sha']==os.environ['GITHUB_SHA']
-              assert manifest['version']=='1.0.16'
-              assert manifest['from_version']=='1.0.15'
+              assert manifest['version']=='1.0.17'
+              assert manifest['from_version']=='1.0.16'
               assert manifest['deployment_layout']=='cpanel_fixed_subdomain_v1'
           PY
 
       - name: Publish verified signed update artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PuzzleQuest-Admin-Update-v1.0.16
+          name: PuzzleQuest-Admin-Update-v1.0.17
           path: PuzzleQuest_Code/backend/dist/
           retention-days: 30
           if-no-files-found: error
