@@ -3,6 +3,27 @@
 @if(in_array($module,[2,3,7],true)&&in_array($admin->role,['owner','content'],true))<section><p><a class="pill" href="/admin/visual-studio">فتح المحرر المرئي الجديد: عوالم · مراحل · صور · قرى ومبانٍ</a></p></section>@endif
 @if($module===3)<section><h2>Remote Content Studio</h2><p>أنشئ عوالم ومراحل، حمّل الصور، صمم القرية، وحرر المجموعات والفعاليات من برنامج Python. لا تُنشر المسودات تلقائيًا.</p><p><a class="pill" href="/admin/studio">تفعيل الاتصال وإدارة Tokens</a> <a class="pill" href="/api/v1/studio-content">معاينة المحتوى المنشور API</a></p>@if(isset($data['studio_counts']))<pre>{{ json_encode($data['studio_counts'],JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT) }}</pre>@endif</section>@endif
 @if($module===13)<section><div class="tabs">@foreach(['general'=>'عام','android'=>'Firebase Android','ios'=>'Firebase / APNs iOS','push'=>'سياسة Push','security'=>'الحسابات والأمان','privacy'=>'الخصوصية والدعم','hosting'=>'الاستضافة والمهام','google'=>'Google OAuth'] as $tab=>$label)<a class="pill" href="?tab={{ $tab }}">{{ $label }}</a>@endforeach</div><p>الأسرار لا تظهر بعد الحفظ؛ العميل والمزود يحتاجان اختبارًا فعليًا.</p>@if($data['tab']==='hosting')<pre>* * * * * /path/to/php /home/ACCOUNT/puzzlequest/artisan schedule:run &gt;&gt; /dev/null 2&gt;&amp;1</pre><p>Document Root هو public وحده. لا تعرض .env أوvendor أوstorage على الويب.</p>@endif @if($data['tab']==='push')<p>رسائل النظام فقط. حد2خلال24ساعة متحركة، صمت22–08محلي، ولاتزيد نافذة التأخير عن6ساعات. DST:أول تكرار UTC، والفجوة تنتقل لأول دقيقة محلية صالحة. Inbox مستقل عن وصول Push.</p>@endif</section>@endif
+@if($module===9 && $admin->role==='owner')
+<section><h2>🎯 AdMob — الإعلانات والتوزيع الذكي</h2>
+<p>Android Production App ID (ثابت وقت بناء APK، وليس Ad Unit ID): <code>{{ $data['ad_android_app_id'] }}</code></p>
+<p>تظهر في نسخة QA وحدات Google التجريبية فقط؛ حفظ معرّفات الإنتاج هنا لا يفعّل تحصيل إيرادات أو إعلانات مدفوعة تلقائيًا. يجب تهيئة إصدار الإنتاج واعتماد الخصوصية والتحقق من SSV أولًا.</p>
+<form method="post" action="/admin/module/9">@csrf
+<input type="hidden" name="action" value="ad_policy">
+@php($ad=$data['ad_configuration'])
+<div class="form-grid">
+@foreach(['banner_enabled'=>'إظهار Banner في التصفح فقط','interstitial_enabled'=>'Interstitial بعد إتمام المراحل','rewarded_enabled'=>'Rewarded اختياري للتلميحات والصورة'] as $field=>$label)
+<label class="check"><input type="checkbox" name="{{ $field }}" value="1" @checked($ad[$field])>{{ $label }}</label>
+@endforeach
+@foreach(['min_minutes'=>'أقل عدد دقائق بين Interstitial (6–60)','min_levels'=>'أقل عدد مراحل مكتملة بين إعلانين (2–20)','max_30min'=>'أقصى إعلانات في 30 دقيقة (1–4)','max_session'=>'أقصى إعلانات في الجلسة (1–10)','max_utc_day'=>'أقصى إعلانات في اليوم UTC (1–24)'] as $field=>$label)
+<label>{{ $label }}<input name="{{ $field }}" type="number" min="1" max="60" value="{{ $ad[$field] }}" required></label>
+@endforeach
+@foreach(['android_banner'=>'Android Banner','android_interstitial'=>'Android Interstitial','android_rewarded'=>'Android Rewarded (SSV)','ios_banner'=>'iOS Banner','ios_interstitial'=>'iOS Interstitial','ios_rewarded'=>'iOS Rewarded (SSV)'] as $field=>$label)
+<label>{{ $label }}<input dir="ltr" name="{{ $field }}" value="{{ $ad['units'][$field]??'' }}" placeholder="ca-app-pub-XXXXXXXXXXXXXXXX/YYYYYYYYYY" maxlength="80" autocomplete="off"></label>
+@endforeach
+</div><p>إعلانات الإنتاج متوقفة افتراضيًا حتى اكتمال موافقة النشر. مطلوب تأكيد هوية المالك قبل الحفظ. لا تضع App ID الذي يحتوي على ~ في خانة وحدة إعلانية تحتوي على /.</p>
+<button>حفظ سياسة الإعلانات ووحدات الإنتاج</button>
+</form></section>
+@endif
 @if($module===12&&$admin->role==='owner')
 <section><h2>📲 تجربة إرسال Push لمستخدم محدد</h2>
 <p>تظهر جميع حسابات اللاعبين النشطة، بما فيها الضيوف. اللاعب الجاهز فقط يمكن اختياره للإرسال؛ البقية يظهر سبب عدم جاهزيتهم. قبول Firebase لا يثبت وصول الرسالة للهاتف، ويتطلب الإرسال تأكيد هوية المالك.</p><p>نتائج البحث: {{ ($data['push_test_users']??collect())->count() }} · الجاهزون: {{ $data['push_test_ready']??0 }}. البحث بالاسم أو البريد أو رقم اللاعب، وآخر 150 نتيجة كحد أقصى.</p>

@@ -23,7 +23,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
     Route::middleware('player')->group(function(){
         Route::get('me',[Auth::class,'me']);Route::post('auth/logout',[Auth::class,'logout']);
         Route::post('account/reauth',[Auth::class,'reauth'])->middleware('throttle:identity');Route::post('account/reauth/request',[Auth::class,'reauthRequest'])->middleware('throttle:identity');Route::post('account/reauth/verify',[Auth::class,'reauthVerify'])->middleware('throttle:identity');
-        Route::get('catalog',[Game::class,'catalog']);Route::get('attempts/{id}',[Game::class,'view']);Route::get('shop',[Game::class,'shop']);
+        Route::get('catalog',[Game::class,'catalog']);Route::get('ads/config',fn()=>response()->json(app(\App\Services\AdConfiguration::class)->client())->header('Cache-Control','no-store'));Route::get('attempts/{id}',[Game::class,'view']);Route::get('shop',[Game::class,'shop']);
         Route::get('rewards/daily',[Game::class,'daily']);Route::get('missions',[Game::class,'missions']);Route::get('collections',[Game::class,'collections']);Route::get('village',[Game::class,'buildings']);Route::get('leaderboard/weekly',[Game::class,'leaderboard']);Route::get('ads/requests/{id}',[Game::class,'adStatus']);
         Route::get('account/devices',[Account::class,'devices']);Route::get('account/exports',[Account::class,'exports']);Route::get('account/exports/{id}/download',[Account::class,'downloadExport']);
         Route::get('inbox',[Account::class,'inbox']);Route::get('support/tickets',[Account::class,'tickets']);Route::get('support/tickets/{id}',[Account::class,'ticket']);Route::get('support/tickets/{id}/image',[Account::class,'ticketImage']);

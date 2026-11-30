@@ -1,6 +1,6 @@
 <?php
 namespace App\Http\Controllers;
-use App\Services\{Settings,Content,Backups,Updates,Notifications};
+use App\Services\{Settings,Content,Backups,Updates,Notifications,AdConfiguration};
 use App\Support\Json;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB,Hash,Storage};
@@ -23,7 +23,7 @@ final class AdminController extends Controller {
             case 6:$users=DB::table('users')->select('id','name','email','is_guest','status','visibility','email_verified_at','created_at');if($q)$users->where(fn($w)=>$w->where('email','like','%'.$q.'%')->orWhere('name','like','%'.$q.'%'));$data['records']=$users->orderByDesc('id')->limit(100)->get();if($selected)$data['ledger']=DB::table('ledger')->where('user_id',$selected)->orderByDesc('created_at')->limit(50)->get();break;
             case 7:$data['buildings']=config('puzzlequest.rules.village.buildings');$data['records']=DB::table('player_buildings')->orderByDesc('updated_at')->limit(50)->get();break;
             case 8:$data['missions']=config('puzzlequest.rules.missions');$data['badges']=config('puzzlequest.rules.achievements.entries');$data['records']=DB::table('claims')->where('type','achievement')->orderByDesc('id')->limit(30)->get(['user_id','reference','created_at']);break;
-            case 9:$data['policy']=config('puzzlequest.rules.advertising');$data['records']=DB::table('reward_requests')->orderByDesc('created_at')->limit(50)->get(['id','user_id','type','state','created_at','updated_at']);break;
+            case 9:$data['policy']=config('puzzlequest.rules.advertising');$data['ad_configuration']=app(AdConfiguration::class)->get();$data['ad_android_app_id']=AdConfiguration::ANDROID_APP_ID;$data['records']=DB::table('reward_requests')->orderByDesc('created_at')->limit(50)->get(['id','user_id','type','state','created_at','updated_at']);break;
             case 10:$data['records']=DB::table('support_tickets')->orderByDesc('updated_at')->limit(100)->get(['id','user_id','category','title','state','created_at']);if($selected){$data['ticket']=DB::table('support_tickets')->where('id',$selected)->first();$data['replies']=DB::table('support_replies')->where('ticket_id',$selected)->orderBy('id')->get();}break;
             case 11:$data['records']=DB::table('system_releases')->orderByDesc('created_at')->limit(30)->get(['id','version','state','backup_path','created_at']);$data['version']=app(Updates::class)->version();$data['backups']=collect(Storage::disk('local')->files('backups'))->filter(fn($x)=>str_ends_with($x,'.pqb'))->values();break;
             case 12:$data['records']=DB::table('push_campaigns')->orderByDesc('created_at')->limit(100)->get(['id','category','state','local_wall_time','expires_at','created_at']);$data['deliveries']=DB::table('push_deliveries')->orderByDesc('updated_at')->limit(40)->get(['campaign_id','user_id','timezone','original_due_at','due_at','state','reason']);
@@ -71,7 +71,22 @@ final class AdminController extends Controller {
             case 'daily_reward':abort_unless($module===5,403);$d=$r->validate(['day'=>'required|integer|between:1,7','coins'=>'required|integer|between:0,1000000','hints'=>'required|integer|between:0,100']);$values=$this->settings->get('daily_rewards',config('puzzlequest.rules.daily_reward.days'));$values[$d['day']-1]=$d;$this->settings->set('daily_rewards',$values);break;
             case 'player_status':abort_unless($module===6&&$admin->role==='owner',403);$d=$r->validate(['id'=>'required|integer|exists:users,id','status'=>'required|in:active,suspended']);DB::transaction(function()use($d){$u=DB::table('users')->where('id',$d['id'])->lockForUpdate()->first();if(!in_array($u->status,['active','suspended'],true))throw new \RuntimeException('حالة الحساب لا تسمح بالتعديل.');DB::table('users')->where('id',$d['id'])->update(['status'=>$d['status'],'updated_at'=>now()]);if($d['status']==='suspended'){DB::table('api_tokens')->where('user_id',$d['id'])->delete();DB::table('push_devices')->where('user_id',$d['id'])->update(['active'=>false]);}});$subject=(string)$d['id'];break;
             case 'building_price':abort_unless($module===7,403);$d=$r->validate(['building'=>'required|in:cottage,windmill','stage'=>'required|integer|between:1,4','price'=>'required|integer|between:1,1000000']);$values=$this->settings->get('building_prices',[]);$values[$d['building'].':'.$d['stage']]=$d['price'];$this->settings->set('building_prices',$values);$subject=$d['building'];break;
-            case 'ad_units':abort_unless($module===9,403);$d=$r->validate(['units'=>'required|string|max:500']);$units=array_filter(array_map('trim',explode(',',$d['units'])));foreach($units as$unit)if(!preg_match('~^(?:ca-app-pub-\d+/)?\d+$~D',$unit))throw new \RuntimeException('Ad unit identifier invalid');$this->settings->set('ad_units',array_values($units));break;
+            case 'ad_policy':abort_unless($module===9&&$admin->role==='owner',403);
+                $rules=[
+                    'banner_enabled'=>'sometimes|boolean','interstitial_enabled'=>'sometimes|boolean','rewarded_enabled'=>'sometimes|boolean',
+                    'min_minutes'=>'required|integer|between:6,60',
+                    'min_levels'=>'required|integer|between:2,20',
+                    'max_30min'=>'required|integer|between:1,4',
+                    'max_session'=>'required|integer|between:1,10',
+                    'max_utc_day'=>'required|integer|between:1,24',
+                ];
+                foreach(AdConfiguration::UNIT_FIELDS as$field)$rules[$field]='nullable|string|max:80';
+                $d=$r->validate($rules);
+                $result=['saved'=>true,'production_live'=>false];
+                app(AdConfiguration::class)->save($d);
+                $subject='ads-policy';break;
+            case 'ad_units':abort_unless($module===9&&$admin->role==='owner',403);
+                throw new \RuntimeException('استخدم إعدادات وحدات AdMob الجديدة أدناه؛ لا يُقبل تنسيق الأرقام القديم.');
             case 'support_reply':abort_unless($module===10,403);$d=$r->validate(['id'=>'required|uuid|exists:support_tickets,id','body'=>'required|string|min:1|max:10000','state'=>'required|in:open,in_progress,waiting_for_player,resolved,closed']);DB::transaction(function()use($d,$admin){$t=DB::table('support_tickets')->where('id',$d['id'])->lockForUpdate()->first();DB::table('support_replies')->insert(['ticket_id'=>$t->id,'admin_id'=>$admin->id,'body'=>$d['body'],'created_at'=>now()]);DB::table('support_tickets')->where('id',$t->id)->update(['state'=>$d['state'],'updated_at'=>now()]);app(Notifications::class)->inbox($t->user_id,'support:'.Str::uuid(),'support',['ar'=>'رد على طلب الدعم','en'=>'Support reply'],['ar'=>'يوجد رد جديد على طلب المساعدة.','en'=>'There is a new reply to your support request.'],['screen'=>'help_support','ticket_id'=>$t->id]);});$subject=$d['id'];break;
             case 'backup':abort_unless($module===11,403);$result=app(Backups::class)->create();break;
             case 'update_verify':abort_unless($module===11,403);$r->validate(['archive'=>'required|file|max:524288']);$result=app(Updates::class)->verify($r->file('archive')->getRealPath());$subject=$result['id'];break;

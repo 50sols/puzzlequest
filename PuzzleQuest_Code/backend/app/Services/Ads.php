@@ -5,7 +5,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{DB,Http,Cache};
 use Illuminate\Support\Str;
 final class Ads {
-    public function __construct(private Wallet $wallet,private Game $game){}
+    public function __construct(private Wallet $wallet,private Game $game,private AdConfiguration $adConfig){}
     public static function touchSession(int $uid): void {
         DB::transaction(function()use($uid){DB::table('users')->where('id',$uid)->lockForUpdate()->first();$s=DB::table('ad_sessions')->where('user_id',$uid)->first();
             if(!$s)DB::table('ad_sessions')->insert(['user_id'=>$uid,'session_id'=>(string)Str::uuid(),'started_at'=>now(),'last_activity_at'=>now()]);
@@ -14,7 +14,7 @@ final class Ads {
         },3);
     }
     public function request(int $uid,string $attempt,string $type): array {
-        if(!in_array($type,['hint','full_image'],true))Json::fail('unsupported_ad_reward');$units=config('puzzlequest.ad_units');if(!$units)Json::fail('admob_not_configured',503);
+        if(!in_array($type,['hint','full_image'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);$units=config('puzzlequest.ad_units');$configured=$this->adConfig->unit('android','rewarded');if($configured)$units=[$configured];if(!$units)Json::fail('admob_not_configured',503);
         $a=$this->game->owned($uid,$attempt);if($a->offline||!in_array($a->state,['playing','paused'],true))Json::fail('attempt_not_eligible',409);
         if(DB::table('reward_requests')->where('user_id',$uid)->where('state','pending')->where('expires_at','>',now())->exists())Json::fail('ad_request_pending',409);
         if($type==='hint'){
@@ -66,7 +66,24 @@ final class Ads {
     }
     public function interstitial(int $uid,string $attempt): array {
         $a=$this->game->owned($uid,$attempt);$s=DB::table('ad_sessions')->where('user_id',$uid)->lockForUpdate()->first();
-        $reason=match(true){!$s||$a->state!=='completed'=>'completion_required',$s->completions<2=>'first_completion_excluded',$s->interstitials>=2=>'session_cap',DB::table('interstitial_authorizations')->where('user_id',$uid)->where('created_at','>=',now()->startOfDay())->count()>=6=>'daily_cap',$s->last_interstitial_at&&CarbonImmutable::parse($s->last_interstitial_at)->diffInSeconds(now())<180=>'cooldown',DB::table('interstitial_authorizations')->where('attempt_id',$attempt)->exists()=>'already_authorized',CarbonImmutable::parse($a->completed_at)->lt($s->started_at)=>'different_session',default=>null};
+        $policy=$this->adConfig->get();
+        $history=DB::table('interstitial_authorizations')->where('user_id',$uid);
+        $last=$s?($s->last_interstitial_at?CarbonImmutable::parse($s->last_interstitial_at):null):null;
+        $finishedSince=$last?DB::table('attempts')->where('user_id',$uid)->where('state','completed')->where('completed_at','>',$last)->count():($s?($s->completions):0);
+        $reason=match(true){
+            !$policy['interstitial_enabled']=>'disabled',
+            !$s||$a->state!=='completed'=>'completion_required',
+            $s->completions<(int)$policy['min_levels']=>'min_levels',
+            $finishedSince<(int)$policy['min_levels']=>'min_levels_since_ad',
+            $s->interstitials>=(int)$policy['max_session']=>'session_cap',
+            (clone $history)->where('created_at','>=',now()->startOfDay())->count()>=(int)$policy['max_utc_day']=>'daily_cap',
+            (clone $history)->where('created_at','>=',now()->subMinutes(30))->count()>=(int)$policy['max_30min']=>'rolling_30min_cap',
+            !$last&&CarbonImmutable::parse($s->started_at)->diffInSeconds(now())<(int)$policy['min_minutes']*60=>'first_ad_cooldown',
+            $last&&$last->diffInSeconds(now())<(int)$policy['min_minutes']*60=>'cooldown',
+            DB::table('interstitial_authorizations')->where('attempt_id',$attempt)->exists()=>'already_authorized',
+            CarbonImmutable::parse($a->completed_at)->lt($s->started_at)=>'different_session',
+            default=>null
+        };
         if($reason)return ['eligible'=>false,'reason'=>$reason];$id=(string)Str::uuid();DB::table('interstitial_authorizations')->insert(['id'=>$id,'user_id'=>$uid,'attempt_id'=>$attempt,'session_id'=>$s->session_id,'created_at'=>now()]);DB::table('ad_sessions')->where('user_id',$uid)->update(['interstitials'=>$s->interstitials+1,'last_interstitial_at'=>now()]);return ['eligible'=>true,'authorization_id'=>$id,'economic_reward'=>false,'expires_in'=>30];
     }
 }
