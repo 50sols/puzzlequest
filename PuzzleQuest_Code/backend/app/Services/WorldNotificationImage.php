@@ -27,6 +27,11 @@ final class WorldNotificationImage {
             ->orderByDesc('published_at')->first() : null;
         $snapshot=$document?Json::read($document->published_payload):[];
         $assetId=$snapshot['payload']['cover_asset_id']??null;
+        if(is_string($assetId) && str_starts_with($assetId,'bundled/')){
+            $bundled=app(BundledArt::class)->asset($assetId);
+            if($bundled && str_starts_with($bundled['url'],secure_url('bundled-art/')))
+                return $bundled['url'];
+        }
         $asset=$assetId ? DB::table('studio_media')->where('id',$assetId)->first() : null;
         if($asset && in_array($asset->mime,['image/png','image/jpeg','image/webp'],true)
             && preg_match('~^studio-media/[a-f0-9-]{36}\\.(?:png|jpg|webp)$~D',$asset->relative_path)

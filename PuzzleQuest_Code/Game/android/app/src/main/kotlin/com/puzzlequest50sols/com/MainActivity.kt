@@ -48,7 +48,8 @@ class MainActivity : FlutterActivity() {
         if(url.isNullOrBlank()||url.length>2048)return null
         val uri=Uri.parse(url)
         if(uri.scheme!="https"||uri.host!="puzzlequest.50sols.com"||
-            uri.port!=-1||uri.encodedPath?.startsWith("/studio-media/")!=true||
+            uri.port!=-1||!(uri.encodedPath?.startsWith("/studio-media/")==true ||
+                uri.encodedPath?.startsWith("/bundled-art/")==true)||
             !uri.userInfo.isNullOrEmpty())return null
         var connection:HttpURLConnection?=null
         return try{

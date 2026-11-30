@@ -92,10 +92,38 @@ final class PushPlayerDiscoveryTest extends TestCase {
             $message=$request['message'];
             return ($message['android']['priority']??null)==='high'
                 &&($message['android']['ttl']??null)==='120s'
-                &&($message['android']['notification']['channel_id']??null)==='puzzlequest_push'
+                &&($message['android']['notification']['channel_id']??null)==='puzzlequest_adventure_v2'
                 &&($message['apns']['headers']['apns-priority']??null)==='10'
-                &&($message['data']['test']??null)==='1';
+                &&($message['data']['test']??null)==='1'
+                &&($message['android']['notification']['sound']??null)==='puzzlequest_chime'
+                &&($message['apns']['payload']['aps']['sound']??null)==='puzzlequest_chime.wav';
         });
+    }
+
+    public function test_promotion_requires_independent_opt_in_even_when_push_permission_is_granted(): void {
+        $guest=app(Identity::class)->guest([
+            'device_name'=>'Opt-in test device','platform'=>'android','device_id'=>(string)Str::uuid()
+        ]);
+        $uid=$guest['player']['id'];
+        $headers=['Authorization'=>'Bearer '.$guest['access_token'],
+            'Idempotency-Key'=>(string)Str::uuid()];
+        $this->postJson('/api/v1/account/consent',[
+            'document_version'=>'v1',
+            'choices'=>['notifications'=>true,'personalized_ads'=>false]
+        ],$headers)->assertOk();
+        $this->assertFalse(Json::read(DB::table('users')->where('id',$uid)->value('preferences'))['promotional_push']);
+        $headers['Idempotency-Key']=(string)Str::uuid();
+        $this->postJson('/api/v1/account/consent',[
+            'document_version'=>'v1',
+            'choices'=>['notifications'=>true,'personalized_ads'=>false,'promotional_push'=>true]
+        ],$headers)->assertOk();
+        $this->assertTrue(Json::read(DB::table('users')->where('id',$uid)->value('preferences'))['promotional_push']);
+        $headers['Idempotency-Key']=(string)Str::uuid();
+        $this->postJson('/api/v1/account/consent',[
+            'document_version'=>'v1',
+            'choices'=>['notifications'=>false,'personalized_ads'=>false,'promotional_push'=>true]
+        ],$headers)->assertOk();
+        $this->assertFalse(Json::read(DB::table('users')->where('id',$uid)->value('preferences'))['promotional_push']);
     }
 
     public function test_opted_in_guest_is_selectable_without_leaking_fcm_token(): void {
