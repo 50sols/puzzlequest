@@ -134,6 +134,8 @@ jobs:
                   assert 'app/Http/Controllers/AdminController.php' in manifest['files']
                   assert 'app/Services/AdConfiguration.php' in manifest['files']
                   assert 'app/Services/Ads.php' in manifest['files']
+                  assert 'app/Services/Game.php' in manifest['files']
+                  assert 'app/Http/Controllers/GameController.php' in manifest['files']
                   assert 'resources/views/admin/module.blade.php' in manifest['files']
                   assert 'routes/api.php' in manifest['files']
                   assert 'database/seeders/DatabaseSeeder.php' not in manifest['files']
