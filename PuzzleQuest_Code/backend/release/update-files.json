@@ -1,6 +1,6 @@
 {
-  "from_version": "1.0.14",
-  "version": "1.0.15",
+  "from_version": "1.0.15",
+  "version": "1.0.16",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
@@ -35,5 +35,5 @@
     "routes/api.php",
     "routes/web.php"
   ],
-  "notes": "v1.0.14→v1.0.15: include owner-only Push test player lookup for active accounts (including guests), consent/device readiness and single-recipient testing; reconcile uploaded world ZIP position differences for an existing world by immutable world ID. Preserve server ordering and stage IDs; safely normalize staged level.json and puzzle ZIPs to the live stage codes without touching the original ZIP or player revisions. Owner-authorized existing-world imports may replace unpublished artwork drafts; published snapshots and progress remain protected. Requires signed release and staging QA."
+  "notes": "v1.0.15→v1.0.16: cPanel-safe one-upload cooperative Bulk Import. Server keeps a private validated ZIP workspace; import is processed one level per bounded authenticated HTTP request, with persisted progress/status, resume after network failure, and atomic final publication after owner QA and reauthentication. Preserves player progress and old revisions. No migrations or Composer changes. Includes incremental Push fixes present at final source HEAD."
 }
