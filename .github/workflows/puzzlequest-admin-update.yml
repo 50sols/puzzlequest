@@ -81,6 +81,7 @@ jobs:
           php -l app/Services/StudioDocuments.php
           php -l app/Services/VillageRestoration.php
           php -l app/Http/Controllers/GameController.php
+          php -l app/Http/Controllers/AdminController.php
           php -l app/Http/Controllers/AdminPushTestController.php
           php -l routes/web.php
           node --check public/visual-studio.js
@@ -127,6 +128,7 @@ jobs:
                   assert manifest['deployment_layout'] == 'cpanel_fixed_subdomain_v1'
                   assert manifest['from_version'] == '1.0.14'
                   assert manifest['version'] == '1.0.15'
+                  assert 'app/Http/Controllers/AdminController.php' in manifest['files']
                   assert 'app/Services/Content.php' in manifest['files']
                   assert 'public/visual-studio.js' in manifest['files']
                   assert 'public/visual-studio.css' in manifest['files']
