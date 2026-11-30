@@ -121,18 +121,31 @@ final class WorldBulkImport {
         return ['world'=>$w,'levels'=>$levels,'images'=>$images,'puzzles'=>$puzzles];
     }
     /**
-     * The ZIP must validate against its own declared position and metadata
-     * first. For an already-existing world, its database position is canonical.
-     * Rebind STAGED level.json/ZIP metadata only; never mutate uploaded bytes,
-     * live revisions, other worlds or existing stage IDs.
+     * Validate ZIP against its declared position before normalizing stage data.
+     * Existing World IDs keep their DB position; new IDs take the first free
+     * position at or after the requested one. Rebind only staged level.json and
+     * temporary inner ZIPs, never the uploaded ZIP or another world's records.
      */
-    private function normalizeExistingPosition(array $p): array {
+    private function normalizeWorldPosition(array $p): array {
         $world=DB::table('worlds')->where('id',$p['world']['id'])->first();
         $requested=$p['world']['position'];
         $effective=$world?(int)$world->position:$requested;
+        if(!$world){
+            // Never shift existing worlds or renumber their published stages.
+            // A single ordered query also handles sparse/nonconsecutive slots.
+            $taken=DB::table('worlds')->where('position','>=',$requested)
+                ->orderBy('position')->pluck('position');
+            foreach($taken as $position){
+                $position=(int)$position;
+                if($position===$effective)$effective++;
+                elseif($position>$effective)break;
+            }
+            if($effective>10000)
+                $this->invalid('لا يوجد ترتيب عالم متاح ضمن 1–10000. اختر ترتيبًا آخر.');
+        }
         $p['world']['requested_position']=$requested;
         $p['world']['position']=$effective;
-        $p['position_reconciled']=$world!==null && $requested!==$effective;
+        $p['position_reconciled']=$requested!==$effective;
         if(!$p['position_reconciled'])return $p;
 
         foreach($p['levels'] as &$level){
@@ -170,7 +183,7 @@ final class WorldBulkImport {
         $stage=Storage::disk('local')->path('world-bulk-staging/'.Str::uuid());
         try{
             $entries=$this->zip->extract($archive,$stage,250,629145600);
-            $p=$this->normalizeExistingPosition($this->read($stage,$entries));
+            $p=$this->normalizeWorldPosition($this->read($stage,$entries));
             return $callback($p,hash_file('sha256',$archive));
         }finally{if(is_dir($stage))File::deleteDirectory($stage);}
     }
@@ -196,7 +209,9 @@ final class WorldBulkImport {
                     ?($p['position_reconciled']
                         ?'تم التعرف على العالم باستخدام ID؛ ترتيب السيرفر هو المعتمد. تمت مواءمة أكواد البازل داخليًا مع الترتيب الحالي دون تعديل ZIP الأصلية. سيجري تحديث المراحل والملفات المعتمدة بعد QA.'
                         :'العالم موجود: سيتم تحديث المراحل المطابقة وإضافة الناقصة دون حذف القديمة. النسخ المنشورة تظل محفوظة. فحص هندسة القطع الكامل يتم قبل الاستيراد.')
-                    :'عالم جديد: فحص SHA والهوية ناجح. فحص هندسة القطع الكامل يتم قبل الاستيراد.',
+                    :($p['position_reconciled']
+                        ?'عالم جديد: الترتيب المطلوب مشغول لعالم آخر؛ تم تخصيص أول ترتيب متاح وتكييف أكواد المراحل داخل الملفات المؤقتة فقط. لا تتغير العوالم الموجودة أو ملف ZIP الأصلي. فحص هندسة القطع الكامل يتم قبل الاستيراد.'
+                        :'عالم جديد: فحص SHA والهوية ناجح. فحص هندسة القطع الكامل يتم قبل الاستيراد.'),
             ];
     }
     public function preview(string $archive): array {
@@ -369,7 +384,7 @@ final class WorldBulkImport {
         if(!is_dir($dir)&&!mkdir($dir,0700,true))$this->invalid('تعذر تخصيص مساحة للاستيراد.');
         try{
             $entries=$this->zip->extract($archive,$dir.'/workspace',250,629145600);
-            $payload=$this->normalizeExistingPosition($this->read($dir.'/workspace',$entries));
+            $payload=$this->normalizeWorldPosition($this->read($dir.'/workspace',$entries));
             $sha=hash_file('sha256',$archive);
             $summary=$this->previewSummary($payload,$sha);
             $job=['id'=>$id,'actor'=>$actor,'sha256'=>$sha,'created_at'=>time(),
@@ -411,7 +426,7 @@ final class WorldBulkImport {
     public function advanceJob(string $id,int $actor,bool $freshReauth): array {
         $guard=Cache::lock('puzzlequest-bulk-job-'.$id,150);
         if(!$guard->get())abort(409,'طلب آخر يعالج نفس خطوة الاستيراد.');
-        $worldGuard=null;
+        $worldGuard=null;$positionGuard=null;
         try {
             $job=$this->loadJob($id,$actor);
             if($job['phase']==='done')return $this->jobResponse($job);
@@ -424,6 +439,10 @@ final class WorldBulkImport {
             $created=[];
             try {
                 if($job['step']===0){
+                    // Serializes reservations by different World IDs that target
+                    // the same free position. Check again after acquiring lock.
+                    $positionGuard=Cache::lock('puzzlequest-bulk-position-allocation',150);
+                    if(!$positionGuard->get())abort(409,'يجري تخصيص ترتيب عالم آخر. أعد المحاولة.');
                     $worldDoc=DB::transaction(function()use($job,$p,$w,$actor,&$created) {
                         $existing=$this->existingWorld($w,$p['levels']);
                         if($existing&&!$job['allow_update'])
@@ -534,6 +553,7 @@ final class WorldBulkImport {
                 throw $e;
             }
         }finally{
+            if($positionGuard)$positionGuard->release();
             if($worldGuard)$worldGuard->release();
             $guard->release();
         }
@@ -543,6 +563,8 @@ final class WorldBulkImport {
         return $this->withArchive($archive,function(array $p,string $actual)use($expectedSha,$actor,$publish,$allowUpdate){
             if(!hash_equals($expectedSha,$actual))$this->invalid('تغيّر ZIP بعد المعاينة.');
             $w=$p['world'];$created=[];
+            $positionGuard=Cache::lock('puzzlequest-bulk-position-allocation',900);
+            if(!$positionGuard->get())abort(409,'يجري تخصيص ترتيب عالم آخر. أعد المحاولة.');
             try{
                 return DB::transaction(function()use($p,$w,$actor,$publish,$allowUpdate,&$created){
                     $existing=$this->existingWorld($w,$p['levels']);
@@ -630,6 +652,8 @@ final class WorldBulkImport {
                     if($type==='dir'&&is_dir($path))File::deleteDirectory($path);
                 }
                 throw $e;
+            }finally{
+                $positionGuard->release();
             }
         });
     }
