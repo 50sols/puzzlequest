@@ -53,7 +53,7 @@ class PuzzleAdPolicy extends ChangeNotifier {
       minLevels=(settings['min_levels'] as num?)?.toInt()??3;
       maxThirtyMinutes=(settings['max_30min'] as num?)?.toInt()??3;
       final raw=settings['units'];
-      units=raw is Map?raw.map((key,value)=>MapEntry('$key','$value'))
+      units=raw is Map?raw.map<String,String>((key,value)=>MapEntry('$key','$value'))
           :<String,String>{};
       notifyListeners();
     }catch(_){
