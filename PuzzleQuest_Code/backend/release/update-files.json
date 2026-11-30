@@ -1,14 +1,18 @@
 {
-  "from_version": "1.0.17",
-  "version": "1.0.18",
+  "from_version": "1.0.18",
+  "version": "1.0.19",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "files": [
+    "app/Http/Controllers/AccountController.php",
     "app/Http/Controllers/AdminController.php",
     "app/Http/Controllers/AdminPushTestController.php",
     "app/Services/Fcm.php",
+    "app/Services/Notifications.php",
+    "app/Services/WorldNotificationImage.php",
+    "config/admin_forms.php",
     "config/puzzlequest.php",
     "resources/views/admin/module.blade.php"
   ],
-  "notes": "v1.0.17 -> v1.0.18: diagnose single-player Firebase test sends (HTTP status, safe provider message ref, device platform, no secrets); prioritize Test Push notification delivery and configure Android high-importance channel; retain explicit consent, inactive token quarantine, idempotent inbox and account isolation. Native Flutter Android/iOS foreground notification handling is delivered separately in a matching newly signed app. No database migrations or Composer dependency changes."
+  "notes": "v1.0.18 -> v1.0.19: branded Android notifications using official game large icon, white monochrome status mark and original puzzle chime on a new notification channel; trusted world artwork attached as large photo in test/owner-scheduled promotional Push; schedule only published-world images and independently opted-in recipients, with existing quiet hours and rolling caps. Device artwork cache and Android foreground rich picture are released in the matching Flutter build. No schema or Composer dependency changes."
 }

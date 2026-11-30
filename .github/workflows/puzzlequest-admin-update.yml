@@ -86,6 +86,10 @@ jobs:
           php -l app/Services/Ads.php
           php -l app/Http/Controllers/AdminPushTestController.php
           php -l app/Services/Fcm.php
+          php -l app/Services/Notifications.php
+          php -l app/Services/WorldNotificationImage.php
+          php -l app/Http/Controllers/AccountController.php
+          php -l config/admin_forms.php
           php -l routes/web.php
           node --check public/world-bulk.js
           node --check public/visual-studio.js
@@ -130,11 +134,15 @@ jobs:
                   manifest = json.loads(archive.read('release.json'))
                   assert manifest['git_sha'] == os.environ['GITHUB_SHA']
                   assert manifest['deployment_layout'] == 'cpanel_fixed_subdomain_v1'
-                  assert manifest['from_version'] == '1.0.17'
-                  assert manifest['version'] == '1.0.18'
+                  assert manifest['from_version'] == '1.0.18'
+                  assert manifest['version'] == '1.0.19'
                   assert 'app/Http/Controllers/AdminController.php' in manifest['files']
                   assert 'app/Http/Controllers/AdminPushTestController.php' in manifest['files']
                   assert 'app/Services/Fcm.php' in manifest['files']
+                  assert 'app/Services/Notifications.php' in manifest['files']
+                  assert 'app/Services/WorldNotificationImage.php' in manifest['files']
+                  assert 'app/Http/Controllers/AccountController.php' in manifest['files']
+                  assert 'config/admin_forms.php' in manifest['files']
                   assert 'resources/views/admin/module.blade.php' in manifest['files']
                   assert 'database/seeders/DatabaseSeeder.php' not in manifest['files']
               subprocess.run(['sha256sum', '-c', 'SHA256SUMS.txt'],
@@ -146,18 +154,18 @@ jobs:
         if: ${{ success() }}
         run: |
           {
-            echo '### v1.0.18 Laravel update source validation passed'
+            echo '### v1.0.19 Laravel update source validation passed'
             echo 'The temporary test key and ZIP were discarded, and no deployable package was published.'
             echo 'For a trusted release, use Actions → PuzzleQuest | Signed Admin ZIP Update → Run workflow'
             echo 'after configuring the persistent Ed25519 release signing secrets.'
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish-signed-update:
-    name: Publish trusted v1.0.18 Admin ZIP
-    # Only the explicitly requested v1.0.18 release marker commit signs on push.
+    name: Publish trusted v1.0.19 Admin ZIP
+    # Only the explicitly requested v1.0.19 release marker commit signs on push.
     # Routine code pushes validate only, never produce a deployable artifact.
     if: >-
-      ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/level-content-download-cpanel-20261126' && github.event.head_commit.message == 'release(puzzlequest): one-time signed v1.0.18 artifact') }}
+      ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/level-content-download-cpanel-20261126' && github.event.head_commit.message == 'release(puzzlequest): one-time signed v1.0.19 artifact') }}
     needs: validate-update
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -193,6 +201,17 @@ jobs:
       - name: Install signing verifier
         run: python3 -m pip install --disable-pip-version-check pynacl==1.5.0
 
+      - name: Install PHP 8.3 for full production Setup ZIP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: composer:v2
+          extensions: mbstring, curl, dom, fileinfo, openssl, pdo_mysql, sodium, gd, zip
+
+      - name: Bundle production Composer dependencies for one-ZIP web setup
+        run: composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
+
       - name: Build and cryptographically verify signed ZIP
         run: |
           python3 tools_build_cpanel_update.py --out dist
@@ -208,15 +227,43 @@ jobs:
               assert archive.testzip() is None
               manifest=json.loads(archive.read('release.json'))
               assert manifest['git_sha']==os.environ['GITHUB_SHA']
-              assert manifest['version']=='1.0.18'
-              assert manifest['from_version']=='1.0.17'
+              assert manifest['version']=='1.0.19'
+              assert manifest['from_version']=='1.0.18'
               assert manifest['deployment_layout']=='cpanel_fixed_subdomain_v1'
           PY
+
+      - name: Build and inspect full clean-install ZIP from exact commit
+        run: |
+          python3 tools_build_cpanel_setup.py --output dist/PuzzleQuest-Setup-v1.0.19.zip
+          python3 - <<'PY'
+          import hashlib,io,json,os,pathlib,zipfile
+          name=pathlib.Path('dist/PuzzleQuest-Setup-v1.0.19.zip')
+          assert name.is_file() and name.stat().st_size>1000000
+          with zipfile.ZipFile(name) as z:
+              assert z.testzip() is None
+              names=set(z.namelist())
+              assert 'public_html/puzzlequest.50sols.com/index.php' in names
+              assert 'public_html/puzzlequest.50sols.com/install/index.php' in names
+              assert 'puzzlequest_app/vendor/autoload.php' in names
+              manifest=json.loads(z.read('puzzlequest_app/SETUP_MANIFEST.json'))
+              assert manifest['git_sha']==os.environ['GITHUB_SHA']
+              assert manifest['release_label']=='v1.0.19-subdomain'
+              assert all(not p.endswith('/.env') and not p.endswith('/install.key')
+                         and '/dist/' not in p for p in names)
+              for info in z.infolist():
+                  assert not info.filename.startswith('/')
+                  assert '..' not in pathlib.PurePosixPath(info.filename).parts
+                  assert (info.external_attr>>16)&0o170000!=0o120000
+          with open('dist/SHA256SUMS.txt','a',encoding='utf-8') as checks:
+              checks.write(hashlib.sha256(name.read_bytes()).hexdigest()+'  '+name.name+'\\n')
+          print('Setup ZIP CRC, required files, exact SHA and basic path safety: VERIFIED')
+          PY
+          (cd dist && sha256sum -c SHA256SUMS.txt)
 
       - name: Publish verified signed update artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PuzzleQuest-Admin-Update-v1.0.18
+          name: PuzzleQuest-Release-v1.0.19-Setup-and-Update
           path: PuzzleQuest_Code/backend/dist/
           retention-days: 30
           if-no-files-found: error
