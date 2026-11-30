@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/api.dart';
 import '../core/ads_service.dart';
+import '../core/ad_policy.dart';
+import '../widgets/app_footer_banner.dart';
 import '../core/models.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
@@ -189,6 +191,8 @@ class _ScreenPageState extends State<ScreenPage> {
             constraints: const BoxConstraints(maxWidth: 560),
             child: Column(children: [
               Expanded(child: _homeScreen()),
+              if(_bannerAllowed) AppFooterBanner(
+                key:ValueKey(PuzzleAdPolicy.instance.unit('banner'))),
 
             ]),
           ));
@@ -211,9 +215,17 @@ class _ScreenPageState extends State<ScreenPage> {
         ),
         Expanded(child:_body()),
         if(hasBottomNav)_bottomNavigation(),
+        if(_bannerAllowed) AppFooterBanner(
+          key:ValueKey(PuzzleAdPolicy.instance.unit('banner'))),
       ]))),
     );
   }
+  // The ad is placed BELOW the page footer, never on puzzle gameplay,
+  // overlays, confirmation dialogs or the completion result.
+  bool get _bannerAllowed => const [2,3,4,8,9,11].contains(id) &&
+    !s.offline && PuzzleAdPolicy.instance.bannerEnabled &&
+    PuzzleAdPolicy.instance.unit('banner')!=null;
+
   Widget _villageHomeButton() => IconButton(
     tooltip: s.tr('العودة إلى قريتي', 'Back to My Village'),
     constraints: const BoxConstraints.tightFor(width: 80, height: 48),
@@ -1446,6 +1458,11 @@ class _ScreenPageState extends State<ScreenPage> {
                 mainAxisSize: MainAxisSize.min, children: [
                 PQAction(label: s.tr('المرحلة التالية', 'Next Level'), icon: Icons.play_arrow,
                   onPressed: () async {
+                    final attemptId='${result['id']??''}';
+                    if(level!=null && attemptId.isNotEmpty &&
+                        !pending && !s.practiceMode) {
+                      await RewardedAdsService.showBetweenLevels(s,attemptId);
+                    }
                     try { await s.refreshCatalog(); } catch (_) {}
                     if (!mounted || level == null) return;
                     final levels = s.levels.where((item) => item.worldId == level.worldId).toList();
