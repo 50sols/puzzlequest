@@ -17,6 +17,7 @@ Future<void> main() async {
   runApp(PuzzleQuestApp(session:session));
   await session.initialize();
   session.startRecoveryMonitor();
+  if(session.authenticated)await PuzzleAdPolicy.instance.ensurePrivacyConsent();
   await PuzzleAdPolicy.instance.refresh(session.api);
 }
 

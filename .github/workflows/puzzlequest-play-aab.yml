@@ -1,0 +1,269 @@
+name: PuzzleQuest | Play Store Signed AAB
+
+# Owner-authorized one-off live-ads build on signing branch, plus manual dispatch.
+# Push is limited to modifications of this workflow; job checks commit subject.
+# No automatic upload to Google Play.
+on:
+  push:
+    branches:
+      - feat/puzzlequest-play-aab-signing-20261130
+    paths:
+      - .github/workflows/puzzlequest-play-aab.yml
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: "Exact reviewed 40-character Git SHA"
+        required: true
+        type: string
+      version_name:
+        description: "SemVer versionName"
+        required: true
+        default: "1.2.2"
+        type: string
+      version_code:
+        description: "Unused Google Play versionCode"
+        required: true
+        default: "8"
+        type: string
+      enable_push:
+        description: "Enable real FCM only after device/backend QA"
+        required: true
+        default: false
+        type: boolean
+      enable_paid_ads:
+        description: "Enable real ads only after verified AdMob SSV"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: puzzlequest-play-upload-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  signed-aab:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release(puzzlequest): owner-authorized live ads AAB'))
+    name: Exact-SHA QA and signed original-package AAB
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    environment: play-production
+    defaults:
+      run:
+        working-directory: PuzzleQuest_Code/Game
+    steps:
+      - name: Checkout selected ref
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Guard source SHA and version
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
+          VERSION_NAME: ${{ inputs.version_name || '1.2.2' }}
+          VERSION_CODE: ${{ inputs.version_code || '8' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,re,subprocess
+          actual=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+          expected=os.environ["EXPECTED_SHA"].strip().lower()
+          assert re.fullmatch(r"[0-9a-f]{40}",expected)
+          assert actual==expected==os.environ["GITHUB_SHA"],"Ref moved since review"
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",os.environ["VERSION_NAME"])
+          code=os.environ["VERSION_CODE"]
+          assert re.fullmatch(r"[1-9][0-9]*",code) and int(code)<2100000000
+          print("Exact reviewed SHA and version validated")
+          PY
+          ! grep -Eq '^(localTestRelease|originalFirebaseDiagnostic)=true$' android/gradle.properties
+
+      - name: Fetch original artwork from LFS
+        working-directory: .
+        run: |
+          set -euo pipefail
+          git lfs install --local
+          git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/Game/android/app/src/main/res/**" --exclude=""
+          python3 - <<'PY'
+          from pathlib import Path
+          sig=bytes.fromhex("89504e470d0a1a0a")
+          assert Path("PuzzleQuest_Code/Game/assets/ui/buttons/primary_normal.png").read_bytes().startswith(sig)
+          icons=list(Path("PuzzleQuest_Code/Game/android/app/src/main/res").rglob("ic_launcher.png"))
+          assert icons and all(p.read_bytes().startswith(sig) for p in icons)
+          PY
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter 3.47.6
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.6'
+
+      - name: Install Android SDK API 36
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
+
+      - name: Verify code and production Firebase
+        run: |
+          set -euo pipefail
+          python3 tool/check_source_integrity.py
+          python3 tool/verify_doc03.py
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          gradle=Path("android/app/build.gradle.kts").read_text()
+          assert 'applicationId = "com.puzzlequest50sols.com"' in gradle
+          assert 'if (playStoreRelease) 36' in gradle
+          assert 'create("playUpload")' in gradle
+          firebase=json.loads(Path("android/app/google-services.json").read_text())
+          assert firebase["project_info"]["project_id"]=="puzzlequest50sols"
+          assert any(c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.puzzlequest50sols.com" for c in firebase["client"])
+          print("Original package, target API 36 and Firebase project verified")
+          PY
+
+      - name: Restore and pin audited Flutter 3.47.6 dependency resolution
+        run: |
+          set -euo pipefail
+          # Reviewed lockfile from successful exact-source QA run 46393539784,
+          # artifact 15364763143, using Flutter 3.47.6 / Dart 3.13.5.
+          # The checked-in lockfile is older; reject dependency drift rather
+          # than silently accepting arbitrary newer package resolution.
+          flutter pub get
+          EXPECTED="ceb79f3250cd040b6d86c2ac37be22717682d8240d209dc6d44c9b788185b76d"
+          ACTUAL="$(sha256sum pubspec.lock | awk '{print $1}')"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "::error::Resolved pubspec.lock differs from QA-audited SHA-256. Review and update the release lockfile before building."
+            exit 1
+          fi
+          echo "Verified SHA-256 of QA-audited resolved dependencies: $ACTUAL"
+
+      - name: Set up PHP 8.4 for Laravel Ads policy checks
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sqlite3, fileinfo, openssl, zip
+          tools: composer:v2
+
+      - name: Backend AdMob authorization regression tests
+        working-directory: PuzzleQuest_Code/backend
+        run: |
+          set -euo pipefail
+          composer install --no-interaction --prefer-dist --no-progress
+          # No production .env or secrets in the repository; generate an
+          # ephemeral CI-only APP_KEY and use SQLite in memory.
+          export APP_KEY="base64:$(openssl rand -base64 32 | tr -d '\n')"
+          APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE=:memory: php artisan test --filter=AdPolicyTest
+
+      - name: Flutter analysis and tests
+        run: |
+          set -euo pipefail
+          flutter analyze --no-fatal-infos
+          flutter test
+          flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
+          flutter test --dart-define=ADS_TEST_MODE=false --dart-define=ADMOB_CONFIGURED=true test/ad_production_policy_test.dart
+          # Test also runs in the complete default QA suite without assuming production defines.
+
+      - name: PHP syntax checks for live-ads backend contract
+        working-directory: .
+        run: |
+          set -euo pipefail
+          php -l PuzzleQuest_Code/backend/app/Services/AdConfiguration.php
+          php -l PuzzleQuest_Code/backend/app/Services/Ads.php
+          php -l PuzzleQuest_Code/backend/app/Http/Controllers/AdminController.php
+
+      - name: Decode upload key only into temporary runner filesystem
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for key in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "$(printenv "$key")" ]; then
+              echo "::error::Missing required signing secret: $key"
+              exit 1
+            fi
+          done
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/puzzlequest-upload.jks"
+          test -s "$RUNNER_TEMP/puzzlequest-upload.jks"
+          keytool -list -alias "$ANDROID_KEY_ALIAS" -keystore "$RUNNER_TEMP/puzzlequest-upload.jks" -storepass:env ANDROID_KEYSTORE_PASSWORD >/dev/null
+          echo "Signing alias and keystore verified without printing private material"
+
+      - name: Build signed original-package AAB
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/puzzlequest-upload.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_NAME: ${{ inputs.version_name || '1.2.2' }}
+          VERSION_CODE: ${{ inputs.version_code || '8' }}
+          PUSH_CONFIGURED: ${{ inputs.enable_push || false }}
+          LIVE_ADS: ${{ github.event_name == 'push' && 'true' || inputs.enable_paid_ads }}
+        run: |
+          set -euo pipefail
+          echo "playStoreRelease=true" >> android/gradle.properties
+          flutter build appbundle --release --no-pub \
+            --build-name="$VERSION_NAME" --build-number="$VERSION_CODE" \
+            --dart-define="PUSH_CONFIGURED=$PUSH_CONFIGURED" \
+            --dart-define="ADS_TEST_MODE=false" \
+            --dart-define="ADMOB_CONFIGURED=$LIVE_ADS"
+
+      - name: Verify signed AAB and record hashes
+        env:
+          VERSION_NAME: ${{ inputs.version_name || '1.2.2' }}
+          VERSION_CODE: ${{ inputs.version_code || '8' }}
+          PUSH_CONFIGURED: ${{ inputs.enable_push || false }}
+          LIVE_ADS: ${{ github.event_name == 'push' && 'true' || inputs.enable_paid_ads }}
+        run: |
+          set -euo pipefail
+          BUNDLE="build/app/outputs/bundle/release/app-release.aab"
+          test -s "$BUNDLE"
+          jarsigner -verify "$BUNDLE" | tee "$RUNNER_TEMP/jarsigner-result.txt"
+          grep -q 'jar verified' "$RUNNER_TEMP/jarsigner-result.txt"
+          unzip -t "$BUNDLE" >/dev/null
+          mkdir -p dist-play
+          SHORT="$(echo "$GITHUB_SHA" | cut -c 1-12)"
+          OUT="PuzzleQuest-Play-v$VERSION_NAME-code$VERSION_CODE-$SHORT.aab"
+          cp "$BUNDLE" "dist-play/$OUT"
+          (cd dist-play && sha256sum "$OUT" > SHA256SUMS.txt)
+          python3 - <<'PY'
+          import os,json
+          from pathlib import Path
+          d={
+            "product":"PuzzleQuest","type":"SIGNED_PLAY_AAB_NOT_YET_UPLOADED",
+            "git_sha":os.environ["GITHUB_SHA"],"github_run_id":os.environ["GITHUB_RUN_ID"],
+            "package_id":"com.puzzlequest50sols.com","target_sdk":36,
+            "version_name":os.environ["VERSION_NAME"],"version_code":int(os.environ["VERSION_CODE"]),
+            "upload_key":"publisher-managed; secret material excluded",
+            "firebase_project":"puzzlequest50sols",
+            "push_enabled":os.environ["PUSH_CONFIGURED"]=="true",
+            "ads_test_mode":False,"paid_ads_enabled":os.environ["LIVE_ADS"]=="true",
+            "play_console_uploaded":False,"device_and_backend_qa_pending":True
+          }
+          Path("dist-play/BUILD_INFO.json").write_text(json.dumps(d,indent=2)+"\n")
+          PY
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Upload signed AAB (never private keystore)
+        uses: actions/upload-artifact@v4
+        with:
+          name: PuzzleQuest-Play-Signed-AAB
+          path: PuzzleQuest_Code/Game/dist-play/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Wipe temporary signing material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/puzzlequest-upload.jks" "$RUNNER_TEMP/jarsigner-result.txt"

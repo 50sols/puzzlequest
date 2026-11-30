@@ -108,6 +108,13 @@ final class AdminController extends Controller {
                 $result=['saved'=>true,'production_live'=>false];
                 app(AdConfiguration::class)->save($d);
                 $subject='ads-policy';break;
+            case 'ad_live':abort_unless($module===9&&$admin->role==='owner',403);
+                $d=$r->validate(['live'=>'required|boolean','confirm'=>'required|accepted']);
+                if((bool)$d['live']){
+                    $r->validate(['ssv_confirmed'=>'required|accepted','privacy_confirmed'=>'required|accepted']);
+                }
+                $result=app(AdConfiguration::class)->setProductionLive((bool)$d['live']);
+                $subject=(bool)$d['live']?'admob-production-enabled':'admob-production-disabled';break;
             case 'ad_units':abort_unless($module===9&&$admin->role==='owner',403);
                 throw new \RuntimeException('استخدم إعدادات وحدات AdMob الجديدة أدناه؛ لا يُقبل تنسيق الأرقام القديم.');
             case 'support_reply':abort_unless($module===10,403);$d=$r->validate(['id'=>'required|uuid|exists:support_tickets,id','body'=>'required|string|min:1|max:10000','state'=>'required|in:open,in_progress,waiting_for_player,resolved,closed']);DB::transaction(function()use($d,$admin){$t=DB::table('support_tickets')->where('id',$d['id'])->lockForUpdate()->first();DB::table('support_replies')->insert(['ticket_id'=>$t->id,'admin_id'=>$admin->id,'body'=>$d['body'],'created_at'=>now()]);DB::table('support_tickets')->where('id',$t->id)->update(['state'=>$d['state'],'updated_at'=>now()]);app(Notifications::class)->inbox($t->user_id,'support:'.Str::uuid(),'support',['ar'=>'رد على طلب الدعم','en'=>'Support reply'],['ar'=>'يوجد رد جديد على طلب المساعدة.','en'=>'There is a new reply to your support request.'],['screen'=>'help_support','ticket_id'=>$t->id]);});$subject=$d['id'];break;
