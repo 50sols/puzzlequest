@@ -23,7 +23,17 @@ final class Game {
             ->where('level_id',$previous->id)->where('best_stars','>=',1)->exists();
     }
     public function catalog(?int $uid): array {
-        $worlds=app(WorldDisplayOrder::class)->sorted(DB::table('worlds')->orderBy('position')->get())->map(function($w){
+        $displayOrder=app(WorldDisplayOrder::class);
+        $hasCustomWorldOrder=$displayOrder->savedIds()!==[];
+        $publishedRank=0;
+        $worlds=$displayOrder->sorted(DB::table('worlds')->orderBy('position')->get())
+            ->map(function($w)use($hasCustomWorldOrder,&$publishedRank){
+            // Older Flutter builds sort by "position". Return a presentation
+            // rank once an explicit reorder exists, never modify DB/ZIP codes.
+            $rank=$w->published?++$publishedRank:null;
+            $clientPosition=$hasCustomWorldOrder
+                ?($w->published?$rank:100000+(int)$w->position)
+                :(int)$w->position;
             // World metadata can launch before its first puzzle ZIP. Public
             // metadata is informative only: never implies a playable stage.
             $first=DB::table('levels')->where('world_id',$w->id)
@@ -32,7 +42,8 @@ final class Game {
                 ->where('published',true)->whereNotNull('active_revision_id')->count();
             return [
                 'id'=>$w->id,'title'=>Json::read($w->title),
-                'position'=>(int)$w->position,'published'=>(bool)$w->published,
+                'position'=>$clientPosition,'canonical_position'=>(int)$w->position,
+                'published'=>(bool)$w->published,
                 'playable_level_count'=>$w->published?$playableCount:0,
                 'first_level'=>$w->published&&$first?[
                     'id'=>$first->id,'display_code'=>$first->display_code,
