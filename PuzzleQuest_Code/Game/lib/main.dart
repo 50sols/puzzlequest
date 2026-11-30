@@ -6,7 +6,7 @@ import 'core/session.dart';
 import 'core/theme.dart';
 import 'screens/screens.dart';
 import 'widgets/pq_widgets.dart';
-import 'widgets/app_footer_banner.dart';
+import 'core/ad_policy.dart';
 import 'core/ads_service.dart';
 import 'core/orientation.dart';
 
@@ -18,6 +18,7 @@ Future<void> main() async {
   runApp(PuzzleQuestApp(session:session));
   await session.initialize();
   session.startRecoveryMonitor();
+  await PuzzleAdPolicy.instance.refresh(session.api);
 }
 
 class PuzzleQuestApp extends StatefulWidget {
@@ -57,7 +58,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> {
   }
 
   @override Widget build(BuildContext context)=>AnimatedBuilder(
-    animation:widget.session,
+    animation:Listenable.merge([widget.session,PuzzleAdPolicy.instance]),
     builder:(context,_){
       final session=widget.session;
       if(session.ready && !_firstLaunchChecked){
@@ -78,11 +79,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> {
       GlobalCupertinoLocalizations.delegate,
     ],
     builder:(context,child)=>Directionality(textDirection:session.arabic?TextDirection.rtl:TextDirection.ltr,
-      child:PQBackdrop(child:Column(children:[
-        Expanded(child:child??const SizedBox()),
-        if(RewardedAdsService.canPreviewTestAd && !session.offline)
-          const SafeArea(top:false,child:AppFooterBanner()),
-      ]))),
+      child:PQBackdrop(child:child??const SizedBox())),
     home:ScreenPage(
       key: ValueKey(session.ready ? ((session.authenticated || session.offlineGuest) ? 2 : 18) : 1),
       session: session,
