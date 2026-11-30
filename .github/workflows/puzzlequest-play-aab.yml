@@ -153,6 +153,7 @@ jobs:
           flutter test
           flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
           flutter test --dart-define=ADS_TEST_MODE=false --dart-define=ADMOB_CONFIGURED=true test/ad_production_policy_test.dart
+          # Test also runs in the complete default QA suite without assuming production defines.
 
       - name: PHP syntax checks for live-ads backend contract
         working-directory: .

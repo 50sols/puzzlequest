@@ -4,6 +4,8 @@ import 'package:puzzlequest_game/core/ad_policy.dart';
 void main() {
   test('production AAB uses no demo units and gates requests on UMP and backend', () {
     final policy=PuzzleAdPolicy.instance;
+    // Default QA test invocation does not have production build defines.
+    if(PuzzleAdPolicy.testMode || !PuzzleAdPolicy.productionBuildConfigured)return;
     expect(PuzzleAdPolicy.testMode,isFalse);
     expect(PuzzleAdPolicy.productionBuildConfigured,isTrue);
     expect(policy.productionLive,isFalse);
