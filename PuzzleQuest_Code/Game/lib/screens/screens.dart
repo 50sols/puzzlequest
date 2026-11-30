@@ -2662,6 +2662,30 @@ class _ScreenPageState extends State<ScreenPage> {
   );
 
   bool _push=false,_personalizedAds=false,_consentLoaded=false;
+  String _pushRegistrationLabel(){
+    switch(s.pushRegistrationState){
+      case 'registered':return s.tr(
+        '✅ الجهاز مُسجّل لاستقبال Push', '✅ This device is registered for Push');
+      case 'build_not_configured':return s.tr(
+        'هذه النسخة غير مهيّأة لـ Firebase Push. يلزم APK جديد بإعداد Firebase صحيح؛ تسجيل الدخول أو الموافقة وحدهما لا يكفيان.',
+        'This APK has no Firebase Push configuration. A correctly configured app build is required; signing in or allowing alerts alone cannot register a device.');
+      case 'login_required':return s.tr('سجّل الدخول لربط الجهاز بحسابك.',
+        'Sign in to link this device to your account.');
+      case 'os_permission_missing':return s.tr(
+        'إذن الإشعارات مرفوض في إعدادات الهاتف.',
+        'Notification permission is disabled in system settings.');
+      case 'fcm_token_unavailable':return s.tr(
+        'Firebase لم يُرجع رمزًا للجهاز. تحقق من اتصال الإنترنت وإعداد Firebase.',
+        'Firebase did not provide a device token. Check connectivity and Firebase configuration.');
+      case 'registration_failed':return s.tr(
+        'تعذّر ربط الجهاز بالسيرفر. تحقق من الإنترنت وإعداد Firebase وحاول مجددًا.',
+        'Could not register this device with the server. Check connectivity and Firebase, then retry.');
+      case 'consent_off':return s.tr(
+        'الإشعارات معطّلة باختيارك.', 'Notifications are disabled by your choice.');
+      default:return s.tr(
+        'لم يتم تسجيل جهاز Push بعد.', 'No Push device has been registered yet.');
+    }
+  }
   Widget _consent(){
     if(!_consentLoaded){
       final prefs=obj(s.player['preferences']);
@@ -2675,6 +2699,23 @@ class _ScreenPageState extends State<ScreenPage> {
       value:_push,onChanged:(v)=>setState(()=>_push=v))),
     PQCard(child:SwitchListTile(title:Text(s.tr('إعلانات مخصصة','Personalized ads')),
       value:_personalizedAds,onChanged:(v)=>setState(()=>_personalizedAds=v))),
+    PQCard(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Text(s.tr('حالة تسجيل الجهاز للإشعارات','Push device registration status'),
+        style:const TextStyle(fontWeight:FontWeight.bold)),
+      const SizedBox(height:8),
+      Text(_pushRegistrationLabel()),
+      if(s.authenticated && !s.offline && _push &&
+          s.pushRegistrationState!='registered' &&
+          s.pushRegistrationState!='build_not_configured')
+        PQAction(label:s.tr('إعادة محاولة تسجيل الجهاز','Retry device registration'),
+          onPressed:()=>_perform(()async{
+            final registered=await s.retryPushRegistration();
+            if(mounted)setState((){});
+            _notice(registered
+              ?s.tr('تم تسجيل الجهاز لاستقبال الإشعارات.','Device registered for Push.')
+              :_pushRegistrationLabel());
+          })),
+    ])),
     PQCard(child:Text(s.tr('التتبع والتسويق والتحليلات غير الضرورية مغلقة افتراضيًا.','Non-essential tracking, marketing and analytics are off by default.'))),
     PQAction(label:s.tr('حفظ الخيارات','Save Choices'),onPressed:()=>_perform(()async{
       final requested=_push;
@@ -2683,6 +2724,8 @@ class _ScreenPageState extends State<ScreenPage> {
       if(requested && !granted) _notice(s.tr(
         'الإشعارات غير مسموحة على الجهاز. يمكنك تغييرها من إعدادات الهاتف.',
         'Notifications are disabled on this device. You can change this in system settings.'));
+      else if(requested && s.pushRegistrationState!='registered')
+        _notice(_pushRegistrationLabel());
       else _notice(s.tr('تم حفظ اختياراتك.','Your choices were saved.'));
     })),
   ]));
