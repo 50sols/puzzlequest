@@ -8,19 +8,43 @@ are functional, but cannot generate an FCM registration token. Backend device ro
 require a real, opted-in FCM token sent through authenticated `POST /api/v1/push/devices`.
 **Do not manufacture tokens or mark users ready just because they have logged in.**
 
+## What was already provided
+
+The original PuzzleQuest handoff documented Android `google-services.json`
+and iOS `GoogleService-Info.plist` under mobile configuration references.
+The public GitHub uploader explicitly excluded both filenames; the current
+tracked `main` and `fix/level-content-download-cpanel-20261126` trees do not
+contain them. The QA workflow's placeholder JSON is **not** one of the
+original Firebase client files. Do not replace original mobile credentials
+with placeholder values, and do not ask for a new Firebase project.
+
+The server's **Service Account JSON** is entered from
+**Dashboard → System Settings → Firebase Android / Firebase iOS**.
+The backend encrypts it and uses it for Firebase HTTP v1 OAuth.
+This is enough for server authentication, but it cannot replace the
+mobile client configuration bundled into each Android/iOS application.
+
 ## One-time publisher configuration
 
-1. In [Firebase Console](https://console.firebase.google.com/), open project
-   `puzzlequest50sols`. Register a second **Android app** with exactly this
-   package/application ID: `com.puzzlequest50sols.com.qa`. This is separate from the
-   production Google Play package `com.puzzlequest50sols.com`. If this QA Android
-   app is already registered, use its existing configuration.
-2. Download **google-services.json for the .qa Android app** (not the production
-   client's JSON). In GitHub repository settings, go to **Secrets and variables →
-   Actions → New repository secret**, name it
-   `PUZZLEQUEST_FIREBASE_ANDROID_QA_JSON` and paste the complete JSON content.
-   Do not commit this file or provide server service-account private keys inside
-   the mobile APK. The Actions secret never appears in the APK artifact.
+1. Use the original Android `google-services.json` and iOS
+   `GoogleService-Info.plist` from the project's mobile sources; do not
+   recreate them. The former belongs in the Android application build
+   workspace, the latter in the iOS Runner build configuration.
+   For **QA** only, Android's installable package is
+   `com.puzzlequest50sols.com.qa`; it needs an existing matching Android
+   Firebase client in the same `puzzlequest50sols` project. If the
+   original JSON contains only `com.puzzlequest50sols.com`, it belongs
+   to the production package and does not configure `.qa`.
+2. On an authorized build workspace with the original matching client file,
+   the workflow uses `Game/android/app/google-services.json`, or the handoff's
+   `03_HANDOFF/MOBILE_CONFIG_REFERENCES/google-services.json`.
+   Those files are **not present on GitHub Actions' checkout today**.
+   Alternatively, the same original matching QA client JSON can be placed
+   in a GitHub Actions secret named
+   `PUZZLEQUEST_FIREBASE_ANDROID_QA_JSON` (one-time provisioning),
+   because the uploader intentionally excluded this client file.
+   Never place a Firebase service-account private key inside a mobile APK.
+   The dashboard Service Account remains server-side only.
 3. In the web dashboard, the owner must separately configure the **Firebase HTTP v1
    service-account JSON**, encrypted server-side in the existing Firebase settings
    form. Its `project_id` must match `puzzlequest50sols`. Enable the project's
