@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api.dart';
 import 'models.dart';
 import 'push_service.dart';
+import 'ad_policy.dart';
 import 'world_downloads.dart';
 
 class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
@@ -309,6 +310,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       if(_bundledLevels.isNotEmpty)_useBundledLevels();
     }finally{ready=true;notifyListeners();}
     unawaited(syncStoredNotificationChoice());
+    unawaited(PuzzleAdPolicy.instance.refresh(api));
   }
 
   Future<void> startOfflinePractice() async {
@@ -371,6 +373,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     if(!offline)await _flushPendingAvatar();
     unawaited(syncStoredNotificationChoice());
+    unawaited(PuzzleAdPolicy.instance.refresh(api));
   }
   Map<String,dynamic> get device => {'device_name':'PuzzleQuest Mobile',
     'platform': defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android'};
