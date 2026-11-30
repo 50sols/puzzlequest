@@ -16,6 +16,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   final ApiClient api;
   final WorldContentDownloads worldDownloads=WorldContentDownloads();
   PushService? _pushService;
+  /// Not an OS permission flag: records the last FCM registration outcome.
+  String get pushRegistrationState => !PushService.enabledInBuild
+      ? 'build_not_configured'
+      : (_pushService?.registrationState ?? 'not_requested');
   final _secure = const FlutterSecureStorage();
   static const String tokenKey = 'puzzlequest.v1.token';
   bool ready = false, busy = false, offline = false, offlineGuest = false, arabic = true;
@@ -119,7 +123,11 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state){
     _foreground=state==AppLifecycleState.resumed;
     if(_foreground)unawaited(checkServerStatus());
-    if(_foreground && authenticated && !reauthenticationRequired)unawaited(recoverOnline());
+    if(_foreground && authenticated && !reauthenticationRequired){
+      unawaited(recoverOnline());
+      // Reconcile a permission changed from Android/iOS system Settings.
+      unawaited(syncStoredNotificationChoice());
+    }
   }
 
   /// Only the server can validate attempts, balances and claimed rewards.
@@ -205,7 +213,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
         }catch(_){}
       }
       if(api.token!=bearer)return false;
-      if(!offline)await _flushPendingAvatar();
+      if(!offline){
+        await _flushPendingAvatar();
+        unawaited(syncStoredNotificationChoice());
+      }
       recoveryEpoch++;
       notifyListeners();
       return !offline;
@@ -623,6 +634,20 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     _pushService ??= PushService(this);
     if(consent){await _pushService!.configure(userConsent:true);}
     else{await _pushService!.disable();}
+    notifyListeners();
+  }
+
+  Future<bool> retryPushRegistration() async {
+    if(!authenticated || offline) return false;
+    final prefs=await SharedPreferences.getInstance();
+    if(prefs.getBool(PushService.choiceKey)!=true) return false;
+    try {
+      await configurePush(true);
+    } catch (_) {
+      notifyListeners();
+      return false;
+    }
+    return pushRegistrationState=='registered';
   }
   @override
   void dispose() { _statusTimer?.cancel(); _recoveryTimer?.cancel();
