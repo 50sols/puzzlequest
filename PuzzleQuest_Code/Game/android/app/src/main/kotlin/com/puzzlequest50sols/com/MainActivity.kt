@@ -16,6 +16,8 @@ import android.net.Uri
 import java.net.HttpURLConnection
 import java.net.URL
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -51,6 +53,19 @@ class MainActivity : FlutterActivity() {
             uri.port!=-1||!(uri.encodedPath?.startsWith("/studio-media/")==true ||
                 uri.encodedPath?.startsWith("/bundled-art/")==true)||
             !uri.userInfo.isNullOrEmpty())return null
+        // Published media URLs are immutable UUID paths. Use a private disk
+        // cache: repeated foreground pushes never re-download unchanged art.
+        val key=MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val dir=File(cacheDir,"puzzlequest_push_images")
+        val cached=File(dir,key+".img")
+        if(cached.isFile&&cached.length() in 1..1_500_000){
+            BitmapFactory.decodeFile(cached.path)?.let {
+                cached.setLastModified(System.currentTimeMillis())
+                return it
+            }
+            cached.delete()
+        }
         var connection:HttpURLConnection?=null
         return try{
             connection=(URL(url).openConnection() as HttpURLConnection).apply{
@@ -74,7 +89,22 @@ class MainActivity : FlutterActivity() {
             BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
             if(bounds.outWidth<=0||bounds.outHeight<=0||
                 bounds.outWidth.toLong()*bounds.outHeight.toLong()>12_000_000)return null
-            BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+            val image=BitmapFactory.decodeByteArray(bytes,0,bytes.size)?:return null
+            dir.mkdirs()
+            val temp=File(dir,key+".partial")
+            temp.writeBytes(bytes)
+            if(!temp.renameTo(cached))temp.delete()
+            // 24MB limit; oldest images evicted first, active image preserved.
+            val files=dir.listFiles()?.filter{it.isFile&&it.extension=="img"}
+                ?.sortedBy{it.lastModified()}?:emptyList()
+            var total=files.sumOf{it.length()}
+            for(file in files){
+                if(total<=24L*1024*1024)break
+                if(file==cached)continue
+                val size=file.length()
+                if(file.delete())total-=size
+            }
+            image
         }catch(_:Exception){null}finally{connection?.disconnect()}
     }
     private fun showForegroundNotification(title:String,body:String,photo:Bitmap?):Boolean{
