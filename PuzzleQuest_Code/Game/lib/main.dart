@@ -30,7 +30,8 @@ class PuzzleQuestApp extends StatelessWidget {
     builder:(context,child)=>Directionality(textDirection:session.arabic?TextDirection.rtl:TextDirection.ltr,
       child:PQBackdrop(child:Column(children:[
         Expanded(child:child??const SizedBox()),
-        if(!kIsWeb && session.ready && session.authenticated && !session.offline &&
+        if(!kIsWeb && const bool.fromEnvironment('ADMOB_CONFIGURED',defaultValue:false) &&
+           session.ready && session.authenticated && !session.offline &&
            (defaultTargetPlatform==TargetPlatform.android || defaultTargetPlatform==TargetPlatform.iOS))
           SafeArea(top:false,child:AppFooterBanner(session:session)),
       ]))),
