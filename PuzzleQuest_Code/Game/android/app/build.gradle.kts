@@ -4,6 +4,8 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
     id("com.google.gms.google-services")
 }
+val playStoreRelease = providers.gradleProperty("playStoreRelease").orNull == "true"
+
 android {
     namespace = "com.puzzlequest50sols.com"
     compileSdk = flutter.compileSdkVersion
@@ -15,15 +17,29 @@ android {
     defaultConfig {
         applicationId = "com.puzzlequest50sols.com"
         minSdk = 24
-        targetSdk = flutter.targetSdkVersion
+        targetSdk = if (playStoreRelease) 36 else flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+    }
+    signingConfigs {
+        if (playStoreRelease) {
+            val path = System.getenv("ANDROID_KEYSTORE_PATH")
+            require(!path.isNullOrBlank()) { "Play signing keystore path missing" }
+            create("playUpload") {
+                storeFile = file(path)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
     }
     buildTypes {
         getByName("release") {
             // Opt-in, installable release-mode builds for physical-device QA.
             // Production builds still require the publisher's signing setup.
-            if (providers.gradleProperty("localTestRelease").orNull == "true") {
+            if (playStoreRelease) {
+                signingConfig = signingConfigs.getByName("playUpload")
+            } else if (providers.gradleProperty("localTestRelease").orNull == "true") {
                 signingConfig = signingConfigs.getByName("debug")
             }
             // Signing credentials are provisioned by the publisher/CI only.

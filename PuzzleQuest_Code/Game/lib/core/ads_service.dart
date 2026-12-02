@@ -10,7 +10,7 @@ class RewardedAdsService {
   RewardedAdsService(this.session);
   final PuzzleSession session;
   static const bool buildConfigured = bool.fromEnvironment('ADMOB_CONFIGURED',defaultValue:false);
-  static const bool testAds = true;
+  static const bool testAds = !kReleaseMode && bool.fromEnvironment('ADS_TEST_MODE',defaultValue:false);
   static bool get canPreviewTestAd => testAds && !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
 
