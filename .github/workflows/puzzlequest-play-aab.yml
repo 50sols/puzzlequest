@@ -142,14 +142,30 @@ jobs:
           print("Original package and API 36 verified; Firebase opt-in guarded")
           PY
 
-      - name: Restore dependencies without changing resolved lockfile
+      - name: Resolve dependencies and check committed lockfile
         run: |
           set -euo pipefail
           flutter pub get
           if ! git diff --quiet -- pubspec.lock; then
-            echo "::error::pubspec.lock changed; review and commit resolved dependencies first"
-            exit 1
+            cp pubspec.lock "$RUNNER_TEMP/resolved-pubspec.lock"
+            echo "LOCKFILE_CHANGED=true" >> "$GITHUB_ENV"
+            echo "::warning::Flutter 3.47.6 produced an updated lockfile for review"
           fi
+
+      - name: Capture reviewed lockfile for deterministic rebuild
+        if: env.LOCKFILE_CHANGED == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PuzzleQuest-Lockfile-Review
+          path: ${{ runner.temp }}/resolved-pubspec.lock
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Fail if dependency lock differs from source
+        if: env.LOCKFILE_CHANGED == 'true'
+        run: |
+          echo "::error::Lockfile mismatch; commit reviewed lockfile to same branch then re-run exact-head release"
+          exit 1
 
       - name: Flutter analysis and tests
         run: |
