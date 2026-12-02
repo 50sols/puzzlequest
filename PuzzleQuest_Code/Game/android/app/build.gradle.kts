@@ -2,7 +2,12 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("dev.flutter.flutter-gradle-plugin")
-    id("com.google.gms.google-services")
+    id("com.google.gms.google-services") apply false
+}
+// FCM must remain opt-in. A banner-only release needs no Firebase service file.
+val googleServicesConfig = file("google-services.json")
+if (googleServicesConfig.isFile) {
+    apply(plugin = "com.google.gms.google-services")
 }
 val playStoreRelease = providers.gradleProperty("playStoreRelease").orNull == "true"
 
