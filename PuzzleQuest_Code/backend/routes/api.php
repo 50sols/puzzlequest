@@ -9,6 +9,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
         Route::post('google/challenge',[Auth::class,'challenge']);Route::post('google',[Auth::class,'google']);
         Route::post('account/recovery/request',[Account::class,'recoveryRequest']);Route::post('account/recovery/confirm',[Account::class,'recoveryConfirm']);
     });
+    Route::get('ads/config',[\App\Http\Controllers\AdConfigController::class,'show']);
     Route::get('ads/ssv',[Game::class,'ssv'])->middleware('throttle:ssv');
     Route::post('support/recovery/request',[\App\Http\Controllers\SupportRecoveryController::class,'request'])->middleware('throttle:identity');
     Route::post('support/recovery/verify',[\App\Http\Controllers\SupportRecoveryController::class,'verify'])->middleware('throttle:identity');

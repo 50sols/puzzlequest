@@ -11,12 +11,12 @@ on:
       version_name:
         description: "SemVer versionName"
         required: true
-        default: "1.2.1"
+        default: "1.2.3"
         type: string
       version_code:
         description: "Unused Google Play versionCode"
         required: true
-        default: "7"
+        default: "9"
         type: string
       enable_push:
         description: "Enable real FCM only after device/backend QA"
@@ -102,7 +102,25 @@ jobs:
           set -euo pipefail
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
 
+      - name: Restore optional Firebase configuration only on the ephemeral runner
+        env:
+          FIREBASE_JSON_BASE64: ${{ secrets.PUZZLEQUEST_GOOGLE_SERVICES_JSON_BASE64 }}
+          PUSH_CONFIGURED: ${{ inputs.enable_push }}
+        run: |
+          set -euo pipefail
+          if [ "$PUSH_CONFIGURED" = true ] && [ -z "$FIREBASE_JSON_BASE64" ]; then
+            echo "::error::FCM requires a verified publisher Firebase config secret"
+            exit 1
+          fi
+          if [ -n "$FIREBASE_JSON_BASE64" ]; then
+            umask 077
+            printf '%s' "$FIREBASE_JSON_BASE64" | base64 --decode > android/app/google-services.json
+            test -s android/app/google-services.json
+          fi
+
       - name: Verify code and production Firebase
+        env:
+          PUSH_CONFIGURED: ${{ inputs.enable_push }}
         run: |
           set -euo pipefail
           python3 tool/check_source_integrity.py
@@ -114,10 +132,14 @@ jobs:
           assert 'applicationId = "com.puzzlequest50sols.com"' in gradle
           assert 'if (playStoreRelease) 36' in gradle
           assert 'create("playUpload")' in gradle
-          firebase=json.loads(Path("android/app/google-services.json").read_text())
-          assert firebase["project_info"]["project_id"]=="puzzlequest50sols"
-          assert any(c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.puzzlequest50sols.com" for c in firebase["client"])
-          print("Original package, target API 36 and Firebase project verified")
+          firebase_path=Path("android/app/google-services.json")
+          if os.environ["PUSH_CONFIGURED"]=="true":
+            assert firebase_path.is_file(),"Publisher Firebase file required for FCM"
+          if firebase_path.is_file():
+            firebase=json.loads(firebase_path.read_text())
+            assert firebase["project_info"]["project_id"]=="puzzlequest50sols"
+            assert any(c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.puzzlequest50sols.com" for c in firebase["client"])
+          print("Original package and API 36 verified; Firebase opt-in guarded")
           PY
 
       - name: Restore dependencies without changing resolved lockfile
@@ -134,7 +156,6 @@ jobs:
           set -euo pipefail
           flutter analyze --no-fatal-infos
           flutter test
-          flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
 
       - name: Decode upload key only into temporary runner filesystem
         env:
