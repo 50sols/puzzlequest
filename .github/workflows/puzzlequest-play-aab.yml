@@ -126,7 +126,7 @@ jobs:
           python3 tool/check_source_integrity.py
           python3 tool/verify_doc03.py
           python3 - <<'PY'
-          import json
+          import json, os
           from pathlib import Path
           gradle=Path("android/app/build.gradle.kts").read_text()
           assert 'applicationId = "com.puzzlequest50sols.com"' in gradle
