@@ -19,11 +19,11 @@
 3. Puzzle ZIP: \`level.json\` and \`manifest.json\` in ZIP root; \`master.png\` 960×960; \`{N}_pieces/piece_000.png\`; \`{N}_masks_svg/piece_000.svg\` with reciprocal edge geometry. Validate from source \`Content::validate\`.
 4. \`world_id\` DB ID uses \`green_valley\`, not \`green-valley\`. \`display_code\` e.g. \`1-6\`; \`level_id\` e.g. \`level_006_green_valley\`.
 5. Shared hosting: \`cpanel_fixed_subdomain_v1\`, private backend at \`/home/solscool/puzzlequest_app\`, public web root at \`/home/solscool/public_html/puzzlequest.50sols.com\`. Never deploy PHP private files into public_html or save uploaded puzzle assets into \`puzzlequest_app/public/content\`.
-6. **Next server delivery is a first-time Setup ZIP.** Do not assume old production state; never run an old update ZIP as new setup or overwrite a site already installed.
+6. **Installed production baseline verified as Dashboard v1.0.23 on 2026-12-07.** Next live update is a trusted signed ZIP locked 1.0.23 to 1.0.24. Setup ZIP remains for clean installation only; recheck version before deploying.
 7. Clean setup includes vendor, compiled assets and browser installer; subsequent update ZIPs need Ed25519 trusted signatures, SHA-256, version constraints, backup and recovery plan.
 8. No production server commands required from user. If cPanel requires DB creation or Document Root change, explain that explicitly.
 9. Never commit real .env, keys, MariaDB data dir, DB dumps, user uploads or tokens. Repo is currently PUBLIC and needs a tracked-file security review.
-10. Do not start/dispatch/configure GitHub Actions by default. **Explicit owner exception, 2026-11-26:** two PuzzleQuest workflows are authorized for this image-download hotfix only: `.github/workflows/puzzlequest-qa-apk.yml` (test-signed `.qa` APK) and `.github/workflows/puzzlequest-admin-update.yml` (signed v1.0.0 → v1.0.1 Admin ZIP). Run only their declared CI gates; never infer success or production acceptance from a push alone. No other workflows are authorized by this exception.
+10. **2026-12-07 owner-authorized main convergence exception:** allow CI on main and integration PRs for Laravel, Flutter, security, signed release checks and QA builds. Production cPanel deployment and Google Play upload remain distinct, explicitly verified actions. Never claim CI success or release readiness without exact-head evidence.
 11. Distinguish **designed**, **implemented in source**, **locally tested**, **staging tested**, **production verified** in handoffs; do not claim missing evidence.
 12. Do not modify Android/iOS signing or native configurations unless required by the user's specific game task.
 

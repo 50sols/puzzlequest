@@ -4,7 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - fix/level-content-download-cpanel-20261126
+      - main
+      - integration/puzzlequest-all-branches-ads-20261207
 
 permissions:
   contents: read

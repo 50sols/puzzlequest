@@ -1,23 +1,21 @@
 {
-  "from_version": "1.0.22",
-  "version": "1.0.23",
+  "from_version": "1.0.23",
+  "version": "1.0.24",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
   "files": [
+    "app/Http/Controllers/AdConfigController.php",
     "app/Http/Controllers/AdminController.php",
-    "app/Services/AppAdsTxt.php",
+    "app/Services/AdConfiguration.php",
+    "app/Services/Ads.php",
+    "config/admin_forms.php",
     "config/puzzlequest.php",
-    "resources/css/admin.css",
-    "resources/views/admin/login.blade.php",
     "resources/views/admin/module.blade.php",
-    "resources/views/admin/studio-pairing.blade.php",
-    "resources/views/admin/visual-studio.blade.php",
-    "resources/views/admin/world-bulk.blade.php",
-    "routes/web.php"
+    "routes/api.php"
   ],
-  "notes": "v1.0.22 → v1.0.23: restore admin styling under LiteSpeed by embedding locally sourced CSS in the five admin views; serve app-ads.txt as Laravel text/plain public route; add owner-only reauthenticated editor, validation and audit. No migrations, no Composer or Flutter changes; preserve .env, storage and all database data.",
+  "notes": "v1.0.23 -> v1.0.24: unite old and modern AdMob configuration APIs with legal/SSV/privacy and owner policy gates, emergency stop, and preserved data. No DB migrations, Composer or Flutter asset changes.",
   "supported_from_versions": [
-    "1.0.22"
+    "1.0.23"
   ]
 }
