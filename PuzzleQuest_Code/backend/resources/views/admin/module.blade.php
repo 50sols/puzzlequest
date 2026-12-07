@@ -1,4 +1,4 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $title }} · PuzzleQuest</title><link rel="stylesheet" href="{{ asset('admin.css') }}"></head><body><aside><a class="brand" href="/admin">PuzzleQuest<span>لوحة التحكم</span></a><nav>@foreach($modules as $id=>$label)<a class="{{ $module===$id?'active':'' }}" href="/admin/module/{{ $id }}"><b>{{ str_pad($id,2,'0',STR_PAD_LEFT) }}</b>{{ $label }}</a>@endforeach</nav>@if(in_array($admin->role,['owner','content'],true))<a class="pill" href="/admin/visual-studio">🎨 إدارة اللعبة المرئية — العوالم والمراحل والقرى</a>@endif<a class="pill" href="/admin/studio">ربط برنامج PuzzleQuest Studio</a><div class="aside-footer">{{ $admin->name }} · {{ $admin->role }}<form action="/admin/logout" method="post">@csrf<button class="secondary">تسجيل الخروج</button></form></div></aside><main class="workspace"><header><div><div class="eyebrow">PUZZLEQUEST / OPERATIONS</div><h1>{{ $title }}</h1></div><a class="pill" href="/health">حالة النظام</a></header>
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $title }} · PuzzleQuest</title><style>{!! file_get_contents(resource_path('css/admin.css')) !!}</style></head><body><aside><a class="brand" href="/admin">PuzzleQuest<span>لوحة التحكم</span></a><nav>@foreach($modules as $id=>$label)<a class="{{ $module===$id?'active':'' }}" href="/admin/module/{{ $id }}"><b>{{ str_pad($id,2,'0',STR_PAD_LEFT) }}</b>{{ $label }}</a>@endforeach</nav>@if(in_array($admin->role,['owner','content'],true))<a class="pill" href="/admin/visual-studio">🎨 إدارة اللعبة المرئية — العوالم والمراحل والقرى</a>@endif<a class="pill" href="/admin/studio">ربط برنامج PuzzleQuest Studio</a><div class="aside-footer">{{ $admin->name }} · {{ $admin->role }}<form action="/admin/logout" method="post">@csrf<button class="secondary">تسجيل الخروج</button></form></div></aside><main class="workspace"><header><div><div class="eyebrow">PUZZLEQUEST / OPERATIONS</div><h1>{{ $title }}</h1></div><a class="pill" href="/health">حالة النظام</a></header>
 @if(session('success'))<div class="notice success">{{ session('success') }}</div>@endif @if($errors->any())<div class="notice error">@foreach($errors->all() as $error)<div>{{ $error }}</div>@endforeach</div>@endif @if(session('result'))<pre>{{ json_encode(session('result'),JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE) }}</pre>@endif
 @if(in_array($module,[2,3,7],true)&&in_array($admin->role,['owner','content'],true))<section><p><a class="pill" href="/admin/visual-studio">فتح المحرر المرئي الجديد: عوالم · مراحل · صور · قرى ومبانٍ</a></p></section>@endif
 @if($module===3)<section><h2>Remote Content Studio</h2><p>أنشئ عوالم ومراحل، حمّل الصور، صمم القرية، وحرر المجموعات والفعاليات من برنامج Python. لا تُنشر المسودات تلقائيًا.</p><p><a class="pill" href="/admin/studio">تفعيل الاتصال وإدارة Tokens</a> <a class="pill" href="/api/v1/studio-content">معاينة المحتوى المنشور API</a></p>@if(isset($data['studio_counts']))<pre>{{ json_encode($data['studio_counts'],JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT) }}</pre>@endif</section>@endif
@@ -23,6 +23,17 @@
 </div><p>إعلانات الإنتاج متوقفة افتراضيًا حتى اكتمال موافقة النشر. مطلوب تأكيد هوية المالك قبل الحفظ. لا تضع App ID الذي يحتوي على ~ في خانة وحدة إعلانية تحتوي على /.</p>
 <button>حفظ سياسة الإعلانات ووحدات الإنتاج</button>
 </form></section>
+@endif
+@if($module===9 && $admin->role==='owner')
+<section>
+<h2>📄 app-ads.txt — البائعون المعتمدون للإعلانات</h2>
+<p>الرابط العام: <a href="/app-ads.txt" target="_blank" rel="noopener" dir="ltr">/app-ads.txt</a>. يجب أن يتطابق نطاق Developer website في Google Play مع النطاق الذي ينشر الملف. يظهر السطر الأساسي تلقائيًا من AdMob App ID الحقيقي للمشروع، ويمكنك إضافة سطور موثوقة للشبكات الأخرى.</p>
+<form method="post" action="/admin/module/9">@csrf
+<input type="hidden" name="action" value="app_ads_txt">
+<label>محتوى app-ads.txt<textarea dir="ltr" name="app_ads_txt" rows="7" maxlength="8192" required spellcheck="false">{{ old('app_ads_txt', $data['app_ads_txt']??'') }}</textarea></label>
+<p>الصيغة: google.com, pub-XXXXXXXXXXXXXXXX, DIRECT, f08c47fec0942fa0. لا تستخدم Google test publisher، ولا تضف شبكة أخرى دون الحصول على سطرها المعتمد منها.</p>
+<button type="submit">تحقق واحفظ app-ads.txt</button></form>
+</section>
 @endif
 @if($module===12&&$admin->role==='owner')
 <section><h2>📲 تجربة إرسال Push لمستخدم محدد</h2>

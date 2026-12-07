@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <title>إدارة اللعبة المرئية · PuzzleQuest</title>
-<link rel="stylesheet" href="{{ asset('admin.css') }}">
+<style>{!! file_get_contents(resource_path('css/admin.css')) !!}</style>
 <link rel="stylesheet" href="{{ asset('visual-studio.css') }}?v={{ filemtime(public_path('visual-studio.css')) }}">
 </head>
 <body class="visual-studio">
