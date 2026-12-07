@@ -19,7 +19,7 @@
 3. Puzzle ZIP: \`level.json\` and \`manifest.json\` in ZIP root; \`master.png\` 960×960; \`{N}_pieces/piece_000.png\`; \`{N}_masks_svg/piece_000.svg\` with reciprocal edge geometry. Validate from source \`Content::validate\`.
 4. \`world_id\` DB ID uses \`green_valley\`, not \`green-valley\`. \`display_code\` e.g. \`1-6\`; \`level_id\` e.g. \`level_006_green_valley\`.
 5. Shared hosting: \`cpanel_fixed_subdomain_v1\`, private backend at \`/home/solscool/puzzlequest_app\`, public web root at \`/home/solscool/public_html/puzzlequest.50sols.com\`. Never deploy PHP private files into public_html or save uploaded puzzle assets into \`puzzlequest_app/public/content\`.
-6. **Installed production baseline verified as Dashboard v1.0.23 on 2026-12-07.** Next live update is a trusted signed ZIP locked 1.0.23 to 1.0.24. Setup ZIP remains for clean installation only; recheck version before deploying.
+6. **Installed production baseline verified as Dashboard v1.0.24 on 2026-12-07.** Next live update is a trusted signed ZIP locked 1.0.24 to 1.0.25. Setup ZIP remains for clean installation only; recheck version before deploying.
 7. Clean setup includes vendor, compiled assets and browser installer; subsequent update ZIPs need Ed25519 trusted signatures, SHA-256, version constraints, backup and recovery plan.
 8. No production server commands required from user. If cPanel requires DB creation or Document Root change, explain that explicitly.
 9. Never commit real .env, keys, MariaDB data dir, DB dumps, user uploads or tokens. Repo is currently PUBLIC and needs a tracked-file security review.
