@@ -160,7 +160,7 @@ jobs:
           folder=pathlib.Path('dist')
           update=folder/'PuzzleQuest-Update-v1.0.23.zip'
           setup=folder/'PuzzleQuest-Setup-v1.0.23.zip'
-          key=VerifyKey(base64.b64decode(os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64'],validate=True))
+          key=VerifyKey(base64.b64decode(os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64'].strip(),validate=True))
           with zipfile.ZipFile(update) as z:
               assert z.testzip() is None
               body=z.read('release.json')
