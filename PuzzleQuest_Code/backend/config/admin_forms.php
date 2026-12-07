@@ -8,14 +8,20 @@ return [
     5=>[$form('تعديل يوم في التقويم','daily_reward',[$f('day','اليوم 1–7','number'),$f('coins','Coins','number'),$f('hints','Hints','number')],'حد الاستلام تاريخ UTC واحد. الغياب يحفظ اليوم التالي.')],
     6=>[$form('حالة حساب اللاعب','player_status',[$f('id','Player ID','number'),$f('status','الحالة','select',['active','suspended'])],'المالك فقط؛ الإيقاف يلغي الجلسات فورًا.')],
     7=>[$form('سعر انتقال المبنى','building_price',[$f('building','المبنى','select',['cottage','windmill']),$f('stage','الحالة الهدف 1–4','number'),$f('price','Coins','number')],'لا انتقال تلقائي بنسبة قطع البازل، ولا مبانٍ إضافية.')],
-    9=>[$form('Banner ? Policy and emergency stop','banner_ads',[
-        $f('enabled','????? ?????? ??? ?????? ???????','select',[['value'=>'0','label'=>'?????'],['value'=>'1','label'=>'?????']]),
-        $f('emergency_stop','????? ???? ??????','select',[['value'=>'1','label'=>'????'],['value'=>'0','label'=>'??? ????']]),
-        $f('policy_approved','?????? ????? ????????? ????????','select',[['value'=>'0','label'=>'??? ??????'],['value'=>'1','label'=>'??????']]),
-        $f('child_directed','????? ????? ????? ???????','select',[['value'=>'1','label'=>'??? ??????'],['value'=>'0','label'=>'??? ????? ????? ??? ?????? ???????']]),
-        $f('android_unit','Android Banner Unit ID (?????? ???????)'),
-        $f('ios_unit','iOS Banner Unit ID (???????)'),
-    ],'?? ?????? ??? ??????? ???? AdMob ?production_live ??????? ????????. ???? ?????? ??????? ??? ????? ?????????.')],
+    9=>[$form('Banner — سياسة العرض والإيقاف الطارئ','banner_ads',[
+        $f('enabled','السماح بعرض البانر بعد اعتماد إعلانات Production','select',[
+            ['value'=>'0','label'=>'إيقاف البانر'],['value'=>'1','label'=>'السماح بالعرض'],
+        ]),
+        $f('emergency_stop','الإيقاف الطارئ للبانر','select',[
+            ['value'=>'1','label'=>'مفعّل — إيقاف فوري'],['value'=>'0','label'=>'غير مفعّل — السماح بالتشغيل'],
+        ]),
+        $f('policy_approved','اعتماد سياسة الإعلانات والخصوصية','select',[
+            ['value'=>'0','label'=>'لم تُعتمد'],['value'=>'1','label'=>'تمت المراجعة والاعتماد'],
+        ]),
+        $f('child_directed','هل التطبيق موجّه للأطفال وفق تصنيفه الحقيقي؟','select',[
+            ['value'=>'1','label'=>'نعم — منع البانر'],['value'=>'0','label'=>'لا — بعد التحقق من تصنيف الجمهور'],
+        ]),
+    ],'هذه إعدادات أمان البانر فقط. عدّل وحدات AdMob من النموذج الرئيسي أعلى الصفحة. حفظ أي تغيير هنا يعطّل production_live حتى إعادة الاعتماد. لا تعطّل حماية الأطفال إلا إذا سمحت سياسات الجمهور بذلك.')],
     10=>[$form('الرد على طلب دعم','support_reply',[$f('id','Ticket UUID'),$f('body','الرد','textarea'),$f('state','الحالة','select',['in_progress','waiting_for_player','resolved','closed'])],'الرد محفوظ في التذكرة ويصدر إشعار Inbox.')],
     11=>[$form('نسخة احتياطية مشفرة','backup',[],'احتفظ بـAPP_KEY الأصلي خارج النسخة. لا يحتوي ZIP التثبيت على مفتاحك.'),$form('التحقق من تحديث','update_verify',[$f('archive','Signed ZIP','file')],'حزم Ed25519 الموثوقة فقط. لا رفع .env أوstorage عبر التحديث.'),$form('تثبيت إصدار متحقق','update_install',[$f('id','Release UUID'),$f('confirm','أوافق على النسخ ووضع الصيانة قبل التحديث','checkbox')],'إذا فشلت Migrations يبقى وضع الصيانة حتى استعادة النسخة؛ لا نفترض أن down migration آمنة.')],
     12=>[$form('مسودة إشعار نظام','campaign',[$f('category','الفئة','select',['system','rewards','achievements','progress','account_security','support','promotion']),$f('ar_title','العنوان العربي'),$f('en_title','English title'),$f('ar_body','الرسالة العربية','textarea'),$f('en_body','English body','textarea'),$f('screen','الوجهة','select',['inbox','reward_claim_context','achievements','worlds_levels','my_account','help_support','missions_events']),$f('world_id','صورة العالم المنشور (اختياري، إلزامي للترويج)','select',[]),$f('wall_time','وقت محلي لكل لاعب؛ اختياري للإرسال الآن','datetime-local'),$f('expires_at','انتهاء الصلاحية UTC','datetime-local'),$f('user_ids','Player IDs بفاصلة؛ اختياري لكل المسجلين')],'الإشعار الترويجي يتطلب موافقة مستقلة من اللاعب وصورة عالم منشور؛ المالك فقط. حد2/24ساعة، صمت22–08، وتأخير6ساعات. قبول Firebase ليس إثبات الاستلام.'),$form('اعتماد وجدولة المسودة','campaign_schedule',[$f('id','Campaign UUID')]),$form('إلغاء الحملة قبل الإرسال','campaign_cancel',[$f('id','Campaign UUID')])],

@@ -97,22 +97,21 @@ final class AdminController extends Controller {
             case 'banner_ads':
                 abort_unless($module===9&&$admin->role==='owner',403);
                 $d=$r->validate([
-                    'enabled'=>'required|boolean','emergency_stop'=>'required|boolean',
-                    'policy_approved'=>'required|boolean','child_directed'=>'required|boolean',
-                    'android_unit'=>'nullable|string|max:80','ios_unit'=>'nullable|string|max:80',
+                    'enabled'=>'required|boolean',
+                    'emergency_stop'=>'required|boolean',
+                    'policy_approved'=>'required|boolean',
+                    'child_directed'=>'required|boolean',
                 ]);
-                foreach(['android_unit','ios_unit'] as $platform){
-                    $value=trim((string)($d[$platform]??''));
-                    if($value!==''&&!preg_match('~^ca-app-pub-3218037275900725/[0-9]{10}$~D',$value))
-                        throw new \RuntimeException('Only PuzzleQuest publisher-approved AdMob units are permitted: '.$platform);
-                }
-                $this->settings->set('banner_ads',[
-                    'enabled'=>(bool)$d['enabled'],'emergency_stop'=>(bool)$d['emergency_stop'],
+                // Ad unit IDs belong to the main typed AdMob form. Preserve
+                // previously stored metadata on each banner safety-policy save.
+                $previous=$this->settings->get('banner_ads',[]);
+                if(!is_array($previous))$previous=[];
+                $this->settings->set('banner_ads',array_replace($previous,[
+                    'enabled'=>(bool)$d['enabled'],
+                    'emergency_stop'=>(bool)$d['emergency_stop'],
                     'policy_approved'=>(bool)$d['policy_approved'],
                     'child_directed'=>(bool)$d['child_directed'],
-                    'android_unit'=>trim((string)($d['android_unit']??'')),
-                    'ios_unit'=>trim((string)($d['ios_unit']??'')),
-                ]);
+                ]));
                 app(AdConfiguration::class)->setProductionLive(false);
                 $subject='banner-policy';
                 $result=['configured'=>true,'publisher_reapproval_required'=>true];
