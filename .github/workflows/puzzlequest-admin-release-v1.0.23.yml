@@ -16,7 +16,7 @@ concurrency:
 jobs:
   validate:
     name: Validate v1.0.23 source, tests and ZIP contract
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'release(puzzlequest): signed v1.0.23 dashboard update' }}
+    if: "${{ github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'release(puzzlequest): signed v1.0.23 dashboard update' }}"
     runs-on: ubuntu-latest
     timeout-minutes: 35
     defaults:
@@ -95,7 +95,7 @@ jobs:
 
   sign-and-package:
     name: Produce trusted signed Update and complete Setup ZIP
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'release(puzzlequest): signed v1.0.23 dashboard update' }}
+    if: "${{ github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'release(puzzlequest): signed v1.0.23 dashboard update' }}"
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 35
