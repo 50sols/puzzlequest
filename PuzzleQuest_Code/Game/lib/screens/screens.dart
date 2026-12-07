@@ -193,7 +193,7 @@ class _ScreenPageState extends State<ScreenPage> {
             constraints: const BoxConstraints(maxWidth: 560),
             child: Column(children: [
               Expanded(child: _homeScreen()),
-              if(_bannerAllowed) AppFooterBanner(
+              if(_bannerAllowed) AppFooterBanner(session:s,
                 key:ValueKey(PuzzleAdPolicy.instance.unit('banner'))),
 
             ]),
@@ -217,7 +217,7 @@ class _ScreenPageState extends State<ScreenPage> {
         ),
         Expanded(child:_body()),
         if(hasBottomNav)_bottomNavigation(),
-        if(_bannerAllowed) AppFooterBanner(
+        if(_bannerAllowed) AppFooterBanner(session:s,
           key:ValueKey(PuzzleAdPolicy.instance.unit('banner'))),
       ]))),
     );

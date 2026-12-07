@@ -2,7 +2,12 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("dev.flutter.flutter-gradle-plugin")
-    id("com.google.gms.google-services")
+    id("com.google.gms.google-services") apply false
+}
+// Firebase remains opt-in and only enabled when its verified configuration is present.
+val googleServicesConfig = file("google-services.json")
+if (googleServicesConfig.isFile) {
+    apply(plugin = "com.google.gms.google-services")
 }
 // Production signing is opt-in. QA and diagnostic APKs retain their existing
 // isolated package IDs and signing behavior.

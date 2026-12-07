@@ -23,7 +23,7 @@ final class AdminController extends Controller {
             case 6:$users=DB::table('users')->select('id','name','email','is_guest','status','visibility','email_verified_at','created_at');if($q)$users->where(fn($w)=>$w->where('email','like','%'.$q.'%')->orWhere('name','like','%'.$q.'%'));$data['records']=$users->orderByDesc('id')->limit(100)->get();if($selected)$data['ledger']=DB::table('ledger')->where('user_id',$selected)->orderByDesc('created_at')->limit(50)->get();break;
             case 7:$data['buildings']=config('puzzlequest.rules.village.buildings');$data['records']=DB::table('player_buildings')->orderByDesc('updated_at')->limit(50)->get();break;
             case 8:$data['missions']=config('puzzlequest.rules.missions');$data['badges']=config('puzzlequest.rules.achievements.entries');$data['records']=DB::table('claims')->where('type','achievement')->orderByDesc('id')->limit(30)->get(['user_id','reference','created_at']);break;
-            case 9:$data['policy']=config('puzzlequest.rules.advertising');$data['ad_configuration']=app(AdConfiguration::class)->get();$data['ad_android_app_id']=AdConfiguration::ANDROID_APP_ID;$data['app_ads_txt']=app(AppAdsTxt::class)->content();$data['records']=DB::table('reward_requests')->orderByDesc('created_at')->limit(50)->get(['id','user_id','type','state','created_at','updated_at']);break;
+            case 9:$data['banner_config']=$this->settings->get('banner_ads',[]);$data['policy']=config('puzzlequest.rules.advertising');$data['ad_configuration']=app(AdConfiguration::class)->get();$data['ad_android_app_id']=AdConfiguration::ANDROID_APP_ID;$data['app_ads_txt']=app(AppAdsTxt::class)->content();$data['records']=DB::table('reward_requests')->orderByDesc('created_at')->limit(50)->get(['id','user_id','type','state','created_at','updated_at']);break;
             case 10:$data['records']=DB::table('support_tickets')->orderByDesc('updated_at')->limit(100)->get(['id','user_id','category','title','state','created_at']);if($selected){$data['ticket']=DB::table('support_tickets')->where('id',$selected)->first();$data['replies']=DB::table('support_replies')->where('ticket_id',$selected)->orderBy('id')->get();}break;
             case 11:$data['records']=DB::table('system_releases')->orderByDesc('created_at')->limit(30)->get(['id','version','state','backup_path','created_at']);$data['version']=app(Updates::class)->version();$data['backups']=collect(Storage::disk('local')->files('backups'))->filter(fn($x)=>str_ends_with($x,'.pqb'))->values();break;
             case 12:$data['records']=DB::table('push_campaigns')->orderByDesc('created_at')->limit(100)->get(['id','category','state','local_wall_time','expires_at','created_at']);$data['deliveries']=DB::table('push_deliveries')->orderByDesc('updated_at')->limit(40)->get(['campaign_id','user_id','timezone','original_due_at','due_at','state','reason']);
@@ -94,6 +94,41 @@ final class AdminController extends Controller {
             case 'daily_reward':abort_unless($module===5,403);$d=$r->validate(['day'=>'required|integer|between:1,7','coins'=>'required|integer|between:0,1000000','hints'=>'required|integer|between:0,100']);$values=$this->settings->get('daily_rewards',config('puzzlequest.rules.daily_reward.days'));$values[$d['day']-1]=$d;$this->settings->set('daily_rewards',$values);break;
             case 'player_status':abort_unless($module===6&&$admin->role==='owner',403);$d=$r->validate(['id'=>'required|integer|exists:users,id','status'=>'required|in:active,suspended']);DB::transaction(function()use($d){$u=DB::table('users')->where('id',$d['id'])->lockForUpdate()->first();if(!in_array($u->status,['active','suspended'],true))throw new \RuntimeException('حالة الحساب لا تسمح بالتعديل.');DB::table('users')->where('id',$d['id'])->update(['status'=>$d['status'],'updated_at'=>now()]);if($d['status']==='suspended'){DB::table('api_tokens')->where('user_id',$d['id'])->delete();DB::table('push_devices')->where('user_id',$d['id'])->update(['active'=>false]);}});$subject=(string)$d['id'];break;
             case 'building_price':abort_unless($module===7,403);$d=$r->validate(['building'=>'required|in:cottage,windmill','stage'=>'required|integer|between:1,4','price'=>'required|integer|between:1,1000000']);$values=$this->settings->get('building_prices',[]);$values[$d['building'].':'.$d['stage']]=$d['price'];$this->settings->set('building_prices',$values);$subject=$d['building'];break;
+            case 'banner_ads':
+                abort_unless($module===9&&$admin->role==='owner',403);
+                $d=$r->validate([
+                    'enabled'=>'required|boolean','emergency_stop'=>'required|boolean',
+                    'policy_approved'=>'required|boolean','child_directed'=>'required|boolean',
+                    'android_unit'=>'nullable|string|max:80','ios_unit'=>'nullable|string|max:80',
+                ]);
+                foreach(['android_unit','ios_unit'] as $platform){
+                    $value=trim((string)($d[$platform]??''));
+                    if($value!==''&&!preg_match('~^ca-app-pub-3218037275900725/[0-9]{10}$~D',$value))
+                        throw new \RuntimeException('Only PuzzleQuest publisher-approved AdMob units are permitted: '.$platform);
+                }
+                $this->settings->set('banner_ads',[
+                    'enabled'=>(bool)$d['enabled'],'emergency_stop'=>(bool)$d['emergency_stop'],
+                    'policy_approved'=>(bool)$d['policy_approved'],
+                    'child_directed'=>(bool)$d['child_directed'],
+                    'android_unit'=>trim((string)($d['android_unit']??'')),
+                    'ios_unit'=>trim((string)($d['ios_unit']??'')),
+                ]);
+                app(AdConfiguration::class)->setProductionLive(false);
+                $subject='banner-policy';
+                $result=['configured'=>true,'publisher_reapproval_required'=>true];
+                break;
+            case 'ad_live':
+                abort_unless($module===9&&$admin->role==='owner',403);
+                $d=$r->validate(['live'=>'required|boolean','confirm'=>'accepted']);
+                $turnOn=(bool)$d['live'];
+                if($turnOn){
+                    if($r->input('privacy_confirmed')!=='1'||$r->input('ssv_confirmed')!=='1')
+                        throw new \RuntimeException('Publisher approval requires verified privacy consent and Google AdMob SSV acceptance.');
+                }
+                $state=app(AdConfiguration::class)->setProductionLive($turnOn);
+                $subject='paid-ads-production';
+                $result=['production_live'=>$state['production_live']];
+                break;
             case 'ad_policy':abort_unless($module===9&&$admin->role==='owner',403);
                 $rules=[
                     'banner_enabled'=>'sometimes|boolean','interstitial_enabled'=>'sometimes|boolean','rewarded_enabled'=>'sometimes|boolean',
