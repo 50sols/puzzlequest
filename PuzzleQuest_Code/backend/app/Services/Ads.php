@@ -14,7 +14,7 @@ final class Ads {
         },3);
     }
     public function request(int $uid,string $attempt,string $type,string $platform='android'): array {
-        if(!in_array($type,['hint','full_image','bonus_coins'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);$units=config('puzzlequest.ad_units');$configured=$this->adConfig->unit($platform,'rewarded');if($configured){if(!$settings['production_live'])Json::fail('paid_ads_not_approved',503);$units=[$configured];}if(!$units)Json::fail('admob_not_configured',503);
+        if(!in_array($type,['hint','full_image','bonus_coins'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);if(!$settings['production_live'])Json::fail('paid_ads_not_approved',503);$configured=$this->adConfig->unit($platform,'rewarded');if(!$configured)Json::fail('admob_not_configured',503);$units=[$configured];
         $a=$this->game->owned($uid,$attempt);
         if($a->offline||($type==='bonus_coins'?$a->state!=='completed':!in_array($a->state,['playing','paused'],true)))Json::fail('attempt_not_eligible',409);
         if($type==='bonus_coins'){
@@ -78,6 +78,7 @@ final class Ads {
     public function interstitial(int $uid,string $attempt): array {
         $a=$this->game->owned($uid,$attempt);$s=DB::table('ad_sessions')->where('user_id',$uid)->lockForUpdate()->first();
         $policy=$this->adConfig->get();
+        if(!$policy['production_live'] || !$this->adConfig->unit('android','interstitial'))return ['eligible'=>false,'reason'=>'paid_ads_not_approved'];
         $history=DB::table('interstitial_authorizations')->where('user_id',$uid);
         $last=$s?($s->last_interstitial_at?CarbonImmutable::parse($s->last_interstitial_at):null):null;
         $finishedSince=$last?DB::table('attempts')->where('user_id',$uid)->where('state','completed')->where('completed_at','>',$last)->count():($s?($s->completions):0);

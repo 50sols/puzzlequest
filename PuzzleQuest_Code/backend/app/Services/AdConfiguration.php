@@ -61,9 +61,34 @@ final class AdConfiguration {
         $this->settings->set('ad_monetization',$c);
         return $c;
     }
+    /**
+     * Independent owner go-live switch. Saving any changed ad settings
+     * disables serving until the publisher reviews the new unit IDs again.
+     * This switch is invoked only by the owner-only, reauthenticated admin form.
+     */
+    public function setProductionLive(bool $enabled): array {
+        $c=$this->get();
+        if($enabled){
+            if(!$this->settings->get('legal_approved',false))
+                throw new \RuntimeException('Approve and publish the legal/privacy policy before enabling paid ads.');
+            $missing=[];$active=0;
+            foreach(['banner','interstitial','rewarded'] as $format){
+                if(empty($c[$format.'_enabled']))continue;
+                $active++;
+                $unit=$c['units']['android_'.$format]??'';
+                if(!is_string($unit)||!preg_match('~^ca-app-pub-3218037275900725/[0-9]{10}$~D',$unit))
+                    $missing[]='android_'.$format;
+            }
+            if($active===0)throw new \RuntimeException('Enable at least one real Android advertising format.');
+            if($missing)throw new \RuntimeException('Missing or invalid production AdMob units: '.implode(', ',$missing));
+        }
+        $c['production_live']=$enabled;
+        $this->settings->set('ad_monetization',$c);
+        return $c;
+    }
     public function unit(string $platform,string $format): ?string {
         $c=$this->get();
         $unit=$c['units'][$platform.'_'.$format]??null;
-        return is_string($unit)&&$unit!==''?$unit:null;
+        return is_string($unit)&&preg_match('~^ca-app-pub-3218037275900725/[0-9]{10}$~D',$unit)?$unit:null;
     }
 }

@@ -328,7 +328,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       if(_bundledLevels.isNotEmpty)_useBundledLevels();
     }finally{_startupStep(1);ready=true;notifyListeners();}
     unawaited(syncStoredNotificationChoice());
-    unawaited(PuzzleAdPolicy.instance.refresh(api));
+    unawaited(PuzzleAdPolicy.instance.ensurePrivacyConsent().then((_) => PuzzleAdPolicy.instance.refresh(api)));
   }
 
   Future<void> startOfflinePractice() async {
@@ -391,7 +391,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     if(!offline)await _flushPendingAvatar();
     unawaited(syncStoredNotificationChoice());
-    unawaited(PuzzleAdPolicy.instance.refresh(api));
+    unawaited(PuzzleAdPolicy.instance.ensurePrivacyConsent().then((_) => PuzzleAdPolicy.instance.refresh(api)));
   }
   Map<String,dynamic> get device => {'device_name':'PuzzleQuest Mobile',
     'platform': defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android'};
