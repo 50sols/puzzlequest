@@ -103,19 +103,22 @@ def build(output: Path, from_version: str | None = None) -> Path:
     # Source images are tracked via Git LFS only under Game/assets. Build
     # signed public payloads from the same checked-out commit, without copying
     # 349 binary duplicates into the repository.
-    art_files, art_manifest = collect_bundled_art()
-    art_files["payload/" + MANIFEST] = art_manifest
-    for destination, content in sorted(art_files.items()):
-        if destination.startswith("payload/"):
-            bundle_name = destination
-            logical_name = destination[len("payload/"):]
-        else:
-            bundle_name = "payload/" + destination
-            logical_name = destination
-        if logical_name in checksums:
-            raise ValueError(f"Conflicting release payload: {logical_name}")
-        names[bundle_name] = content
-        checksums[logical_name] = hashlib.sha256(content).hexdigest()
+    include_bundled_art = spec.get("include_bundled_art", True)
+    art_files = {}
+    if include_bundled_art:
+        art_files, art_manifest = collect_bundled_art()
+        art_files["payload/" + MANIFEST] = art_manifest
+        for destination, content in sorted(art_files.items()):
+            if destination.startswith("payload/"):
+                bundle_name = destination
+                logical_name = destination[len("payload/"):]
+            else:
+                bundle_name = "payload/" + destination
+                logical_name = destination
+            if logical_name in checksums:
+                raise ValueError(f"Conflicting release payload: {logical_name}")
+            names[bundle_name] = content
+            checksums[logical_name] = hashlib.sha256(content).hexdigest()
 
     notes_path = ROOT / "release" / ("RELEASE_NOTES_" + new
         + ("_FROM_" + old if old != spec["from_version"] else "") + ".md")
@@ -129,8 +132,8 @@ def build(output: Path, from_version: str | None = None) -> Path:
         "min_supported_version": old,
         "php_min": spec["php_min"],
         "git_sha": git_sha,
-        "dependencies": {"composer": "unchanged", "frontend_assets": "updated",
-                         "flutter_bundled_art": len(art_files)-1},
+        "dependencies": {"composer": "unchanged", "frontend_assets": "updated" if include_bundled_art else "unchanged",
+                         "flutter_bundled_art": max(0, len(art_files)-1)},
         "migrations": [],
         "release_notes": notes,
         "files": checksums,

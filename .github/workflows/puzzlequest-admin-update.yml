@@ -1,10 +1,7 @@
-name: PuzzleQuest | Signed Admin ZIP Update
+name: PuzzleQuest | Legacy v1.0.22 Signed Update
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - fix/level-content-download-cpanel-20261126
 
 permissions:
   contents: read
