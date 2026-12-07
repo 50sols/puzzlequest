@@ -44,7 +44,9 @@ check('java17_compilerOptions','compilerOptions' in app and 'JVM_17' in app and
 check('resource_shrink_compatible','isShrinkResources = false' in app and 'isMinifyEnabled = false' in app)
 pub=(ROOT/'pubspec.yaml').read_text()
 check('share_plus_13_3_1','share_plus: ^13.3.1' in pub)
-check('game_version','version: 1.2.0+5' in pub)
+published_version=re.search(r'(?m)^version:\s*(\d+\.\d+\.\d+\+\d+)\s*$',pub)
+check('game_version',published_version is not None and
+      tuple(map(int,published_version.group(1).split('+')[0].split('.'))) >= (1,2,0))
 check('artwork_assets_declared','assets/ui/buttons/' in pub)
 check('production_api', 'https://puzzlequest.50sols.com/api/v1/' in
       (ROOT/'lib/core/api.dart').read_text())
@@ -59,7 +61,7 @@ for lv in level_cat['levels']:
         ok=len(manifest.get('pieces',[]))==pieces and all((man.parent/x['image_path']).is_file() for x in manifest['pieces'])
     else:ok=False
     check('manifest_'+str(lv['display_code']),ok, str(pieces)+' pieces')
-result={'kind':'STATIC_SOURCE_ASSET_CHECK_ONLY','version':'1.2.0+5',
+result={'kind':'STATIC_SOURCE_ASSET_CHECK_ONLY','version':published_version.group(1) if published_version else 'invalid',
         'passed':all(x['passed'] for x in checks),'checks':checks,
         'limitations':['No Dart SDK / Flutter analyze or tests executed here',
                        'No Android/iOS build executed here',

@@ -48,3 +48,13 @@
 - تحديثات ZIP تتطلب توقيعًا رقميًا موثوقًا و`deployment_layout=cpanel_fixed_subdomain_v1`، ولا يجوز استخدام Setup ZIP كتحديث لنظام مثبت.
 - ملفات Laravel الخاصة وأسرار `.env` خارج Document Root. لا تضع أي مفتاح أو قاعدة بيانات داخل مجلد الويب.
 - ملفات cPanel للموقع الرئيسي تبقى بدون تعديل. المجلد الخاص بالدومين الفرعي وحده يتلقى أصول الواجهة.
+
+
+## إصلاح CSS وapp-ads.txt للوحة الإدارة على LiteSpeed
+
+- عند ظهور صفحات الإدارة بلا تنسيق، افحص `https://puzzlequest.50sols.com/admin.css`. سُجل رد HTTP 403 من LiteSpeed رغم عمل `/install/wizard.css` (200). صفحات الإدارة الآن تُضمّن CSS المعتمد من `puzzlequest_app/resources/css/admin.css` داخليًا دون الاعتماد على استجابة الملف المحجوب في Web Root.
+- مسار `GET /app-ads.txt` عام ويُقدَّم من Laravel بنوع `text/plain` وHTTP 200، مع سطر Google الأولي المشتق من `AdConfiguration::ANDROID_APP_ID` (Publisher ID: `pub-3218037275900725`). ليست هناك حاجة لملف فعلي في Document Root؛ لا تضع ملفًا ثابتًا قد تحجبه الاستضافة وتمنع وصول الطلب إلى Laravel.
+- لتغيير السطور افتح `/admin/module/9` بحساب `owner` مع إعادة مصادقة حديثة، واستخدم مربع `app-ads.txt`. السطور الإضافية يجب أن تصدر من مزود الإعلان المعتمد. تُحفظ القيمة في settings الحالية دون Migration أو تعديل `.env`.
+- اختبار القبول على الاستضافة بعد تطبيق **تحديث موقّع وآمن**: يجب أن تفتح `/admin/module/2` بتنسيق كامل؛ يجب أن يعطي `/app-ads.txt` استجابة `200 text/plain` بسطر AdMob الحقيقي، دون صفحة Login أو 403؛ ويجب أن تظل `/admin/visual-studio` و`/admin/visual-studio/bulk` تعملان.
+- تحقق من Developer website في صفحة التطبيق على Google Play: إذا كان يشير إلى `50sols.com` لا إلى `puzzlequest.50sols.com` فستحتاج إلى نشر نفس السطور على النطاق الذي يتحقق منه زاحف AdMob. نجاح HTTP لا يساوي نجاح AdMob verification.
+- لم يُنفّذ نشر أو إصلاح مباشر على خادم cPanel بمجرد دمج هذا التغيير في GitHub. لا تتجاوز النسخ الاحتياطي والتوقيع والتحقق من الإصدار في تحديثات لوحة الإدارة.

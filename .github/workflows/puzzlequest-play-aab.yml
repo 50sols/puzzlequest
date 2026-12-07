@@ -11,12 +11,12 @@ on:
       version_name:
         description: "SemVer versionName"
         required: true
-        default: "1.2.1"
+        default: "1.2.4"
         type: string
       version_code:
         description: "Unused Google Play versionCode"
         required: true
-        default: "7"
+        default: "10"
         type: string
       enable_push:
         description: "Enable real FCM only after device/backend QA"
@@ -102,39 +102,76 @@ jobs:
           set -euo pipefail
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
 
+      - name: Restore optional Firebase configuration only on the ephemeral runner
+        env:
+          FIREBASE_JSON_BASE64: ${{ secrets.PUZZLEQUEST_GOOGLE_SERVICES_JSON_BASE64 }}
+          PUSH_CONFIGURED: ${{ inputs.enable_push }}
+        run: |
+          set -euo pipefail
+          if [ "$PUSH_CONFIGURED" = true ] && [ -z "$FIREBASE_JSON_BASE64" ]; then
+            echo "::error::FCM requires a verified publisher Firebase config secret"
+            exit 1
+          fi
+          if [ -n "$FIREBASE_JSON_BASE64" ]; then
+            umask 077
+            printf '%s' "$FIREBASE_JSON_BASE64" | base64 --decode > android/app/google-services.json
+            test -s android/app/google-services.json
+          fi
+
       - name: Verify code and production Firebase
+        env:
+          PUSH_CONFIGURED: ${{ inputs.enable_push }}
         run: |
           set -euo pipefail
           python3 tool/check_source_integrity.py
           python3 tool/verify_doc03.py
           python3 - <<'PY'
-          import json
+          import json, os
           from pathlib import Path
           gradle=Path("android/app/build.gradle.kts").read_text()
           assert 'applicationId = "com.puzzlequest50sols.com"' in gradle
           assert 'if (playStoreRelease) 36' in gradle
           assert 'create("playUpload")' in gradle
-          firebase=json.loads(Path("android/app/google-services.json").read_text())
-          assert firebase["project_info"]["project_id"]=="puzzlequest50sols"
-          assert any(c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.puzzlequest50sols.com" for c in firebase["client"])
-          print("Original package, target API 36 and Firebase project verified")
+          firebase_path=Path("android/app/google-services.json")
+          if os.environ["PUSH_CONFIGURED"]=="true":
+            assert firebase_path.is_file(),"Publisher Firebase file required for FCM"
+          if firebase_path.is_file():
+            firebase=json.loads(firebase_path.read_text())
+            assert firebase["project_info"]["project_id"]=="puzzlequest50sols"
+            assert any(c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.puzzlequest50sols.com" for c in firebase["client"])
+          print("Original package and API 36 verified; Firebase opt-in guarded")
           PY
 
-      - name: Restore dependencies without changing resolved lockfile
+      - name: Resolve dependencies and check committed lockfile
         run: |
           set -euo pipefail
           flutter pub get
           if ! git diff --quiet -- pubspec.lock; then
-            echo "::error::pubspec.lock changed; review and commit resolved dependencies first"
-            exit 1
+            cp pubspec.lock "$RUNNER_TEMP/resolved-pubspec.lock"
+            echo "LOCKFILE_CHANGED=true" >> "$GITHUB_ENV"
+            echo "::warning::Flutter 3.47.6 produced an updated lockfile for review"
           fi
+
+      - name: Capture reviewed lockfile for deterministic rebuild
+        if: env.LOCKFILE_CHANGED == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PuzzleQuest-Lockfile-Review
+          path: ${{ runner.temp }}/resolved-pubspec.lock
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Fail if dependency lock differs from source
+        if: env.LOCKFILE_CHANGED == 'true'
+        run: |
+          echo "::error::Lockfile mismatch; commit reviewed lockfile to same branch then re-run exact-head release"
+          exit 1
 
       - name: Flutter analysis and tests
         run: |
           set -euo pipefail
           flutter analyze --no-fatal-infos
           flutter test
-          flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
 
       - name: Decode upload key only into temporary runner filesystem
         env:

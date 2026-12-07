@@ -1,0 +1,157 @@
+name: PuzzleQuest | Main Convergence CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - main
+      - integration/puzzlequest-all-branches-ads-20261207
+
+permissions:
+  contents: read
+
+concurrency:
+  group: puzzlequest-convergence
+  cancel-in-progress: false
+
+jobs:
+  laravel:
+    name: Laravel API, AdMob policy and ZIP manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: PuzzleQuest_Code/backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download real Git LFS bulk import test fixture
+        working-directory: .
+        run: |
+          git lfs install --local
+          git lfs pull --include="PuzzleQuest_Code/backend/public/content/green_valley_house_001/14b7da7ba829cffc58b2/**" --exclude=""
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('PuzzleQuest_Code/backend/public/content/green_valley_house_001/14b7da7ba829cffc58b2/master.png')
+          assert p.read_bytes().startswith(bytes.fromhex('89504e470d0a1a0a'))
+          PY
+
+      - name: Setup production-compatible PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: composer:v2
+          extensions: mbstring, curl, dom, openssl, fileinfo, pdo_mysql, pdo_sqlite, sqlite3, sodium, gd, zip
+
+      - name: Install composer dependencies and audit lockfile
+        run: |
+          composer validate --no-check-publish
+          composer install --prefer-dist --no-interaction --no-progress
+          composer audit --locked --no-interaction
+
+      - name: Laravel tests and PHP syntax
+        run: |
+          php -l app/Http/Controllers/AdConfigController.php
+          php -l app/Http/Controllers/AdminController.php
+          php -l app/Services/AdConfiguration.php
+          php -l config/admin_forms.php
+          php -l config/puzzlequest.php
+          php -l routes/api.php
+          php artisan test
+
+      - name: Confirm v1.0.24 source and safe update file list
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          spec=json.loads(Path('release/update-files.json').read_text())
+          assert spec['from_version']=='1.0.23'
+          assert spec['version']=='1.0.24'
+          assert not spec['include_bundled_art']
+          assert len(spec['files'])==8
+          assert not any(f.startswith(('storage/','database/migrations/','.env')) for f in spec['files'])
+          assert Path('VERSION').read_text().strip()=='1.0.24'
+          assert "'version' => '1.0.24'" in Path('config/puzzlequest.php').read_text()
+          PY
+
+      - name: Validate signed Update ZIP format using ephemeral key
+        run: |
+          python3 -m pip install --disable-pip-version-check pynacl==1.5.0
+          python3 - <<'PY'
+          import base64,hashlib,json,os,pathlib,subprocess,sys,tempfile,zipfile
+          from nacl.signing import SigningKey
+          key=SigningKey.generate()
+          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.24-ci-') as d:
+              env=os.environ.copy()
+              env['PUZZLEQUEST_UPDATE_SIGNING_KEY_B64']=base64.b64encode(bytes(key)).decode()
+              env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']=base64.b64encode(bytes(key.verify_key)).decode()
+              subprocess.run([sys.executable,'tools_build_cpanel_update.py','--out',d],check=True,env=env)
+              p=pathlib.Path(d)/'PuzzleQuest-Update-v1.0.24.zip'
+              with zipfile.ZipFile(p) as z:
+                  assert z.testzip() is None
+                  payload=z.read('release.json')
+                  key.verify_key.verify(payload,base64.b64decode(z.read('release.sig').strip(),validate=True))
+                  m=json.loads(payload)
+                  assert m['from_version']=='1.0.23' and m['version']=='1.0.24'
+                  assert m['git_sha']==env['GITHUB_SHA']
+                  assert len(m['files'])==8 and m['migrations']==[]
+                  for f,digest in m['files'].items():
+                      assert hashlib.sha256(z.read('payload/'+f)).hexdigest()==digest
+              subprocess.run(['sha256sum','-c','SHA256SUMS.txt'],cwd=d,check=True)
+          print('Ephemeral signature verified; no test ZIP published')
+          PY
+
+  flutter:
+    name: Flutter 1.2.4+10 regressions, ads and game assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: PuzzleQuest_Code/Game
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Hydrate authentic app assets and icons
+        working-directory: .
+        run: |
+          git lfs install --local
+          git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/Game/android/app/src/main/res/**" --exclude=""
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('PuzzleQuest_Code/Game/assets/ui/buttons/primary_normal.png')
+          assert p.read_bytes().startswith(bytes.fromhex('89504e470d0a1a0a'))
+          PY
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.6'
+
+      - name: Verify source and lockfile
+        run: |
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          grep -q '^version: 1.2.4+10$' pubspec.yaml
+          grep -q 'pub-3218037275900725' android/app/build.gradle.kts
+
+      - name: Flutter analysis
+        run: flutter analyze --no-fatal-infos
+
+      - name: Flutter test suite
+        run: flutter test
+
+      - name: Additional signed-build mode checks
+        run: |
+          flutter test --dart-define=ADS_TEST_MODE=false --dart-define=ADMOB_CONFIGURED=true test/ad_production_policy_test.dart
+          flutter test test/banner_config_test.dart

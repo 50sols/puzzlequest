@@ -1,0 +1,156 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:puzzlequest_game/core/api.dart';
+import 'package:puzzlequest_game/core/models.dart';
+import 'package:puzzlequest_game/core/offline_journal.dart';
+import 'package:puzzlequest_game/core/session.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+        const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+        (call) async => null);
+  });
+
+  test('network return refreshes player, missions and daily rewards without restart',
+      () async {
+    var online=false;
+    final seen=<String>[];
+    final api=ApiClient(client:MockClient((request) async {
+      seen.add(request.url.path);
+      if(!online)throw const SocketException('offline');
+      final path=request.url.path;
+      if(path.endsWith('/me')){
+        return http.Response(jsonEncode({'id':7,'name':'Puzzle Player',
+          'wallet':{'coins':100},'stars':3}),200);
+      }
+      if(path.endsWith('/missions')){
+        return http.Response(jsonEncode({'missions':[{'id':'daily_complete',
+          'name':{'en':'Finish a Puzzle'},'progress':1,'target':1,
+          'eligible':true,'claimed':false,'reward_coins':50}],'events':[]}),200);
+      }
+      if(path.endsWith('/rewards/daily')){
+        return http.Response(jsonEncode({'next_day':2,'claimed_today':false,
+          'calendar':List.generate(7,(day)=>{'coins':(day+1)*25,'hints':0})}),200);
+      }
+      if(path.endsWith('/catalog')){
+        // A damaged catalog cannot hold back other independent pages.
+        return http.Response('{}',200);
+      }
+      return http.Response('{}',200);
+    }))..token='review-token';
+    final session=PuzzleSession(client:api)..offline=true;
+    try{
+      expect(await session.recoverOnline(),false);
+      expect(session.offline,true);
+      online=true;
+      expect(await session.recoverOnline(),true);
+      expect(session.offline,false);
+      expect(session.recoveryEpoch,1);
+      expect(session.player['name'],'Puzzle Player');
+      expect(arr(session.cached('missions')['missions']).length,1);
+      expect(arr(session.cached('rewards/daily')['calendar']).length,7);
+      expect(seen,contains('/api/v1/missions'));
+      expect(seen,contains('/api/v1/rewards/daily'));
+    }finally{session.dispose();}
+  });
+
+  test('pending server-owned placement replays once using stored event IDs', () async {
+    const attemptId='17bd6e38-7184-4b49-982e-2204490ff409';
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setString('pq.active_attempt.level_001',attemptId);
+    final journal=PlacementJournal(attemptId);
+    await journal.add(const PuzzlePieceSpec(
+      id:'piece_000',imagePath:'16_pieces/piece_000.png',
+      target:[0,0,240,240],anchor:[0,0]));
+    final originalEventId=journal.events.single['event_id'];
+    var sends=0;
+    final api=ApiClient(client:MockClient((request) async {
+      final path=request.url.path;
+      if(path.endsWith('/me')){
+        return http.Response(jsonEncode({'id':5,'name':'Player','wallet':{'coins':10}}),200);
+      }
+      if(path.endsWith('/attempts/$attemptId') && request.method=='GET'){
+        return http.Response(jsonEncode({'id':attemptId,'state':'playing'}),200);
+      }
+      if(path.endsWith('/attempts/$attemptId/events')){
+        sends++;
+        final payload=jsonDecode(request.body) as Map<String,dynamic>;
+        final event=(payload['events'] as List).single as Map<String,dynamic>;
+        expect(event['event_id'],originalEventId);
+        expect(request.headers['Idempotency-Key'],isNotEmpty);
+        return http.Response(jsonEncode({
+          'state':'completed','placed_piece_ids':['piece_000']}),200);
+      }
+      return http.Response('{}',200);
+    }))..token='review-token';
+    final session=PuzzleSession(client:api)..offline=true;
+    try{
+      expect(await session.recoverOnline(),true);
+      expect(sends,1);
+      expect(prefs.containsKey('pq.active_attempt.level_001'),false);
+      expect(prefs.containsKey('pq.attempt.$attemptId'),false);
+      expect(session.recoveryEpoch,1);
+      expect(await session.recoverOnline(),true);
+      expect(sends,1,reason:'confirmed journal must not replay again');
+    }finally{session.dispose();}
+  });
+
+  test('offline practice never posts fictitious progress on reconnect', () async {
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setString('pq.practice_attempt.level_001','practice_level_001');
+    await (PlacementJournal('practice_level_001')).persist();
+    final calls=<String>[];
+    final api=ApiClient(client:MockClient((request) async {
+      calls.add(request.url.path);
+      if(request.url.path.endsWith('/me')){
+        return http.Response(jsonEncode({'id':3,'name':'Player'}),200);
+      }
+      return http.Response('{}',200);
+    }))..token='review-token';
+    final session=PuzzleSession(client:api)..offline=true;
+    try{
+      expect(await session.recoverOnline(),true);
+      expect(calls.where((path)=>path.contains('/attempts/')),isEmpty);
+      expect(prefs.containsKey('pq.practice_attempt.level_001'),true);
+    }finally{session.dispose();}
+  });
+  testWidgets('foreground reconnect timer recovers without closing the app',
+      (tester) async {
+    var online=false;
+    var tries=0;
+    final api=ApiClient(client:MockClient((request) async {
+      if(request.url.path.endsWith('/me')){
+        tries++;
+        if(!online)throw const SocketException('offline');
+        return http.Response(jsonEncode({'id':9,'name':'Recovered Player'}),200);
+      }
+      return http.Response('{}',200);
+    }))..token='review-token';
+    final session=PuzzleSession(client:api)..offline=true;
+    try {
+      session.startRecoveryMonitor();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds:100));
+      expect(tries,greaterThanOrEqualTo(1));
+      online=true;
+      // The scheduled probe is independent of screen navigation or restart.
+      await tester.pump(const Duration(seconds:11));
+      await tester.pump(const Duration(milliseconds:100));
+      expect(session.offline,false);
+      expect(session.player['name'],'Recovered Player');
+      expect(session.recoveryEpoch,greaterThanOrEqualTo(1));
+    } finally {
+      session.dispose();
+    }
+  });
+
+}

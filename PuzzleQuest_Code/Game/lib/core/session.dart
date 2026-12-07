@@ -1,25 +1,255 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/widgets.dart';
+import 'offline_journal.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api.dart';
 import 'models.dart';
 import 'push_service.dart';
+import 'ad_policy.dart';
+import 'world_downloads.dart';
+import 'studio_artwork.dart';
 
-class PuzzleSession extends ChangeNotifier {
+class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   PuzzleSession({ApiClient? client}) : api = client ?? ApiClient();
   final ApiClient api;
+  final WorldContentDownloads worldDownloads=WorldContentDownloads();
+  final StudioArtworkStore _artworkPrefetch=StudioArtworkStore();
+  Future<void>? _artPrefetchJob;
+  String? _artPrefetchCatalogKey;
   PushService? _pushService;
+  /// Not an OS permission flag: records the last FCM registration outcome.
+  String get pushRegistrationState => !PushService.enabledInBuild
+      ? 'build_not_configured'
+      : (_pushService?.registrationState ?? 'not_requested');
   final _secure = const FlutterSecureStorage();
   static const String tokenKey = 'puzzlequest.v1.token';
-  bool ready = false, busy = false, offline = false, arabic = true;
+  bool ready = false, busy = false, offline = false, offlineGuest = false, arabic = true;
+  /// The splash reports REAL initialization milestones and stops at 100%
+  /// only when the online/offline startup outcome is fully settled.
+  double startupProgress = 0;
+  void _startupStep(double fraction) {
+    startupProgress=fraction.clamp(0.0,1.0).toDouble();
+    notifyListeners();
+  }
+  /// Null: checking, true: API reachable, false: unreachable. Never used for rewards.
+  bool? serverReachable;
+  Timer? _statusTimer;
+  bool _statusChecking=false;
+  Future<void> checkServerStatus() async {
+    if(_statusChecking)return;
+    _statusChecking=true;
+    try {
+      final result=await api.get('status').timeout(const Duration(seconds:6));
+      serverReachable=result['service']=='PuzzleQuest';
+    } catch (_) { serverReachable=false; }
+    finally { _statusChecking=false; notifyListeners(); }
+  }
+
   bool reduceMotion = false, soundEnabled = true, hapticsEnabled = true;
   String? status;
   Map<String,dynamic> player = {}, daily = {}, catalogData = {};
+  /// Selected world affects only published artwork, not gameplay eligibility.
+  String selectedWorldId = 'green_valley';
+  int catalogEpoch = 0;
+  String? selectedVillageId;
+  List<Map<String,dynamic>> get publishedVillages {
+    final docs=arr(catalogData['studio_content']).map(obj)
+      .where((d)=>d['kind']=='village_scene' && d['id'] is String).toList();
+    docs.sort((a,b)=>number(a['position']).compareTo(number(b['position'])));
+    return docs;
+  }
+  /// Never project one world's buildings or restoration zones onto another.
+  /// Scenes predating world_id are retained only as Green Valley content.
+  List<Map<String,dynamic>> villagesForWorld(String worldId) =>
+      publishedVillages.where((scene) =>
+        scene['world_id']==worldId ||
+        (scene['world_id']==null && worldId=='green_valley')).toList();
+
+  Map<String,dynamic> get publishedStudioAssets => obj(catalogData['studio_assets']);
+
+  Future<void> chooseWorld(String worldId) async {
+    if(worldId==selectedWorldId)return;
+    final allowed=worlds.map(obj).any((world) =>
+      world['id']==worldId && world['published']==true);
+    if(!allowed && !(worldId=='green_valley' && worlds.isEmpty))return;
+    selectedWorldId=worldId;
+    selectedVillageId=null;
+    notifyListeners();
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setString('puzzlequest.selected_world',worldId);
+    await prefs.remove('puzzlequest.selected_village');
+  }
+
+  Future<void> chooseVillage(String id) async {
+    if(!villagesForWorld(selectedWorldId).any((v)=>v['id']==id))return;
+    selectedVillageId=id;
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setString('puzzlequest.selected_village',id);
+    notifyListeners();
+  }
+
   List<LevelSpec> levels = const [];
   List<dynamic> worlds = const [];
+  List<LevelSpec> _bundledLevels = const [];
   String? previousGuestToken;
   final Map<String, dynamic> _cache = {};
+  // Cached server data is display-only. It must never authorize an offline claim.
+  final Set<String> _staleResponses = {};
+  Timer? _recoveryTimer;
+  bool _watchingRecovery=false, _foreground=true, _recovering=false;
+  bool reauthenticationRequired=false;
+  int recoveryEpoch=0;
+  final Set<String> _activeGameplayAttempts={};
+  int _mountedGameplayScreens=0;
+  void enterGameplay()=>_mountedGameplayScreens++;
+  void leaveGameplay(){if(_mountedGameplayScreens>0)_mountedGameplayScreens--;}
+
+  void registerGameplayAttempt(String id)=>_activeGameplayAttempts.add(id);
+  void unregisterGameplayAttempt(String id)=>_activeGameplayAttempts.remove(id);
+
+  /// Retry real API health, not just Wi-Fi availability. No new native plugin.
+  /// Only authenticated, foreground sessions are polled.
+  void startRecoveryMonitor() {
+    if(_watchingRecovery)return;
+    _watchingRecovery=true;
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(checkServerStatus());
+    _statusTimer=Timer.periodic(const Duration(seconds:12),(_){
+      if(_foreground)unawaited(checkServerStatus());
+    });
+    _recoveryTimer=Timer.periodic(const Duration(seconds:10),(_){
+      if(_foreground && authenticated && !reauthenticationRequired &&
+          (offline || _staleResponses.isNotEmpty)){
+        unawaited(recoverOnline());
+      }
+    });
+    // Also reconcile saved journals when the application starts online.
+    if(authenticated && !reauthenticationRequired)unawaited(recoverOnline());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    _foreground=state==AppLifecycleState.resumed;
+    if(_foreground)unawaited(checkServerStatus());
+    if(_foreground && authenticated && !reauthenticationRequired){
+      unawaited(recoverOnline());
+      // Reconcile a permission changed from Android/iOS system Settings.
+      unawaited(syncStoredNotificationChoice());
+    }
+  }
+
+  /// Only the server can validate attempts, balances and claimed rewards.
+  /// Never sync local practice journals, nor race the mounted gameplay widget.
+  Future<bool> _reconcileStoredAttempts(String bearer) async {
+    // The mounted level owns its journal, including while art is loading.
+    if(_mountedGameplayScreens>0)return false;
+    var changed=false;
+    final prefs=await SharedPreferences.getInstance();
+    for(final key in prefs.getKeys().where((k)=>k.startsWith('pq.active_attempt.'))){
+      if(api.token!=bearer)return changed;
+      final attemptId=prefs.getString(key);
+      if(attemptId==null || attemptId.isEmpty ||
+          _activeGameplayAttempts.contains(attemptId))continue;
+      final journal=await PlacementJournal.restore(attemptId);
+      if(journal.offlineTicket || prefs.containsKey('pq.attempt_snapshot.$attemptId')){
+        // Ticket replay requires active level geometry and ticket expiration
+        // checks; the game will retry it when the level screen is mounted.
+        continue;
+      }
+      try {
+        final live=await api.get('attempts/$attemptId');
+        if(api.token!=bearer)return changed;
+        if(live['state']=='completed'){
+          await journal.discardAfterServerConfirmation();
+          await prefs.remove(key);
+          changed=true;
+          continue;
+        }
+        if(live['state']!='playing' && live['state']!='paused')continue;
+        if(journal.events.isEmpty)continue;
+        // Match the gameplay writer's idempotency hash and exact event IDs.
+        final events=List<Map<String,dynamic>>.from(journal.events);
+        final operation=sha256.convert(utf8.encode(jsonEncode(events))).toString();
+        final result=await api.postWithKey('attempts/$attemptId/events',
+          {'events':events},operation);
+        if(api.token!=bearer)return changed;
+        final ack=arr(result['placed_piece_ids']).map((value)=>'$value').toSet();
+        if(ack.containsAll(events.map((event)=>'${event['piece_id']}'))){
+          await journal.markAcknowledged();
+          changed=true;
+        }
+        if(result['state']=='completed'){
+          await journal.discardAfterServerConfirmation();
+          await prefs.remove(key);
+          changed=true;
+        }
+      }on ApiException catch(error){
+        if(error.status==0)rethrow;
+        // Do not discard unconfirmed events, expired tickets or wrong-owner
+        // attempts; they remain available for review / later retry.
+      }catch(_){ /* Keep the pending journal untouched on unexpected failures. */ }
+    }
+    return changed;
+  }
+
+  /// Single-flight reconnect. Re-reads all server-owned mission/reward data,
+  /// then notifies existing routes to replace old FutureBuilder snapshots.
+  Future<bool> recoverOnline() async {
+    if(_recovering || !authenticated || !_foreground || reauthenticationRequired)return false;
+    final bearer=api.token!;
+    _recovering=true;
+    try{
+      var current=await api.get('me');
+      if(api.token!=bearer)return false;
+      final applied=await _reconcileStoredAttempts(bearer);
+      if(api.token!=bearer)return false;
+      if(applied)current=await api.get('me');
+      if(api.token!=bearer)return false;
+      reauthenticationRequired=false;
+      player=current;
+      await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+      offline=false;
+      status=null;
+      try{await refreshCatalog();}
+      on ApiException catch(error){
+        if(error.status==0)offline=true;
+      }catch(_){ /* Other pages may remain usable even if the catalog fails. */ }
+      for(final path in const ['missions','rewards/daily','collections','village']){
+        if(api.token!=bearer)return false;
+        try{await fetch(path,path);}on ApiException catch(_){
+          // The specific screen reports a server error; other screens can recover.
+        }catch(_){}
+      }
+      if(api.token!=bearer)return false;
+      if(!offline){
+        await _flushPendingAvatar();
+        unawaited(syncStoredNotificationChoice());
+      }
+      recoveryEpoch++;
+      notifyListeners();
+      return !offline;
+    }on ApiException catch(error){
+      if(error.status==0)offline=true;
+      if(error.status==401 || error.status==403)reauthenticationRequired=true;
+      status=error.message;
+      notifyListeners();
+      return false;
+    }catch(_){return false;}
+    finally{_recovering=false;}
+  }
+  bool isStale(String key) => _staleResponses.contains(key);
+  void reportTransportError(Object error){
+    if(error is ApiException && error.status==0){
+      offline=true;
+      _useBundledLevels();
+      notifyListeners();
+    }
+  }
+
 
   int get coins => number(obj(player['wallet'])['coins']);
   int get hints => number(obj(player['wallet'])['hints']);
@@ -28,42 +258,97 @@ class PuzzleSession extends ChangeNotifier {
   int get stars => number(player['stars']);
   bool get authenticated => api.token != null;
   bool get guest => player['is_guest'] == true;
+  bool get practiceMode => offline || offlineGuest;
   String get displayName => '${player['name'] ?? (arabic ? 'ضيف' : 'Guest')}';
   String tr(String ar, String en) => arabic ? ar : en;
 
-  Future<void> initialize() async {
-    ready = false;
-    offline = false;
-    status = null;
+  /// Keep the signed-in user on the home screen during network outages.
+  /// Bundled levels are independent practice content; no offline minting.
+  void _useBundledLevels() {
+    if (_bundledLevels.isEmpty) return;
+    // All bundled stages are accessible in local practice, not as server unlocks.
+    levels=_bundledLevels.map((level)=>level.withUnlocked(true)).toList();
     notifyListeners();
+  }
+
+  Future<void> initialize() async {
+    ready=false;offline=false;status=null;_startupStep(0);
     try {
-      final prefs = await SharedPreferences.getInstance();
-      arabic = prefs.getBool('puzzlequest.arabic') ?? true;
-      reduceMotion = prefs.getBool('puzzlequest.reduce_motion') ?? false;
-      soundEnabled = prefs.getBool('puzzlequest.sound_enabled') ?? true;
-      hapticsEnabled = prefs.getBool('puzzlequest.haptics_enabled') ?? true;
-      final cached = prefs.getString('puzzlequest.catalog');
-      if (cached != null) {
-        try { _readCatalog(obj(jsonDecode(cached))); } catch (_) {}
+      final prefs=await SharedPreferences.getInstance();
+      _startupStep(.08);
+      arabic=prefs.getBool('puzzlequest.arabic')??true;
+      reduceMotion=prefs.getBool('puzzlequest.reduce_motion')??false;
+      soundEnabled=prefs.getBool('puzzlequest.sound_enabled')??true;
+      hapticsEnabled=prefs.getBool('puzzlequest.haptics_enabled')??true;
+      offlineGuest=prefs.getBool('puzzlequest.offline_guest')??false;
+      selectedWorldId=prefs.getString('puzzlequest.selected_world')??'green_valley';
+      selectedVillageId=prefs.getString('puzzlequest.selected_village');
+      _startupStep(.20);
+      _bundledLevels=await LocalCatalog.load();
+      _startupStep(.35);
+      for(final key in const ['missions','collections','village','shop','rewards/daily','leaderboard/weekly']){
+        final raw=await _secure.read(key:'puzzlequest.cache.$key');
+        if(raw!=null){try{_cache[key]=obj(jsonDecode(raw));}catch(_){}}
+        _startupStep((startupProgress+.035).clamp(.35,.58).toDouble());
       }
-      api.token = await _secure.read(key: tokenKey);
-      if (api.token != null) {
+      final cached=prefs.getString('puzzlequest.catalog');
+      if(cached!=null){
+        try{_readCatalog(obj(jsonDecode(cached)));}catch(_){}
+      }
+      final savedPlayer=await _secure.read(key:'puzzlequest.confirmed_player');
+      if(savedPlayer!=null){
+        try{player=obj(jsonDecode(savedPlayer));}catch(_){}
+      }
+      api.token=await _secure.read(key:tokenKey);
+      _startupStep(.68);
+      if(api.token!=null){
+        offlineGuest=false;
         try {
-          player = await api.get('me');
+          player=await api.get('me');
+          _startupStep(.79);
+          await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
           await refreshCatalog();
-        } catch (e) { offline = true; status = '$e'; }
+          _startupStep(.92);
+          await _flushPendingAvatar();
+        }on ApiException catch(error){
+          offline=true;status=error.message;_useBundledLevels();
+        }catch(error){
+          offline=true;status='$error';_useBundledLevels();
+        }
+      }else if(offlineGuest){
+        player={'name':'Guest','is_guest':true,'offline_practice':true,
+          'avatar':prefs.getString('puzzlequest.pending_avatar')};
+        offline=true;_useBundledLevels();
+      }else{
+        player={};
       }
-      if (levels.isEmpty) levels = await LocalCatalog.load();
-    } catch (error) {
-      offline = true;
-      status = error.toString();
-    } finally { ready = true; notifyListeners(); }
+      if(levels.isEmpty)levels=_bundledLevels;
+    }catch(error){
+      offline=true;status='$error';
+      if(_bundledLevels.isNotEmpty)_useBundledLevels();
+    }finally{_startupStep(1);ready=true;notifyListeners();}
+    unawaited(syncStoredNotificationChoice());
+    unawaited(PuzzleAdPolicy.instance.ensurePrivacyConsent().then((_) => PuzzleAdPolicy.instance.refresh(api)));
+  }
+
+  Future<void> startOfflinePractice() async {
+    _bundledLevels=_bundledLevels.isEmpty?await LocalCatalog.load():_bundledLevels;
+    offline=true;offlineGuest=true;
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setBool('puzzlequest.offline_guest',true);
+    player={'name':'Guest','is_guest':true,'offline_practice':true,
+      'avatar':prefs.getString('puzzlequest.pending_avatar')};
+    _useBundledLevels();
+    notifyListeners();
   }
 
   Future<T> run<T>(Future<T> Function() task) async {
     busy = true; status = null; notifyListeners();
-    try { final result = await task(); offline = false; return result; }
-    on ApiException catch (e) { if (e.status == 0) offline = true; status = e.message; rethrow; }
+    try { final result = await task(); return result; }
+    on ApiException catch (e) {
+      if(e.status==0){offline=true;_useBundledLevels();}
+      status=e.message;rethrow;
+    }
     finally { busy = false; notifyListeners(); }
   }
 
@@ -95,14 +380,32 @@ class PuzzleSession extends ChangeNotifier {
     api.token = next;
     await _secure.write(key: tokenKey, value: next);
     player = obj(response['player']);
+    offlineGuest=false;offline=false;reauthenticationRequired=false;
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.remove('puzzlequest.offline_guest');
+    await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
     notifyListeners();
-    await refreshCatalog();
+    try{await refreshCatalog();}on ApiException catch(e){
+      if(e.status==0){offline=true;_useBundledLevels();}
+      // Authentication succeeded. A catalog outage must not make signup fail.
+    }
+    if(!offline)await _flushPendingAvatar();
+    unawaited(syncStoredNotificationChoice());
+    unawaited(PuzzleAdPolicy.instance.ensurePrivacyConsent().then((_) => PuzzleAdPolicy.instance.refresh(api)));
   }
   Map<String,dynamic> get device => {'device_name':'PuzzleQuest Mobile',
     'platform': defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android'};
-  Future<void> startGuest({required bool ageConfirmed}) => run(() async => _authorize(await api.post('auth/guest', {
-    ...device, 'age_confirmed_13': ageConfirmed,
-  }, false)));
+  Future<void> startGuest({required bool ageConfirmed}) async {
+    if(!ageConfirmed)throw const ApiException(422,'age_confirmation_required');
+    try{
+      await run(() async => _authorize(await api.post('auth/guest',{
+        ...device,'age_confirmed_13':ageConfirmed,
+      },false)));
+    }on ApiException catch(e){
+      if(e.status!=0)rethrow;
+      await startOfflinePractice();
+    }
+  }
   Future<Map<String,dynamic>> login(String email,String password) => run(() async {
     final result = await api.post('auth/login', {...device,'email':email,'password':password},false);
     if (result['state'] != 'mandatory_email_otp') await _authorize(result);
@@ -140,7 +443,20 @@ class PuzzleSession extends ChangeNotifier {
   Future<void> logout() => run(() async {
     try { await api.post('auth/logout',{}); } catch (_) {}
     try {await _pushService?.disable();}catch(_){}
-    api.token = null;player={};levels=await LocalCatalog.load();worlds=[];
+    api.token = null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;
+    levels=await LocalCatalog.load();worlds=[];_cache.clear();_staleResponses.clear();
+    final prefs=await SharedPreferences.getInstance();
+    await _secure.delete(key:'puzzlequest.confirmed_player');
+    await prefs.remove('puzzlequest.offline_guest');
+    await prefs.remove('puzzlequest.pending_avatar');
+    await prefs.remove('puzzlequest.selected_world');
+    await prefs.remove('puzzlequest.selected_village');
+    selectedWorldId='green_valley';
+    selectedVillageId=null;
+    await prefs.remove('puzzlequest.catalog');
+    for(final key in const ['missions','collections','village','shop','rewards/daily','leaderboard/weekly']){
+      await _secure.delete(key:'puzzlequest.cache.$key');
+    }
     await _secure.delete(key:tokenKey);
     notifyListeners();
   });
@@ -148,7 +464,20 @@ class PuzzleSession extends ChangeNotifier {
     try {await _pushService?.disable();}catch(_){}
     // The deletion endpoint revoked the server session. Never call auth/logout
     // or refreshPlayer with a token which has just been invalidated.
-    api.token=null;player={};levels=await LocalCatalog.load();worlds=[];
+    api.token=null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;
+    levels=await LocalCatalog.load();worlds=[];_cache.clear();_staleResponses.clear();
+    final prefs=await SharedPreferences.getInstance();
+    await _secure.delete(key:'puzzlequest.confirmed_player');
+    await prefs.remove('puzzlequest.offline_guest');
+    await prefs.remove('puzzlequest.pending_avatar');
+    await prefs.remove('puzzlequest.selected_world');
+    await prefs.remove('puzzlequest.selected_village');
+    selectedWorldId='green_valley';
+    selectedVillageId=null;
+    await prefs.remove('puzzlequest.catalog');
+    for(final key in const ['missions','collections','village','shop','rewards/daily','leaderboard/weekly']){
+      await _secure.delete(key:'puzzlequest.cache.$key');
+    }
     await _secure.delete(key:tokenKey);notifyListeners();
   }
   Future<void> mergeGuest() => run(() async {
@@ -159,43 +488,233 @@ class PuzzleSession extends ChangeNotifier {
   });
   Future<void> refreshPlayer() async {
     if (!authenticated) return;
-    player = await api.get('me');notifyListeners();
+    player = await api.get('me');
+    await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+    await _flushPendingAvatar();notifyListeners();
   }
   void _readCatalog(Map<String,dynamic> envelope) {
     final inner = obj(envelope['catalog']);
     if (inner['schema_version'] != 1) throw const FormatException('Unsupported content schema');
     final data = arr(inner['levels']).map((e)=>LevelSpec.fromCatalog(obj(e))).toList();
     if (data.isEmpty) throw const FormatException('Empty content catalog');
-    levels = data;worlds=arr(inner['worlds']); catalogData = inner;notifyListeners();
+    levels = data;worlds=arr(inner['worlds']); catalogData = inner;
+    catalogEpoch++;
+    if(worlds.isNotEmpty && !worlds.map(obj).any((world) =>
+      world['id']==selectedWorldId && world['published']==true)){
+      selectedWorldId='green_valley';
+      selectedVillageId=null;
+    }
+    notifyListeners();
   }
   Future<void> refreshCatalog() async {
     if (!authenticated) return;
     final result = await api.get('catalog');
     _readCatalog(result);
+    offline=false;
+    // First successful backend catalog load starts a serial device download:
+    // published world covers, stage photos, then SHA-verified puzzle masters
+    // and pieces. The app stays navigable and no work runs when offline.
+    unawaited(worldDownloads.startAll(levels));
+    _warmPublishedArtwork(catalogData);
+    unawaited(_warmShopArtwork());
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('puzzlequest.catalog',jsonEncode(result));
+    await _flushPendingAvatar();
+  }
+  void _warmPublishedArtwork(Map<String,dynamic> catalog){
+    final assets=obj(catalog['studio_assets']);
+    final entries=assets.values.map(obj)
+        .where((e)=>e['sha256'] is String && e['url'] is String).toList();
+    final key=entries.map((e)=>e['sha256'].toString()).toList()..sort();
+    final stamp=key.join('|');
+    if(_artPrefetchJob!=null||_artPrefetchCatalogKey==stamp)return;
+    _artPrefetchJob=()async{
+      try{
+        // One request at a time, so shared hosting is not hammered. All
+        // published studio media (worlds/stages/villages) are warmed.
+        for(final entry in entries){
+          if(!authenticated || offline)break;
+          await _artworkPrefetch.fileFor(entry);
+        }
+        if(authenticated&&!offline)_artPrefetchCatalogKey=stamp;
+      }finally{_artPrefetchJob=null;}
+    }();
+  }
+  Future<void> _warmShopArtwork()async{
+    if(!authenticated || offline)return;
+    try{
+      final response=await api.get('shop');
+      for(final raw in arr(response['offers'])){
+        final art=obj(obj(raw)['art']);
+        if(art.isNotEmpty)await _artworkPrefetch.fileFor(art);
+      }
+    }catch(_){/* Optional artwork prefetch must never block gameplay. */}
+  }
+  LevelSpec? localLevel(String id) {
+    for(final entry in _bundledLevels){if(entry.id==id)return entry.withUnlocked(true);}
+    return null;
   }
   LevelSpec? level(String id) {
     for (final level in levels) { if (level.id == id) return level; }
     return null;
   }
-  Future<Map<String,dynamic>> fetch(String key,String endpoint) => run(() async {
-    final data = await api.get(endpoint);
-    _cache[key]=data; notifyListeners();return data;
-  });
+  Future<Map<String,dynamic>> fetch(String key,String endpoint) async {
+    const safeCache={'missions','collections','village','shop','rewards/daily','leaderboard/weekly'};
+    // A previous network outage must not prevent the next real GET.
+    // In particular, missions and daily rewards need to recover after reconnect.
+    try {
+      final data=await api.get(endpoint);
+      if(safeCache.contains(key)){
+        _cache[key]=data;
+        await _secure.write(key:'puzzlequest.cache.$key',value:jsonEncode(data));
+      }
+      _staleResponses.remove(key);
+      offline=false;
+      notifyListeners();
+      return data;
+    }on ApiException catch(e){
+      if(e.status==0){
+        offline=true;
+        _useBundledLevels();
+      }
+      // Never reuse private cached data after authentication or authorization
+      // failures. Restrict stale fallback to transport / temporary server faults.
+      final temporarilyUnavailable = e.status==0 ||
+          const {500,502,503,504}.contains(e.status);
+      if(safeCache.contains(key) && temporarilyUnavailable &&
+          _cache.containsKey(key)){
+        _staleResponses.add(key);
+        notifyListeners();
+        return cached(key);
+      }
+      rethrow;
+    }
+  }
   Map<String,dynamic> cached(String key) => obj(_cache[key]);
   Future<Map<String,dynamic>> mutate(String endpoint,[Map<String,dynamic> data=const {}]) => run(() async {
     final response = await api.post(endpoint,data);
     await refreshPlayer();return response;
   });
   Future<void> saveProfile(Map<String,dynamic> changes) => run(() async {
-    player = await api.patch('account/profile',changes);notifyListeners();
+    player = await api.patch('account/profile',changes);
+    await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+    notifyListeners();
   });
+
+  /// Avatar selection is usable offline. Pending changes never affect coins,
+  /// progression or verified server rewards.
+  Future<void> chooseAvatar(String avatar) async {
+    const ids={'explorer_boy_blue','explorer_boy_glasses',
+      'explorer_elder_scout','explorer_elder_turquoise',
+      'explorer_girl_orange','explorer_girl_purple',
+      'explorer_man_orange','explorer_woman_yellow'};
+    if(!ids.contains(avatar))throw const FormatException('Invalid avatar');
+    player={...player,'avatar':avatar};
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setString('puzzlequest.pending_avatar',avatar);
+    notifyListeners();
+    if(authenticated && !offline) await _flushPendingAvatar();
+  }
+
+  Future<void> _flushPendingAvatar() async {
+    if(!authenticated || offline)return;
+    final prefs=await SharedPreferences.getInstance();
+    final pending=prefs.getString('puzzlequest.pending_avatar');
+    if(pending==null || pending.isEmpty)return;
+    try{
+      player=await api.patch('account/profile',{'avatar':pending});
+      await prefs.remove('puzzlequest.pending_avatar');
+      await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+      notifyListeners();
+    }on ApiException catch(e){
+      if(e.status==0){offline=true;_useBundledLevels();}
+      // Retain the queued choice; the next authenticated refresh retries it.
+      player={...player,'avatar':pending};notifyListeners();
+    }
+  }
+  /// Remembers a first-launch or Settings decision; a refusal never opens
+  /// the OS prompt. Consent and native authorization are distinct.
+  Future<bool> setNotificationChoice(bool allow, {bool? personalizedAds,bool? promotionalPush}) async {
+    // QA never invokes the native permission sheet or changes the owner's
+    // production server-side notifications consent on a shared player account.
+    if(!PushService.enabledInBuild)return false;
+    final permitted=allow && await PushService.requestSystemPermission();
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setBool(PushService.choiceKey,permitted);
+    if(authenticated && !offline){
+      final current=obj(player['preferences']);
+      final ads=personalizedAds??(current['personalized_ads']==true);
+      final promotions=permitted && (promotionalPush??(current['promotional_push']==true));
+      await api.post('account/consent',{
+        'document_version':'v1',
+        'choices':{'notifications':permitted,'personalized_ads':ads,
+          'promotional_push':promotions},
+      });
+      player={...player,'preferences':{...current,'push':permitted,
+          'personalized_ads':ads,'promotional_push':promotions}};
+      await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+      notifyListeners();
+    }
+    if(permitted){
+      // If this APK has no publisher Firebase configuration yet, choice
+      // remains saved but no FCM token is registered or delivery claimed.
+      try { await configurePush(true); } catch (_) {}
+    }else{
+      await configurePush(false);
+    }
+    return permitted;
+  }
+
+  /// Apply the installation's saved consent after guest creation, sign-in,
+  /// OTP verification and cold-start recovery (without showing OS UI again).
+  Future<void> syncStoredNotificationChoice() async {
+    // A QA login must never disable an existing production FCM opt-in.
+    if(!PushService.enabledInBuild || !authenticated || offline)return;
+    final prefs=await SharedPreferences.getInstance();
+    final saved=prefs.getBool(PushService.choiceKey);
+    if(saved==null)return;
+    final permitted=saved && await PushService.hasSystemPermission();
+    try {
+      final current=obj(player['preferences']);
+      if(current['push']!=permitted){
+        await api.post('account/consent',{
+          'document_version':'v1',
+          'choices':{'notifications':permitted,
+            'personalized_ads':current['personalized_ads']==true,
+            'promotional_push':current['promotional_push']==true},
+        });
+        player={...player,'preferences':{...current,'push':permitted}};
+        await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+        notifyListeners();
+      }
+      if(permitted)await configurePush(true);
+      else await configurePush(false);
+    } catch (_) {
+      // Retry after a later login / launch; local state is not server consent.
+    }
+  }
+
   Future<void> configurePush(bool consent) async {
     _pushService ??= PushService(this);
     if(consent){await _pushService!.configure(userConsent:true);}
     else{await _pushService!.disable();}
+    notifyListeners();
+  }
+
+  Future<bool> retryPushRegistration() async {
+    if(!PushService.enabledInBuild || !authenticated || offline) return false;
+    final prefs=await SharedPreferences.getInstance();
+    if(prefs.getBool(PushService.choiceKey)!=true) return false;
+    try {
+      await configurePush(true);
+    } catch (_) {
+      notifyListeners();
+      return false;
+    }
+    return pushRegistrationState=='registered';
   }
   @override
-  void dispose() {_pushService?.dispose();api.dispose();super.dispose();}
+  void dispose() { _statusTimer?.cancel(); _recoveryTimer?.cancel();
+    if(_watchingRecovery)WidgetsBinding.instance.removeObserver(this);
+    _pushService?.dispose();worldDownloads.dispose();_artworkPrefetch.dispose();api.dispose();super.dispose();}
 }

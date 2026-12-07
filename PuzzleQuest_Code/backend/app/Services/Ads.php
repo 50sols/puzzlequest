@@ -5,7 +5,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{DB,Http,Cache};
 use Illuminate\Support\Str;
 final class Ads {
-    public function __construct(private Wallet $wallet,private Game $game){}
+    public function __construct(private Wallet $wallet,private Game $game,private AdConfiguration $adConfig){}
     public static function touchSession(int $uid): void {
         DB::transaction(function()use($uid){DB::table('users')->where('id',$uid)->lockForUpdate()->first();$s=DB::table('ad_sessions')->where('user_id',$uid)->first();
             if(!$s)DB::table('ad_sessions')->insert(['user_id'=>$uid,'session_id'=>(string)Str::uuid(),'started_at'=>now(),'last_activity_at'=>now()]);
@@ -13,13 +13,19 @@ final class Ads {
             else DB::table('ad_sessions')->where('user_id',$uid)->update(['last_activity_at'=>now()]);
         },3);
     }
-    public function request(int $uid,string $attempt,string $type): array {
-        if(!in_array($type,['hint','full_image'],true))Json::fail('unsupported_ad_reward');$units=config('puzzlequest.ad_units');if(!$units)Json::fail('admob_not_configured',503);
-        $a=$this->game->owned($uid,$attempt);if($a->offline||!in_array($a->state,['playing','paused'],true))Json::fail('attempt_not_eligible',409);
+    public function request(int $uid,string $attempt,string $type,string $platform='android'): array {
+        if(!in_array($type,['hint','full_image','bonus_coins'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);if(!$settings['production_live'])Json::fail('paid_ads_not_approved',503);$configured=$this->adConfig->unit($platform,'rewarded');if(!$configured)Json::fail('admob_not_configured',503);$units=[$configured];
+        $a=$this->game->owned($uid,$attempt);
+        if($a->offline||($type==='bonus_coins'?$a->state!=='completed':!in_array($a->state,['playing','paused'],true)))Json::fail('attempt_not_eligible',409);
+        if($type==='bonus_coins'){
+            $original=DB::table('ledger')->where('user_id',$uid)->where('reference','first:'.$a->level_id)->first();
+            if(!$original||(Json::read($original->metadata)['attempt_id']??null)!==$attempt)Json::fail('bonus_only_for_first_completion',409);
+            if(DB::table('reward_requests')->where('attempt_id',$attempt)->where('type','bonus_coins')->where('state','granted')->exists())Json::fail('bonus_already_claimed',409);
+        }
         if(DB::table('reward_requests')->where('user_id',$uid)->where('state','pending')->where('expires_at','>',now())->exists())Json::fail('ad_request_pending',409);
         if($type==='hint'){
             if(DB::table('reward_requests')->where('attempt_id',$attempt)->where('type','hint')->where('state','granted')->exists()||DB::table('reward_requests')->where('user_id',$uid)->where('type','hint')->where('state','granted')->where('updated_at','>=',now()->startOfDay())->count()>=3)Json::fail('rewarded_hint_limit',409);
-        }else if(DB::table('preview_entitlements')->where('attempt_id',$attempt)->whereIn('state',['granted','active','paused'])->exists())Json::fail('preview_already_available',409);
+        }elseif($type==='full_image'&&DB::table('preview_entitlements')->where('attempt_id',$attempt)->whereIn('state',['granted','active','paused'])->exists())Json::fail('preview_already_available',409);
         $id=(string)Str::uuid();DB::table('reward_requests')->insert(['id'=>$id,'user_id'=>$uid,'attempt_id'=>$attempt,'type'=>$type,'ad_unit'=>$units[0],'expires_at'=>now()->addDay(),'created_at'=>now(),'updated_at'=>now()]);
         return ['reward_request_id'=>$id,'ad_unit'=>$units[0],'ssv'=>['user_id'=>(string)$uid,'custom_data'=>$id],'state'=>'pending','expires_at'=>now()->addDay()->toIso8601String()];
     }
@@ -37,11 +43,16 @@ final class Ads {
             $u=DB::table('users')->find($r->user_id);if(!$u||$u->status!=='active')Json::fail('reward_identity_unavailable',409);
             $normalize=fn($id)=>str_contains($id,'/')?substr($id,strrpos($id,'/')+1):$id;
             $time=(int)$query['timestamp']/1000;$issued=CarbonImmutable::parse($r->created_at)->getTimestamp();
-            if($r->state!=='pending'||now()->gte($r->expires_at)||$query['user_id']!==(string)$r->user_id||$normalize($query['ad_unit'])!==$normalize($r->ad_unit)||$query['reward_amount']!=='1'||$query['reward_item']!==$r->type||$time<$issued-300||$time>now()->getTimestamp()+300)Json::fail('invalid_ssv_binding',400);
+            if($r->state!=='pending'||now()->gte($r->expires_at)||$query['user_id']!==(string)$r->user_id||$normalize($query['ad_unit'])!==$normalize($r->ad_unit)||$query['reward_amount']!=='1'||!in_array($query['reward_item'],['puzzle_reward',$r->type],true)||$time<$issued-300||$time>now()->getTimestamp()+300)Json::fail('invalid_ssv_binding',400);
             if(DB::table('reward_requests')->where('provider_transaction_id',$query['transaction_id'])->exists())Json::fail('ssv_transaction_reused',409);
             if($r->type==='hint'){
                 if(DB::table('reward_requests')->where('attempt_id',$r->attempt_id)->where('type','hint')->where('state','granted')->exists()||DB::table('reward_requests')->where('user_id',$r->user_id)->where('type','hint')->where('state','granted')->where('updated_at','>=',now()->startOfDay())->count()>=3)Json::fail('rewarded_hint_limit',409);
                 $this->wallet->change($r->user_id,'ad:'.$r->id,['hints'=>1]);
+            }elseif($r->type==='bonus_coins'){
+                $attempt=DB::table('attempts')->where('id',$r->attempt_id)->where('user_id',$r->user_id)->first();
+                $first=$attempt?DB::table('ledger')->where('user_id',$r->user_id)->where('reference','first:'.$attempt->level_id)->first():null;
+                if(!$first||(Json::read($first->metadata)['attempt_id']??null)!==$r->attempt_id||DB::table('reward_requests')->where('attempt_id',$r->attempt_id)->where('type','bonus_coins')->where('state','granted')->exists())Json::fail('bonus_already_claimed',409);
+                $this->wallet->change($r->user_id,'ad:'.$r->id,['coins'=>500],['reward'=>'first_completion_bonus']);
             }else DB::table('preview_entitlements')->insert(['id'=>(string)Str::uuid(),'user_id'=>$r->user_id,'attempt_id'=>$r->attempt_id,'source'=>'rewarded','remaining_ms'=>10000,'created_at'=>now(),'updated_at'=>now()]);
             DB::table('reward_requests')->where('id',$r->id)->update(['state'=>'granted','provider_transaction_id'=>$query['transaction_id'],'updated_at'=>now()]);return ['accepted'=>true];
         },3);
@@ -66,7 +77,25 @@ final class Ads {
     }
     public function interstitial(int $uid,string $attempt): array {
         $a=$this->game->owned($uid,$attempt);$s=DB::table('ad_sessions')->where('user_id',$uid)->lockForUpdate()->first();
-        $reason=match(true){!$s||$a->state!=='completed'=>'completion_required',$s->completions<2=>'first_completion_excluded',$s->interstitials>=2=>'session_cap',DB::table('interstitial_authorizations')->where('user_id',$uid)->where('created_at','>=',now()->startOfDay())->count()>=6=>'daily_cap',$s->last_interstitial_at&&CarbonImmutable::parse($s->last_interstitial_at)->diffInSeconds(now())<180=>'cooldown',DB::table('interstitial_authorizations')->where('attempt_id',$attempt)->exists()=>'already_authorized',CarbonImmutable::parse($a->completed_at)->lt($s->started_at)=>'different_session',default=>null};
+        $policy=$this->adConfig->get();
+        if(!$policy['production_live'] || !$this->adConfig->unit('android','interstitial'))return ['eligible'=>false,'reason'=>'paid_ads_not_approved'];
+        $history=DB::table('interstitial_authorizations')->where('user_id',$uid);
+        $last=$s?($s->last_interstitial_at?CarbonImmutable::parse($s->last_interstitial_at):null):null;
+        $finishedSince=$last?DB::table('attempts')->where('user_id',$uid)->where('state','completed')->where('completed_at','>',$last)->count():($s?($s->completions):0);
+        $reason=match(true){
+            !$policy['interstitial_enabled']=>'disabled',
+            !$s||$a->state!=='completed'=>'completion_required',
+            $s->completions<(int)$policy['min_levels']=>'min_levels',
+            $finishedSince<(int)$policy['min_levels']=>'min_levels_since_ad',
+            $s->interstitials>=(int)$policy['max_session']=>'session_cap',
+            (clone $history)->where('created_at','>=',now()->startOfDay())->count()>=(int)$policy['max_utc_day']=>'daily_cap',
+            (clone $history)->where('created_at','>=',now()->subMinutes(30))->count()>=(int)$policy['max_30min']=>'rolling_30min_cap',
+            !$last&&CarbonImmutable::parse($s->started_at)->diffInSeconds(now())<(int)$policy['min_minutes']*60=>'first_ad_cooldown',
+            $last&&$last->diffInSeconds(now())<(int)$policy['min_minutes']*60=>'cooldown',
+            DB::table('interstitial_authorizations')->where('attempt_id',$attempt)->exists()=>'already_authorized',
+            CarbonImmutable::parse($a->completed_at)->lt($s->started_at)=>'different_session',
+            default=>null
+        };
         if($reason)return ['eligible'=>false,'reason'=>$reason];$id=(string)Str::uuid();DB::table('interstitial_authorizations')->insert(['id'=>$id,'user_id'=>$uid,'attempt_id'=>$attempt,'session_id'=>$s->session_id,'created_at'=>now()]);DB::table('ad_sessions')->where('user_id',$uid)->update(['interstitials'=>$s->interstitials+1,'last_interstitial_at'=>now()]);return ['eligible'=>true,'authorization_id'=>$id,'economic_reward'=>false,'expires_in'=>30];
     }
 }

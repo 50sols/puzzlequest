@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'session.dart';
 
 /// FCM/APNs registration is opt-in; Inbox is still available without Push.
@@ -11,21 +12,90 @@ class PushService {
   PushService(this.session);
   final PuzzleSession session;
   static const enabledInBuild = bool.fromEnvironment('PUSH_CONFIGURED',defaultValue:false);
+  static const choiceKey = 'puzzlequest.notifications.first_choice.v1';
+  static const MethodChannel _native = MethodChannel('puzzlequest/notifications');
+
+  /// Called only following an explicit player Allow tap; does not require FCM.
+  static Future<bool> requestSystemPermission() async {
+    try { return await _native.invokeMethod<bool>('request') ?? false; }
+    on PlatformException { return false; }
+    on MissingPluginException { return false; }
+  }
+  static Future<bool> hasSystemPermission() async {
+    try { return await _native.invokeMethod<bool>('status') ?? false; }
+    on PlatformException { return false; }
+    on MissingPluginException { return false; }
+  }
   StreamSubscription<String>? _tokenSubscription;
+  StreamSubscription<RemoteMessage>? _foregroundSubscription;
+  String registrationState = 'not_requested';
+
+  /// FCM does not automatically display incoming messages in the foreground.
+  /// Only show a local Android notification for an explicitly opted-in player.
+  /// iOS uses native foreground presentation options without duplicates.
+  static Future<bool> showForegroundOnAndroid({
+    required String title, required String body,String? imageUrl,
+  }) async {
+    if(!enabledInBuild || defaultTargetPlatform!=TargetPlatform.android)return false;
+    if(title.trim().isEmpty && body.trim().isEmpty)return false;
+    if(!await hasSystemPermission())return false;
+    try {
+      return await _native.invokeMethod<bool>('showForeground',{
+        'title':title.trim(),'body':body.trim(),'image_url':imageUrl,
+      })??false;
+    } on PlatformException {return false;}
+      on MissingPluginException {return false;}
+  }
+
+  /// An OS "Allow" response is not proof that a device is registered.
+  /// Only a successful authenticated POST /push/devices marks it registered.
   Future<bool> configure({required bool userConsent}) async {
-    if(!userConsent || !enabledInBuild || !session.authenticated)return false;
-    await Firebase.initializeApp();
-    final messaging=FirebaseMessaging.instance;
-    await messaging.setAutoInitEnabled(true);
-    final settings=await messaging.requestPermission(alert:true,badge:true,sound:true,provisional:false);
-    if(settings.authorizationStatus!=AuthorizationStatus.authorized)return false;
-    final token=await messaging.getToken();
-    if(token!=null)await _register(token);
-    _tokenSubscription?.cancel();
-    _tokenSubscription=messaging.onTokenRefresh.listen((token){
-      unawaited(_register(token).catchError((Object _){}));
-    });
-    return true;
+    if(!userConsent){registrationState='consent_off';return false;}
+    if(!enabledInBuild){registrationState='build_not_configured';return false;}
+    if(!session.authenticated){registrationState='login_required';return false;}
+    if(!await hasSystemPermission()){
+      registrationState='os_permission_missing';return false;
+    }
+    try {
+      await Firebase.initializeApp();
+      final messaging=FirebaseMessaging.instance;
+      await messaging.setAutoInitEnabled(true);
+      final settings=await messaging.requestPermission(
+        alert:true,badge:true,sound:true,provisional:false);
+      if(settings.authorizationStatus!=AuthorizationStatus.authorized){
+        registrationState='os_permission_missing';return false;
+      }
+      if(defaultTargetPlatform==TargetPlatform.iOS) {
+        await messaging.setForegroundNotificationPresentationOptions(
+          alert:true,badge:true,sound:true);
+      }
+      // Listen once while this consented session is active; never emit a
+      // second local alert on iOS (where the system presents it directly).
+      _foregroundSubscription ??= FirebaseMessaging.onMessage.listen((event){
+        final notification=event.notification;
+        if(notification==null)return;
+        unawaited(showForegroundOnAndroid(
+          title:notification.title??'PuzzleQuest',
+          body:notification.body??'',imageUrl:event.data['image_url'],
+        ));
+      });
+      final token=await messaging.getToken();
+      if(token==null || token.isEmpty){
+        registrationState='fcm_token_unavailable';return false;
+      }
+      await _register(token);
+      registrationState='registered';
+      await _tokenSubscription?.cancel();
+      _tokenSubscription=messaging.onTokenRefresh.listen((token){
+        unawaited(_register(token).then((_){
+          registrationState='registered';
+        }).catchError((Object _){registrationState='registration_failed';}));
+      });
+      return true;
+    } catch (_) {
+      registrationState='registration_failed';
+      rethrow;
+    }
   }
   Future<void> _register(String token) async {
     await session.api.post('push/devices',{
@@ -35,7 +105,11 @@ class PushService {
     });
   }
   Future<void> disable() async {
-    _tokenSubscription?.cancel();
+    registrationState='consent_off';
+    await _tokenSubscription?.cancel();
+    await _foregroundSubscription?.cancel();
+    _tokenSubscription=null;
+    _foregroundSubscription=null;
     if(!enabledInBuild)return;
     try{
       final messaging=FirebaseMessaging.instance;
@@ -43,5 +117,8 @@ class PushService {
       await messaging.deleteToken();
     }catch(_){ /* Server consent remains OFF independently. */ }
   }
-  void dispose(){_tokenSubscription?.cancel();}
+  void dispose(){
+    _tokenSubscription?.cancel();
+    _foregroundSubscription?.cancel();
+  }
 }

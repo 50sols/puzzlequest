@@ -1,0 +1,1751 @@
+{
+  "schema_version": 1,
+  "source": "PuzzleQuest_Code/Game/assets",
+  "items": [
+    {
+      "id": "bundled/branding/icon.png",
+      "path": "branding/icon.png",
+      "group": "branding/icon.png"
+    },
+    {
+      "id": "bundled/branding/logo.png",
+      "path": "branding/logo.png",
+      "group": "branding/logo.png"
+    },
+    {
+      "id": "bundled/branding/splash.png",
+      "path": "branding/splash.png",
+      "group": "branding/splash.png"
+    },
+    {
+      "id": "bundled/design/art/backgrounds/auth_fantasy_wallpaper.png",
+      "path": "design/art/backgrounds/auth_fantasy_wallpaper.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/backgrounds/village_clean.png",
+      "path": "design/art/backgrounds/village_clean.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/backgrounds/village_home_day.png",
+      "path": "design/art/backgrounds/village_home_day.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/buildings/stages/cottage_stage_0.png",
+      "path": "design/art/buildings/stages/cottage_stage_0.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/buildings/stages/cottage_stage_1.png",
+      "path": "design/art/buildings/stages/cottage_stage_1.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/buildings/stages/cottage_stage_2.png",
+      "path": "design/art/buildings/stages/cottage_stage_2.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/buildings/stages/cottage_stage_3.png",
+      "path": "design/art/buildings/stages/cottage_stage_3.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/buildings/stages/cottage_stage_4.png",
+      "path": "design/art/buildings/stages/cottage_stage_4.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/buildings/stages/windmill_stage_0.png",
+      "path": "design/art/buildings/stages/windmill_stage_0.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/buildings/stages/windmill_stage_1.png",
+      "path": "design/art/buildings/stages/windmill_stage_1.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/buildings/stages/windmill_stage_2.png",
+      "path": "design/art/buildings/stages/windmill_stage_2.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/buildings/stages/windmill_stage_3.png",
+      "path": "design/art/buildings/stages/windmill_stage_3.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/buildings/stages/windmill_stage_4.png",
+      "path": "design/art/buildings/stages/windmill_stage_4.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/characters/avatars/explorer_boy_blue.png",
+      "path": "design/art/characters/avatars/explorer_boy_blue.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/characters/avatars/explorer_boy_glasses.png",
+      "path": "design/art/characters/avatars/explorer_boy_glasses.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/characters/avatars/explorer_elder_scout.png",
+      "path": "design/art/characters/avatars/explorer_elder_scout.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/characters/avatars/explorer_elder_turquoise.png",
+      "path": "design/art/characters/avatars/explorer_elder_turquoise.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/characters/avatars/explorer_girl_orange.png",
+      "path": "design/art/characters/avatars/explorer_girl_orange.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/characters/avatars/explorer_girl_purple.png",
+      "path": "design/art/characters/avatars/explorer_girl_purple.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/characters/avatars/explorer_man_orange.png",
+      "path": "design/art/characters/avatars/explorer_man_orange.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/characters/avatars/explorer_woman_yellow.png",
+      "path": "design/art/characters/avatars/explorer_woman_yellow.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/characters/hero_avatar.png",
+      "path": "design/art/characters/hero_avatar.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/rewards/coins_stack.png",
+      "path": "design/art/rewards/coins_stack.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/rewards/hint_bulb.png",
+      "path": "design/art/rewards/hint_bulb.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/rewards/puzzle_piece.png",
+      "path": "design/art/rewards/puzzle_piece.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/rewards/stars_three.png",
+      "path": "design/art/rewards/stars_three.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/rewards/treasure_chest.png",
+      "path": "design/art/rewards/treasure_chest.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/worlds/desert_city.png",
+      "path": "design/art/worlds/desert_city.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/worlds/floating_island.png",
+      "path": "design/art/worlds/floating_island.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/worlds/green_valley.png",
+      "path": "design/art/worlds/green_valley.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/worlds/green_valley_puzzle_thumb.png",
+      "path": "design/art/worlds/green_valley_puzzle_thumb.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/worlds/hot_air_balloon.png",
+      "path": "design/art/worlds/hot_air_balloon.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/art/worlds/snow_land.png",
+      "path": "design/art/worlds/snow_land.png",
+      "group": "design/art"
+    },
+    {
+      "id": "bundled/design/ui/icons/calendar.png",
+      "path": "design/ui/icons/calendar.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/cloud.png",
+      "path": "design/ui/icons/cloud.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/coin.png",
+      "path": "design/ui/icons/coin.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/coin_gold.png",
+      "path": "design/ui/icons/coin_gold.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/collections.png",
+      "path": "design/ui/icons/collections.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/hint.png",
+      "path": "design/ui/icons/hint.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/hint_gold.png",
+      "path": "design/ui/icons/hint_gold.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/home.png",
+      "path": "design/ui/icons/home.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/info.png",
+      "path": "design/ui/icons/info.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/leaderboard.png",
+      "path": "design/ui/icons/leaderboard.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/leaderboard_gold.png",
+      "path": "design/ui/icons/leaderboard_gold.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/lock.png",
+      "path": "design/ui/icons/lock.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/mail.png",
+      "path": "design/ui/icons/mail.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/missions.png",
+      "path": "design/ui/icons/missions.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/missions_gold.png",
+      "path": "design/ui/icons/missions_gold.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/pause.png",
+      "path": "design/ui/icons/pause.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/shield.png",
+      "path": "design/ui/icons/shield.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/shop.png",
+      "path": "design/ui/icons/shop.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/star_gold.png",
+      "path": "design/ui/icons/star_gold.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/user.png",
+      "path": "design/ui/icons/user.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/video.png",
+      "path": "design/ui/icons/video.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/warning.png",
+      "path": "design/ui/icons/warning.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/icons/worlds.png",
+      "path": "design/ui/icons/worlds.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/progress/bar_fill.png",
+      "path": "design/ui/progress/bar_fill.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/progress/bar_track.png",
+      "path": "design/ui/progress/bar_track.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/tutorial/tutorial_1.png",
+      "path": "design/ui/tutorial/tutorial_1.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/tutorial/tutorial_2.png",
+      "path": "design/ui/tutorial/tutorial_2.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/design/ui/tutorial/tutorial_3.png",
+      "path": "design/ui/tutorial/tutorial_3.png",
+      "group": "design/ui"
+    },
+    {
+      "id": "bundled/images/app_background.png",
+      "path": "images/app_background.png",
+      "group": "images/app_background.png"
+    },
+    {
+      "id": "bundled/images/bright.png",
+      "path": "images/bright.png",
+      "group": "images/bright.png"
+    },
+    {
+      "id": "bundled/images/celebrate.png",
+      "path": "images/celebrate.png",
+      "group": "images/celebrate.png"
+    },
+    {
+      "id": "bundled/images/chest.png",
+      "path": "images/chest.png",
+      "group": "images/chest.png"
+    },
+    {
+      "id": "bundled/images/coins.png",
+      "path": "images/coins.png",
+      "group": "images/coins.png"
+    },
+    {
+      "id": "bundled/images/cottage.png",
+      "path": "images/cottage.png",
+      "group": "images/cottage.png"
+    },
+    {
+      "id": "bundled/images/hint.png",
+      "path": "images/hint.png",
+      "group": "images/hint.png"
+    },
+    {
+      "id": "bundled/images/standard.png",
+      "path": "images/standard.png",
+      "group": "images/standard.png"
+    },
+    {
+      "id": "bundled/images/village_clean.png",
+      "path": "images/village_clean.png",
+      "group": "images/village_clean.png"
+    },
+    {
+      "id": "bundled/images/windmill.png",
+      "path": "images/windmill.png",
+      "group": "images/windmill.png"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_000.png",
+      "path": "puzzles/level_001/16_pieces/piece_000.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_001.png",
+      "path": "puzzles/level_001/16_pieces/piece_001.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_002.png",
+      "path": "puzzles/level_001/16_pieces/piece_002.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_003.png",
+      "path": "puzzles/level_001/16_pieces/piece_003.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_004.png",
+      "path": "puzzles/level_001/16_pieces/piece_004.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_005.png",
+      "path": "puzzles/level_001/16_pieces/piece_005.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_006.png",
+      "path": "puzzles/level_001/16_pieces/piece_006.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_007.png",
+      "path": "puzzles/level_001/16_pieces/piece_007.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_008.png",
+      "path": "puzzles/level_001/16_pieces/piece_008.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_009.png",
+      "path": "puzzles/level_001/16_pieces/piece_009.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_010.png",
+      "path": "puzzles/level_001/16_pieces/piece_010.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_011.png",
+      "path": "puzzles/level_001/16_pieces/piece_011.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_012.png",
+      "path": "puzzles/level_001/16_pieces/piece_012.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_013.png",
+      "path": "puzzles/level_001/16_pieces/piece_013.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_014.png",
+      "path": "puzzles/level_001/16_pieces/piece_014.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/16_pieces/piece_015.png",
+      "path": "puzzles/level_001/16_pieces/piece_015.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_001/master.png",
+      "path": "puzzles/level_001/master.png",
+      "group": "puzzles/level_001"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_000.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_000.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_001.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_001.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_002.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_002.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_003.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_003.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_004.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_004.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_005.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_005.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_006.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_006.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_007.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_007.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_008.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_008.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_009.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_009.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_010.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_010.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_011.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_011.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_012.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_012.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_013.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_013.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_014.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_014.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/16_pieces/piece_015.png",
+      "path": "puzzles/level_002_windmill_spring/16_pieces/piece_015.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_002_windmill_spring/master.png",
+      "path": "puzzles/level_002_windmill_spring/master.png",
+      "group": "puzzles/level_002_windmill_spring"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_000.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_000.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_001.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_001.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_002.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_002.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_003.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_003.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_004.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_004.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_005.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_005.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_006.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_006.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_007.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_007.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_008.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_008.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_009.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_009.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_010.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_010.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_011.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_011.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_012.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_012.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_013.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_013.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_014.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_014.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_015.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_015.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_016.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_016.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_017.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_017.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_018.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_018.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_019.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_019.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_020.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_020.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_021.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_021.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_022.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_022.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_023.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_023.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_024.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_024.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_025.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_025.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_026.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_026.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_027.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_027.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_028.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_028.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_029.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_029.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_030.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_030.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_031.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_031.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_032.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_032.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_033.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_033.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_034.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_034.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/36_pieces/piece_035.png",
+      "path": "puzzles/level_003_snow_castle/36_pieces/piece_035.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_003_snow_castle/master.png",
+      "path": "puzzles/level_003_snow_castle/master.png",
+      "group": "puzzles/level_003_snow_castle"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_000.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_000.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_001.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_001.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_002.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_002.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_003.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_003.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_004.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_004.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_005.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_005.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_006.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_006.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_007.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_007.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_008.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_008.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_009.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_009.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_010.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_010.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_011.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_011.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_012.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_012.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_013.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_013.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_014.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_014.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_015.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_015.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_016.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_016.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_017.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_017.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_018.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_018.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_019.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_019.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_020.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_020.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_021.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_021.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_022.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_022.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_023.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_023.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_024.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_024.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_025.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_025.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_026.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_026.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_027.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_027.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_028.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_028.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_029.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_029.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_030.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_030.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_031.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_031.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_032.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_032.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_033.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_033.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_034.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_034.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_035.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_035.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_036.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_036.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_037.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_037.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_038.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_038.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_039.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_039.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_040.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_040.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_041.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_041.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_042.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_042.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_043.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_043.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_044.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_044.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_045.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_045.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_046.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_046.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_047.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_047.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_048.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_048.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_049.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_049.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_050.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_050.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_051.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_051.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_052.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_052.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_053.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_053.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_054.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_054.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_055.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_055.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_056.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_056.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_057.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_057.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_058.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_058.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_059.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_059.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_060.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_060.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_061.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_061.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_062.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_062.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/64_pieces/piece_063.png",
+      "path": "puzzles/level_004_sky_balloon/64_pieces/piece_063.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_004_sky_balloon/master.png",
+      "path": "puzzles/level_004_sky_balloon/master.png",
+      "group": "puzzles/level_004_sky_balloon"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_000.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_000.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_001.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_001.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_002.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_002.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_003.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_003.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_004.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_004.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_005.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_005.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_006.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_006.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_007.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_007.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_008.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_008.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_009.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_009.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_010.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_010.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_011.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_011.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_012.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_012.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_013.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_013.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_014.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_014.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_015.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_015.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_016.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_016.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_017.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_017.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_018.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_018.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_019.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_019.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_020.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_020.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_021.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_021.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_022.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_022.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_023.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_023.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_024.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_024.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_025.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_025.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_026.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_026.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_027.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_027.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_028.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_028.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_029.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_029.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_030.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_030.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_031.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_031.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_032.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_032.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_033.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_033.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_034.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_034.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_035.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_035.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_036.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_036.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_037.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_037.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_038.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_038.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_039.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_039.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_040.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_040.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_041.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_041.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_042.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_042.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_043.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_043.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_044.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_044.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_045.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_045.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_046.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_046.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_047.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_047.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_048.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_048.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_049.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_049.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_050.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_050.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_051.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_051.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_052.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_052.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_053.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_053.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_054.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_054.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_055.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_055.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_056.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_056.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_057.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_057.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_058.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_058.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_059.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_059.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_060.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_060.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_061.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_061.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_062.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_062.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_063.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_063.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_064.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_064.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_065.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_065.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_066.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_066.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_067.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_067.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_068.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_068.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_069.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_069.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_070.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_070.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_071.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_071.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_072.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_072.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_073.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_073.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_074.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_074.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_075.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_075.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_076.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_076.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_077.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_077.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_078.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_078.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_079.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_079.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_080.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_080.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_081.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_081.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_082.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_082.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_083.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_083.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_084.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_084.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_085.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_085.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_086.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_086.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_087.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_087.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_088.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_088.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_089.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_089.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_090.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_090.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_091.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_091.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_092.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_092.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_093.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_093.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_094.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_094.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_095.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_095.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_096.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_096.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_097.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_097.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_098.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_098.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/100_pieces/piece_099.png",
+      "path": "puzzles/level_005_autumn_tree/100_pieces/piece_099.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/puzzles/level_005_autumn_tree/master.png",
+      "path": "puzzles/level_005_autumn_tree/master.png",
+      "group": "puzzles/level_005_autumn_tree"
+    },
+    {
+      "id": "bundled/ui/buttons/danger_disabled.png",
+      "path": "ui/buttons/danger_disabled.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/danger_focused.png",
+      "path": "ui/buttons/danger_focused.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/danger_loading.png",
+      "path": "ui/buttons/danger_loading.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/danger_normal.png",
+      "path": "ui/buttons/danger_normal.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/danger_pressed.png",
+      "path": "ui/buttons/danger_pressed.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/full_image_art.png",
+      "path": "ui/buttons/full_image_art.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/gold_disabled.png",
+      "path": "ui/buttons/gold_disabled.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/gold_focused.png",
+      "path": "ui/buttons/gold_focused.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/gold_loading.png",
+      "path": "ui/buttons/gold_loading.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/gold_normal.png",
+      "path": "ui/buttons/gold_normal.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/gold_pressed.png",
+      "path": "ui/buttons/gold_pressed.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/hint_art.png",
+      "path": "ui/buttons/hint_art.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/neutral_disabled.png",
+      "path": "ui/buttons/neutral_disabled.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/neutral_focused.png",
+      "path": "ui/buttons/neutral_focused.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/neutral_loading.png",
+      "path": "ui/buttons/neutral_loading.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/neutral_normal.png",
+      "path": "ui/buttons/neutral_normal.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/neutral_pressed.png",
+      "path": "ui/buttons/neutral_pressed.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/pause_art.png",
+      "path": "ui/buttons/pause_art.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/play_art.png",
+      "path": "ui/buttons/play_art.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/primary_disabled.png",
+      "path": "ui/buttons/primary_disabled.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/primary_focused.png",
+      "path": "ui/buttons/primary_focused.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/primary_loading.png",
+      "path": "ui/buttons/primary_loading.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/primary_normal.png",
+      "path": "ui/buttons/primary_normal.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/primary_pressed.png",
+      "path": "ui/buttons/primary_pressed.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/rank_art.png",
+      "path": "ui/buttons/rank_art.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/success_disabled.png",
+      "path": "ui/buttons/success_disabled.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/success_focused.png",
+      "path": "ui/buttons/success_focused.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/success_loading.png",
+      "path": "ui/buttons/success_loading.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/success_normal.png",
+      "path": "ui/buttons/success_normal.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/buttons/success_pressed.png",
+      "path": "ui/buttons/success_pressed.png",
+      "group": "ui/buttons"
+    },
+    {
+      "id": "bundled/ui/popups/ad_unavailable.png",
+      "path": "ui/popups/ad_unavailable.png",
+      "group": "ui/popups"
+    },
+    {
+      "id": "bundled/ui/popups/heading.png",
+      "path": "ui/popups/heading.png",
+      "group": "ui/popups"
+    },
+    {
+      "id": "bundled/ui/popups/offline.png",
+      "path": "ui/popups/offline.png",
+      "group": "ui/popups"
+    },
+    {
+      "id": "bundled/ui/popups/panel.png",
+      "path": "ui/popups/panel.png",
+      "group": "ui/popups"
+    },
+    {
+      "id": "bundled/ui/popups/primary.png",
+      "path": "ui/popups/primary.png",
+      "group": "ui/popups"
+    },
+    {
+      "id": "bundled/ui/popups/secondary.png",
+      "path": "ui/popups/secondary.png",
+      "group": "ui/popups"
+    },
+    {
+      "id": "bundled/ui/popups/server.png",
+      "path": "ui/popups/server.png",
+      "group": "ui/popups"
+    },
+    {
+      "id": "bundled/ui/popups/warning.png",
+      "path": "ui/popups/warning.png",
+      "group": "ui/popups"
+    }
+  ]
+}

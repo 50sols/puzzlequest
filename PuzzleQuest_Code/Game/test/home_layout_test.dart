@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:puzzlequest_game/core/session.dart';
 import 'package:puzzlequest_game/core/theme.dart';
 import 'package:puzzlequest_game/screens/screens.dart';
+import 'package:puzzlequest_game/widgets/game_art_button.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -13,9 +14,10 @@ void main() {
         (call) async => null);
   });
   for (final width in [320.0, 390.0]) {
-    for (final arabic in [false, true]) {
-      testWidgets('Home paints bundled artwork at $width, Arabic: $arabic', (tester) async {
-        tester.view.physicalSize = Size(width, 844);
+    for (final height in [568.0, 844.0]) {
+      for (final arabic in [false, true]) {
+      testWidgets('Home fits $width x $height, Arabic: $arabic without scrolling', (tester) async {
+        tester.view.physicalSize = Size(width, height);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
@@ -33,11 +35,26 @@ void main() {
         });
         await tester.pump();
         expect(tester.takeException(), isNull);
-        final title = find.text(arabic ? 'رمّم قريتك' : 'Rebuild Your Village');
-        expect(tester.getSize(title).width, greaterThan(150));
+        final title = find.byKey(const ValueKey('home-current-world-title'));
+        expect(tester.getSize(title).width, greaterThan(100));
+        expect(find.byKey(const ValueKey('home-world-carousel')),findsOneWidget);
+        expect(find.byKey(const ValueKey('home-collection-world-carousel')),findsOneWidget);
+        expect(find.byType(SingleChildScrollView),findsNothing);
+        // Owner-locked placement: picture → Play → world download strip → footer icons.
+        final picture=find.byKey(const ValueKey('home-world-carousel'));
+        final play=find.byType(GameArtButton);
+        final strip=find.byKey(const ValueKey('home-collection-world-carousel'));
+        expect(find.byKey(const ValueKey('home-open-world-green_valley')),findsOneWidget);
+        expect(tester.getBottomLeft(picture).dy,
+          lessThanOrEqualTo(tester.getTopLeft(play).dy+2));
+        expect(tester.getBottomLeft(play).dy,
+          lessThanOrEqualTo(tester.getTopLeft(strip).dy+2));
+        expect(find.byKey(const ValueKey('download-world-green_valley')),
+          findsOneWidget);
         await tester.pumpWidget(const SizedBox());
         session.dispose();
       });
+      }
     }
   }
 }

@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:async';
+import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -27,8 +29,12 @@ class ContentStore {
     if (uri?.host == 'puzzlequest.50sols.com' && uri?.scheme == 'http') {
       uri = uri!.replace(scheme:'https');
     }
-    if (uri == null || uri.scheme != 'https' || digest.length != 64 ||
-        uri.host != 'puzzlequest.50sols.com' || relativePath.contains('..')) {
+    if (uri == null || uri.scheme != 'https' ||
+        uri.host != 'puzzlequest.50sols.com' || uri.userInfo.isNotEmpty ||
+        uri.hasQuery || uri.hasFragment ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest) ||
+        !RegExp(r'^[A-Za-z0-9_./-]+$').hasMatch(relativePath) ||
+        relativePath.split('/').any((part) => part.isEmpty || part == '.' || part == '..')) {
       throw const FormatException('Untrusted content manifest');
     }
     final root = _cacheRoot ?? await getApplicationSupportDirectory();
@@ -41,14 +47,38 @@ class ContentStore {
       if (sha256.convert(b).toString() == digest) return b;
       await file.delete();
     }
-    final response = await _client.get(uri).timeout(const Duration(seconds: 25));
-    if (response.statusCode != 200) throw StateError('Content download failed');
-    final b = response.bodyBytes;
-    if (sha256.convert(b).toString() != digest) throw StateError('Content integrity check failed');
-    final temporary = File('${file.path}.partial');
-    await temporary.writeAsBytes(b, flush: true);
-    await temporary.rename(file.path);
-    return b;
+    // Retry transient socket resets/timeouts without changing the pinned revision.
+    // A failed response never reaches the verified on-disk cache.
+    final gatewayAllowed = RegExp(r'^[a-z0-9_]{3,100}$').hasMatch(level.id) &&
+        RegExp(r'^[a-f0-9-]{20,128}$').hasMatch(level.revision);
+    final gateway = gatewayAllowed ? Uri.https('puzzlequest.50sols.com',
+        '/api/v1/content/${level.id}/${level.revision}/$relativePath') : null;
+    Object? lastFailure;
+    for (var attempt=0; attempt<4; attempt++) {
+      final target = attempt == 0 || gateway == null || gateway == uri ? uri : gateway;
+      try {
+        final response = await _client.get(target).timeout(const Duration(seconds:25));
+        if (response.statusCode == 200) {
+          final b = response.bodyBytes;
+          if (sha256.convert(b).toString() != digest) {
+            throw const FormatException('Content integrity check failed');
+          }
+          final temporary = File('${file.path}.partial');
+          await temporary.writeAsBytes(b,flush:true);
+          await temporary.rename(file.path);
+          return b;
+        }
+        lastFailure = HttpException('Content download failed: $relativePath (HTTP ${response.statusCode})');
+        if (response.statusCode != 408 && response.statusCode != 429 &&
+            response.statusCode < 500 && (gateway == null || target == gateway)) break;
+      } on FormatException {
+        rethrow;
+      } on SocketException catch (e) { lastFailure=e;
+      } on http.ClientException catch (e) { lastFailure=e;
+      } on TimeoutException catch (e) { lastFailure=e; }
+      if (attempt<3) await Future<void>.delayed(Duration(milliseconds:400*math.pow(2,attempt).toInt()));
+    }
+    throw StateError('Content download failed: $relativePath ($lastFailure)');
   }
   Future<Uint8List> master(LevelSpec level) async {
     if (!level.downloadable) return bytes(level,'master.png',bundledPath:level.bundledMaster);

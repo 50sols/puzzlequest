@@ -1,0 +1,21 @@
+{
+  "from_version": "1.0.23",
+  "version": "1.0.24",
+  "php_min": "8.3.0",
+  "deployment_layout": "cpanel_fixed_subdomain_v1",
+  "include_bundled_art": false,
+  "files": [
+    "app/Http/Controllers/AdConfigController.php",
+    "app/Http/Controllers/AdminController.php",
+    "app/Services/AdConfiguration.php",
+    "app/Services/Ads.php",
+    "config/admin_forms.php",
+    "config/puzzlequest.php",
+    "resources/views/admin/module.blade.php",
+    "routes/api.php"
+  ],
+  "notes": "v1.0.23 -> v1.0.24: unite old and modern AdMob configuration APIs with legal/SSV/privacy and owner policy gates, emergency stop, and preserved data. No DB migrations, Composer or Flutter asset changes.",
+  "supported_from_versions": [
+    "1.0.23"
+  ]
+}

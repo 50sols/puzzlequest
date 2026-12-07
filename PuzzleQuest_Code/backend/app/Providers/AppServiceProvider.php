@@ -17,6 +17,27 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('identity',fn($r)=>Limit::perMinute(12)->by($r->ip()));
         RateLimiter::for('ssv',fn($r)=>Limit::perMinute(600)->by($r->ip()));
         RateLimiter::for('admin-login',fn($r)=>Limit::perMinute(5)->by($r->ip()));
+        RateLimiter::for('admin-push-test',function($r){
+            // Route throttle may run before the administrator middleware,
+            // so use the authenticated session ID rather than shared office IP.
+            $id=$r->session()->get('admin_id') ?? $r->ip();
+            return [Limit::perMinute(2)->by('test-push-minute:'.$id),
+                Limit::perDay(5)->by('test-push-day:'.$id)];
+        });
+        // Bulk ZIP scans can be repeated during editing. Separate the cheap
+        // preview and the destructive import budgets, and scope both to an
+        // authenticated administrator rather than a shared cPanel office IP.
+        RateLimiter::for('world-bulk-begin',fn($r)=>Limit::perMinute(5)
+            ->by('pq:bulk-begin:'.($r->session()->get('admin_id')??$r->ip())));
+        RateLimiter::for('world-bulk-step',fn($r)=>Limit::perMinute(40)
+            ->by('pq:bulk-step:'.($r->session()->get('admin_id')??$r->ip())));
+        RateLimiter::for('world-bulk',function($r){
+            $actor=$r->attributes->get('admin');
+            $identity=$actor ? 'admin:'.$actor->id : 'ip:'.$r->ip();
+            $import=$r->input('mode')==='import';
+            return Limit::perMinute($import?3:12)
+                ->by('puzzlequest:world-bulk:'.($import?'import:':'preview:').$identity);
+        });
         if(is_file(storage_path('installed.lock'))){
             try{if(Schema::hasTable('settings')){
                 $settings=app(\App\Services\Settings::class);
