@@ -96,9 +96,9 @@ jobs:
                   payload=z.read('release.json')
                   key.verify_key.verify(payload,base64.b64decode(z.read('release.sig').strip(),validate=True))
                   m=json.loads(payload)
-                  assert m['from_version']=='1.0.23' and m['version']=='1.0.24'
+                  assert m['from_version']=='1.0.24' and m['version']=='1.0.25'
                   assert m['git_sha']==env['GITHUB_SHA']
-                  assert len(m['files'])==8 and m['migrations']==[]
+                  assert len(m['files'])==4 and m['migrations']==[]
                   for f,digest in m['files'].items():
                       assert hashlib.sha256(z.read('payload/'+f)).hexdigest()==digest
               subprocess.run(['sha256sum','-c','SHA256SUMS.txt'],cwd=d,check=True)
