@@ -11,7 +11,6 @@ import '../core/api.dart';
 import '../core/ads_service.dart';
 import '../core/ad_policy.dart';
 import '../core/push_service.dart';
-import '../widgets/app_footer_banner.dart';
 import '../core/models.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
@@ -153,10 +152,32 @@ class _ScreenPageState extends State<ScreenPage> {
     finally{_handlingAction=false;}
   }
   String _errorText(Object e) {
+    if(e is RewardedAdException) {
+      return switch(e.code) {
+        'unavailable' => s.tr('الإعلان غير متاح الآن. حاول مرة تانية لاحقًا.', 'Ad unavailable. Please try again later.'),
+        'not_ready' => s.tr('إعلانات المكافآت غير مفعّلة حاليًا، جرّب لاحقًا.', 'Rewarded ads are not currently available.'),
+        _ => s.tr('تعذر عرض إعلان المكافأة. حاول لاحقًا.', 'Unable to show rewarded ad. Please try again.'),
+      };
+    }
     if(e is ApiException){if(e.status==0)return s.tr('لا يوجد اتصال بالخادم. حاول لاحقًا.','Cannot connect to server. Try again.');
       if(e.status==401)return s.tr('بيانات الدخول غير صحيحة','Invalid credentials');
       if(e.status==503)return s.tr('الخادم غير متاح الآن. استمر في اللعب المحلي.','Server unavailable. Continue offline practice.');
       switch(e.message){
+        case 'ad_request_pending':
+          return s.tr('يوجد إعلان مكافأة آخر قيد الانتظار. حاول لاحقًا.',
+              'Another reward request is pending. Please try later.');
+        case 'ad_configuration_changed':
+        case 'admob_not_configured':
+        case 'paid_ads_not_approved':
+        case 'rewarded_disabled':
+          return s.tr('إعلان المكافأة غير متاح من السيرفر حاليًا.',
+              'Rewarded ads are not enabled on the server right now.');
+        case 'bonus_already_claimed':
+          return s.tr('تم إضافة مكافأة هذه المرحلة بالفعل.',
+              'This stage bonus has already been credited.');
+        case 'bonus_only_for_first_completion':
+          return s.tr('مكافأة المضاعفة متاحة لأول إكمال للمرحلة فقط.',
+              'The bonus is only available for the first completion.');
         case 'email_unavailable_use_login_or_recovery':
           return s.tr('البريد مسجل بالفعل. استخدم تسجيل الدخول أو استعادة كلمة المرور.',
             'Email already registered. Sign in or recover your password.');
@@ -193,9 +214,6 @@ class _ScreenPageState extends State<ScreenPage> {
             constraints: const BoxConstraints(maxWidth: 560),
             child: Column(children: [
               Expanded(child: _homeScreen()),
-              if(_bannerAllowed) AppFooterBanner(session:s,
-                key:ValueKey(PuzzleAdPolicy.instance.unit('banner'))),
-
             ]),
           ));
         }),
@@ -217,17 +235,9 @@ class _ScreenPageState extends State<ScreenPage> {
         ),
         Expanded(child:_body()),
         if(hasBottomNav)_bottomNavigation(),
-        if(_bannerAllowed) AppFooterBanner(session:s,
-          key:ValueKey(PuzzleAdPolicy.instance.unit('banner'))),
       ]))),
     );
   }
-  // The ad is placed BELOW the page footer, never on puzzle gameplay,
-  // overlays, confirmation dialogs or the completion result.
-  bool get _bannerAllowed => const [2,3,4,8,9,11].contains(id) &&
-    s.authenticated && !s.offline && PuzzleAdPolicy.instance.bannerEnabled &&
-    PuzzleAdPolicy.instance.unit('banner')!=null;
-
   Widget _villageHomeButton() => IconButton(
     tooltip: s.tr('العودة إلى قريتي', 'Back to My Village'),
     constraints: const BoxConstraints.tightFor(width: 80, height: 48),
@@ -1474,7 +1484,9 @@ class _ScreenPageState extends State<ScreenPage> {
               ]),
               if(number(result['coins_awarded'])>0 && !_bonusCoinsClaimed &&
                  result['bonus_coins_claimed']!=true &&
-                 !s.offline && PuzzleAdPolicy.instance.rewardedEnabled)
+                 s.authenticated && !s.offline &&
+                 PuzzleAdPolicy.instance.rewardedEnabled &&
+                 PuzzleAdPolicy.instance.unit('rewarded')!=null)
                 Padding(padding:const EdgeInsets.only(top:14),
                   child:PQAction(
                     label:s.tr('ضاعف عملات المرحلة بإعلان اختياري (+500)',
@@ -1484,6 +1496,11 @@ class _ScreenPageState extends State<ScreenPage> {
                       if(attempt.isEmpty)return;
                       final watched=await RewardedAdsService(s).showRewarded(
                         attemptId:attempt,kind:'bonus_coins');
+                      if(watched['verification_pending']==true){
+                        _notice(s.tr('شاهدت الإعلان، لكن تأكيد المكافأة لم يصل بعد. تحقق من الرصيد أو حاول لاحقًا.',
+                                     'Ad completed. Reward verification is still pending; check your balance later.'));
+                        return;
+                      }
                       if(watched['test_ad']==true){
                         _notice(s.tr('إعلان تجريبي: لن تضاف عملات فعلية.',
                                      'Test ad: no real coins were awarded.'));

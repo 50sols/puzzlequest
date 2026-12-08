@@ -1,17 +1,15 @@
 {
-  "from_version": "1.0.24",
-  "version": "1.0.25",
+  "from_version": "1.0.25",
+  "version": "1.0.26",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
   "files": [
-    "app/Http/Controllers/AdminController.php",
-    "config/admin_forms.php",
-    "config/puzzlequest.php",
-    "resources/views/admin/module.blade.php"
+    "app/Services/Ads.php",
+    "config/puzzlequest.php"
   ],
-  "notes": "Fix corrupted Arabic labels and persisted Banner Policy controls; eliminate duplicate Ad Unit inputs while preserving saved metadata and fail-closed production. No database migrations or dependency changes.",
+  "notes": "Rewarded ad recovery: securely reuse the same pending SSV request after an AdMob no-fill/load failure. No automatic wallet credits, schema changes, secrets, or dependency changes.",
   "supported_from_versions": [
-    "1.0.24"
+    "1.0.25"
   ]
 }

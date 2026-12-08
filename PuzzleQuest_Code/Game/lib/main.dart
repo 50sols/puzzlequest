@@ -6,6 +6,8 @@ import 'core/session.dart';
 import 'core/theme.dart';
 import 'screens/screens.dart';
 import 'widgets/pq_widgets.dart';
+import 'widgets/app_footer_banner.dart';
+import 'widgets/persistent_banner_layout.dart';
 import 'core/ad_policy.dart';
 import 'core/orientation.dart';
 
@@ -79,6 +81,9 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> {
           if(mounted) _offerNotifications();
         });
       }
+      final showFooterBanner = session.ready && session.authenticated &&
+          !session.offline && PuzzleAdPolicy.instance.bannerEnabled &&
+          PuzzleAdPolicy.instance.unit('banner') != null;
       return MaterialApp(
     navigatorKey:_navigator,
     title:'PuzzleQuest',debugShowCheckedModeBanner:false,
@@ -90,8 +95,15 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> {
       GlobalWidgetsLocalizations.delegate,
       GlobalCupertinoLocalizations.delegate,
     ],
-    builder:(context,child)=>Directionality(textDirection:session.arabic?TextDirection.rtl:TextDirection.ltr,
-      child:PQBackdrop(child:child??const SizedBox())),
+    // Keep one banner outside Navigator so route changes, gameplay and dialogs
+    // never unmount the paid ad. The layout reserves space below every route.
+    builder:(context,child)=>Directionality(
+      textDirection:session.arabic?TextDirection.rtl:TextDirection.ltr,
+      child:PersistentBannerLayout(
+        body:PQBackdrop(child:child??const SizedBox()),
+        footer:showFooterBanner ? AppFooterBanner(session:session) : null,
+      ),
+    ),
     home:ScreenPage(
       key: ValueKey(session.ready && _startupComplete
         ? ((session.authenticated || session.offlineGuest) ? 2 : 18) : 1),
