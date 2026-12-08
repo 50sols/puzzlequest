@@ -1,6 +1,6 @@
 {
-  "from_version": "1.0.26",
-  "version": "1.0.27",
+  "from_version": "1.0.27",
+  "version": "1.0.28",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
@@ -8,8 +8,8 @@
     "app/Services/Ads.php",
     "config/puzzlequest.php"
   ],
-  "notes": "Fix false rewarded ad pending conflict between distinct stages or reward types. Reuse the same request for retries on the same attempt and type while retaining independent authenticated Google SSV verification for old and new requests. No schema changes or balance grants without SSV.",
+  "notes": "Fix Google AdMob SSV reward-item and reward-amount metadata binding: accept authentic positive provider-configured amounts and names, with strict ECDSA, request/player/ad-unit/transaction checks and idempotent fixed game payouts. No migrations, credential changes or local coin credits.",
   "supported_from_versions": [
-    "1.0.26"
+    "1.0.27"
   ]
 }

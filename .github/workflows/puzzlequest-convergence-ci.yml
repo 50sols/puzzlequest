@@ -63,19 +63,19 @@ jobs:
           php -l routes/api.php
           php artisan test
 
-      - name: Confirm v1.0.27 source and safe update file list
+      - name: Confirm v1.0.28 source and safe update file list
         run: |
           python3 - <<'PY'
           import json
           from pathlib import Path
           spec=json.loads(Path('release/update-files.json').read_text())
-          assert spec['from_version']=='1.0.26'
-          assert spec['version']=='1.0.27'
+          assert spec['from_version']=='1.0.27'
+          assert spec['version']=='1.0.28'
           assert not spec['include_bundled_art']
           assert len(spec['files'])==2
           assert not any(f.startswith(('storage/','database/migrations/','.env')) for f in spec['files'])
-          assert Path('VERSION').read_text().strip()=='1.0.27'
-          assert "'version' => '1.0.27'" in Path('config/puzzlequest.php').read_text()
+          assert Path('VERSION').read_text().strip()=='1.0.28'
+          assert "'version' => '1.0.28'" in Path('config/puzzlequest.php').read_text()
           PY
 
       - name: Validate signed Update ZIP format using ephemeral key
@@ -85,18 +85,18 @@ jobs:
           import base64,hashlib,json,os,pathlib,subprocess,sys,tempfile,zipfile
           from nacl.signing import SigningKey
           key=SigningKey.generate()
-          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.27-ci-') as d:
+          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.28-ci-') as d:
               env=os.environ.copy()
               env['PUZZLEQUEST_UPDATE_SIGNING_KEY_B64']=base64.b64encode(bytes(key)).decode()
               env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']=base64.b64encode(bytes(key.verify_key)).decode()
               subprocess.run([sys.executable,'tools_build_cpanel_update.py','--out',d],check=True,env=env)
-              p=pathlib.Path(d)/'PuzzleQuest-Update-v1.0.27.zip'
+              p=pathlib.Path(d)/'PuzzleQuest-Update-v1.0.28.zip'
               with zipfile.ZipFile(p) as z:
                   assert z.testzip() is None
                   payload=z.read('release.json')
                   key.verify_key.verify(payload,base64.b64decode(z.read('release.sig').strip(),validate=True))
                   m=json.loads(payload)
-                  assert m['from_version']=='1.0.26' and m['version']=='1.0.27'
+                  assert m['from_version']=='1.0.27' and m['version']=='1.0.28'
                   assert m['git_sha']==env['GITHUB_SHA']
                   assert len(m['files'])==2 and m['migrations']==[]
                   for f,digest in m['files'].items():
