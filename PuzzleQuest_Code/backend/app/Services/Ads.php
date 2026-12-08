@@ -22,14 +22,16 @@ final class Ads {
             if(!$original||(Json::read($original->metadata)['attempt_id']??null)!==$attempt)Json::fail('bonus_only_for_first_completion',409);
             if(DB::table('reward_requests')->where('attempt_id',$attempt)->where('type','bonus_coins')->where('state','granted')->exists())Json::fail('bonus_already_claimed',409);
         }
-        // A failed/no-fill AdMob load must not strand the player for 24 hours.
-        // Reuse exactly the same pending, SSV-bound request on an explicit retry.
-        // A different attempt/type remains blocked, and no wallet grant occurs here.
+        // A 24-hour SSV confirmation window is NOT a 24-hour global ad lock.
+        // Reuse only the same pending attempt AND reward type on explicit retry.
+        // Other stages / reward types may request their own ads while older SSV
+        // callbacks remain valid; no reward is ever granted without Google SSV.
+        // Idempotent middleware locks this user's row for the full transaction,
+        // preventing concurrent duplicate requests across devices.
         $pending=DB::table('reward_requests')->where('user_id',$uid)
+            ->where('attempt_id',$attempt)->where('type',$type)
             ->where('state','pending')->where('expires_at','>',now())
             ->orderByDesc('created_at')->first();
-        if($pending && ($pending->attempt_id!==$attempt || $pending->type!==$type))
-            Json::fail('ad_request_pending',409);
         if($pending && $pending->ad_unit!==$configured)
             Json::fail('ad_configuration_changed',409);
         if($type==='hint'){
