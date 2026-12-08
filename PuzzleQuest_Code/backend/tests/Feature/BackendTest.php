@@ -196,6 +196,43 @@ final class BackendTest extends TestCase {
         app(\App\Services\AdConfiguration::class)->setProductionLive(true);
     }
     public function test_ssv_requires_real_signature_and_duplicate_callback_never_grants_twice(): void {$u=$this->guest();$a=$this->start($u);$this->enableRewardedAdsForTests();$request=$this->postJson('/api/v1/ads/requests',['attempt_id'=>$a['id'],'type'=>'hint'],$this->headers($u))->assertCreated()->json();$key=openssl_pkey_new(['config'=>__DIR__.'/../Fixtures/openssl.cnf','private_key_type'=>OPENSSL_KEYTYPE_EC,'curve_name'=>'prime256v1']);$public=openssl_pkey_get_details($key)['key'];Cache::put('admob:ssv:keys',[['keyId'=>7,'pem'=>$public]],3600);$query=http_build_query(['ad_network'=>'1','ad_unit'=>'ca-app-pub-3218037275900725/0123456789','custom_data'=>$request['reward_request_id'],'reward_amount'=>'1','reward_item'=>'hint','timestamp'=>(string)(now()->timestamp*1000),'transaction_id'=>'transaction-1','user_id'=>(string)$u['player']['id']],'','&',PHP_QUERY_RFC3986);openssl_sign($query,$signature,$key,OPENSSL_ALGO_SHA256);$url='/api/v1/ads/ssv?'.$query.'&signature='.rtrim(strtr(base64_encode($signature),'+/','-_'),'=').'&key_id=7';$this->getJson($url)->assertOk();$this->getJson($url)->assertOk()->assertJsonPath('duplicate',true);$this->assertSame(3,app(Wallet::class)->balance($u['player']['id'])['hints']);$this->getJson(str_replace('reward_amount=1','reward_amount=2',$url))->assertBadRequest();}
+
+    public function test_signed_admob_reward_metadata_can_differ_from_internal_reward_type(): void {
+        $u=$this->guest();
+        $a=$this->start($u);
+        $this->enableRewardedAdsForTests();
+        $id=$this->postJson('/api/v1/ads/requests',
+            ['attempt_id'=>$a['id'],'type'=>'hint'],$this->headers($u))
+            ->assertCreated()->json('reward_request_id');
+        $key=openssl_pkey_new(['config'=>__DIR__.'/../Fixtures/openssl.cnf',
+            'private_key_type'=>OPENSSL_KEYTYPE_EC,'curve_name'=>'prime256v1']);
+        $public=openssl_pkey_get_details($key)['key'];
+        Cache::put('admob:ssv:keys',[['keyId'=>31,'pem'=>$public]],3600);
+        $signedUrl=function(string $amount,string $item,string $tx) use($key,$u,$id): string {
+            $query=http_build_query([
+                'ad_network'=>'1','ad_unit'=>'ca-app-pub-3218037275900725/0123456789',
+                'custom_data'=>$id,'reward_amount'=>$amount,'reward_item'=>$item,
+                'timestamp'=>(string)(now()->timestamp*1000),
+                'transaction_id'=>$tx,'user_id'=>(string)$u['player']['id'],
+            ],'','&',PHP_QUERY_RFC3986);
+            openssl_sign($query,$signature,$key,OPENSSL_ALGO_SHA256);
+            return '/api/v1/ads/ssv?'.$query.'&signature='.
+                rtrim(strtr(base64_encode($signature),'+/','-_'),'=').'&key_id=31';
+        };
+        // Even an authentically signed callback with bad nonpositive reward
+        // metadata must never mint anything.
+        $this->getJson($signedUrl('0','Coins','metadata-zero'))->assertBadRequest();
+        $this->getJson($signedUrl('5','','metadata-blank'))->assertBadRequest();
+        $this->assertSame('pending',DB::table('reward_requests')->where('id',$id)->value('state'));
+        // AdMob sets reward_amount and reward_item from its own unit settings:
+        // these do not have to match our fixed "1" or internal "hint" names.
+        $url=$signedUrl('5','Coins','metadata-valid');
+        $this->getJson($url)->assertOk()->assertJsonPath('accepted',true);
+        $this->getJson($url)->assertOk()->assertJsonPath('duplicate',true);
+        $this->assertSame(3,app(Wallet::class)->balance($u['player']['id'])['hints']);
+        $this->assertSame(1,DB::table('reward_requests')->where('id',$id)
+            ->where('state','granted')->count());
+    }
     public function test_bonus_coins_requires_first_completion_and_signed_ssv_once(): void {
         $u=$this->guest();$uid=$u['player']['id'];$a=$this->start($u);
         $this->enableRewardedAdsForTests();

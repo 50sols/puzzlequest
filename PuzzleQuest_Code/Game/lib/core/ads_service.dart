@@ -4,6 +4,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'session.dart';
 import 'api.dart';
 import 'ad_policy.dart';
+import 'reward_confirmation.dart';
 import 'models.dart';
 
 /// Ads never grant resources locally. Only a signed Google SSV callback to
@@ -172,12 +173,13 @@ class RewardedAdsService {
     // ad impression. This is display-only until the server confirms SSV.
     if(request['reused']==true){
       try {
-        final status=await session.api.get('ads/requests/$rewardId');
+        final status=await session.api.get('ads/requests/$rewardId')
+          .timeout(const Duration(seconds:5));
         if(obj(status['request'])['state']=='granted'){
-          await session.refreshPlayer();
+          await _refreshConfirmedBalance();
           return {'already_granted':true};
         }
-      }catch(_){ /* Try a new impression for the same pending SSV request. */ }
+      }catch(_){ /* Retry the same ungranted SSV request. */ }
     }
     await MobileAds.instance.initialize();
     final loaded=Completer<RewardedAd>();
@@ -206,36 +208,80 @@ class RewardedAdsService {
         });
     }on RewardedAdException{rethrow;}
     catch(_){throw const RewardedAdException('unavailable');}
+
     final finished=Completer<void>();
+    final earnedOnDevice=Completer<void>();
     try {
       await ad.setServerSideOptions(ServerSideVerificationOptions(
         userId:'${ssv['user_id']}', customData:'${ssv['custom_data']}',
       ));
       ad.fullScreenContentCallback=FullScreenContentCallback<RewardedAd>(
-        onAdDismissedFullScreenContent:(_) {if(!finished.isCompleted)finished.complete();},
+        onAdDismissedFullScreenContent:(_) {
+          if(!finished.isCompleted)finished.complete();
+        },
         onAdFailedToShowFullScreenContent:(_,error) {
-          if(!finished.isCompleted)finished.completeError(const RewardedAdException('unavailable'));
+          if(!finished.isCompleted) {
+            finished.completeError(const RewardedAdException('unavailable'));
+          }
         },
       );
-      await ad.show(onUserEarnedReward:(_, reward){
-        // Google confirmation on device is NOT an SSV grant.
+      await ad.show(onUserEarnedReward:(_, reward) {
+        // SDK acknowledgement is UX-only: NEVER credit the wallet here.
+        if(!earnedOnDevice.isCompleted)earnedOnDevice.complete();
       });
-      await finished.future.timeout(const Duration(minutes:3));
+      // Normally dismissal resolves immediately. Mediation SDKs occasionally
+      // omit a dismissal event; release the loading state shortly after the
+      // actual SDK reward event instead of spinning for three minutes.
+      await Future.any(<Future<void>>[
+        finished.future,
+        earnedOnDevice.future.then((_) async {
+          await Future<void>.delayed(const Duration(seconds:12));
+        }),
+      ]).timeout(const Duration(seconds:90),
+        onTimeout:()=>throw const RewardedAdException('unavailable'));
     } finally {await ad.dispose();}
-    for(var i=0;i<12;i++){
-      await Future<void>.delayed(const Duration(seconds:2));
+    // Different mediation adapters may fire "earned" after "dismissed".
+    if(!earnedOnDevice.isCompleted){
       try {
-        final status=await session.api.get('ads/requests/$rewardId');
-        if(obj(status['request'])['state']=='granted') {
-          await session.refreshPlayer();
-          return status;
-        }
-      }catch(_){
-        // Transient network failures must not be reported as revoked rewards.
+        await earnedOnDevice.future.timeout(const Duration(seconds:2));
+      }on TimeoutException{
+        // No trusted client-side completion signal yet. Still perform one
+        // authenticated status lookup in case Google SSV already arrived.
       }
     }
-    // Do not award anything locally: an authenticated SSV callback may still
-    // arrive later and the UI can reconcile the same request on retry.
+    if(!earnedOnDevice.isCompleted){
+      try {
+        final status=await session.api.get('ads/requests/$rewardId')
+          .timeout(const Duration(seconds:4));
+        if(obj(status['request'])['state']=='granted'){
+          await _refreshConfirmedBalance();
+          return {'confirmed':true,'reward_request_id':rewardId};
+        }
+      }catch(_){}
+      return {'ad_not_completed':true,'reward_request_id':rewardId};
+    }
+
+    // Confirmation can be delayed independently of the SDK. Cap polling at
+    // ten seconds (including network errors), release the button in all cases,
+    // and let the player check again WITHOUT replaying an advertisement.
+    final confirmed=await const RewardConfirmationPoller().waitForGrant(()async{
+      final response=await session.api.get('ads/requests/$rewardId');
+      return obj(response['request'])['state']=='granted';
+    }).timeout(const Duration(seconds:10),onTimeout:()=>false);
+    if(confirmed){
+      await _refreshConfirmedBalance();
+      return {'confirmed':true,'reward_request_id':rewardId};
+    }
     return {'verification_pending':true,'reward_request_id':rewardId};
   }
+
+  Future<void> _refreshConfirmedBalance() async {
+    try {
+      await session.refreshPlayer().timeout(const Duration(seconds:5));
+    }catch(_){
+      // The signed reward is already granted server-side. Transient /me
+      // failures should not leave the rewarded CTA spinning indefinitely.
+    }
+  }
+
 }

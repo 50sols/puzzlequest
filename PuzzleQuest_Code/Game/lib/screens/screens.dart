@@ -20,6 +20,7 @@ import '../widgets/verified_level_image.dart';
 import '../widgets/waterfall_motion.dart';
 import '../widgets/reward_shine.dart';
 import '../widgets/game_art_button.dart';
+import '../widgets/puzzle_action_blocker.dart';
 import '../widgets/level_tile_lighting.dart';
 import '../widgets/mission_claim_button.dart';
 import '../widgets/world_card_lighting.dart';
@@ -62,8 +63,11 @@ class ScreenPage extends StatefulWidget {
 class _ScreenPageState extends State<ScreenPage> {
   final StudioArtworkStore _shopArtStore=StudioArtworkStore();
   final Map<String,Future<File?>> _shopArtLoads={};
+  bool _preparingNavigation=false;
   bool _completionPending = false;
   bool _bonusCoinsClaimed = false;
+  String? _pendingBonusRewardId;
+  String? _pendingBonusAttemptId;
   LevelSpec? _pinnedGameplayLevel;
   bool? _pinnedPracticeMode;
   int _levelPage = 0;
@@ -115,16 +119,33 @@ class _ScreenPageState extends State<ScreenPage> {
     });
   }
   Future<void> _navigate(int target,[Map<String,dynamic> extra=const {}]) async {
-    // Pull newly approved worlds/scenes when opening the hub or returning home.
-    // Previously only entering a puzzle refreshed the dynamic catalogue.
-    if ((target == 2 || target == 3 || target == 5) &&
-        s.authenticated && !s.offline) {
-      try { await s.refreshCatalog(); } catch (_) {}
-      if (!mounted) return;
+    // Show a blocking loader for foreground I/O; hide it before the route
+    // is pushed so browsing a stage never leaves a stuck loading overlay.
+    if(_preparingNavigation)return;
+    _preparingNavigation=true;
+    if(mounted)setState((){});
+    try{
+      if(target==4 && extra['world'] is String){
+        await s.chooseWorld(extra['world'] as String);
+      }
+      if((target==2||target==3||target==4||target==5) &&
+         s.authenticated&&!s.offline){
+        try{
+          await s.refreshCatalog().timeout(const Duration(seconds:18));
+        }catch(_){
+          // Keep showing previously authorized cached stages if offline.
+        }
+      }
+      if(!mounted)return;
+    }finally{
+      _preparingNavigation=false;
+      if(mounted)setState((){});
     }
-    await Navigator.push(context,MaterialPageRoute(builder:(_)=>ScreenPage(session:s,id:target,extra:extra)));
-    if (mounted) setState(() {
-      if (id == 2 || id == 3 || id == 4) {
+    if(!mounted)return;
+    await Navigator.push(context,MaterialPageRoute(
+      builder:(_)=>ScreenPage(session:s,id:target,extra:extra)));
+    if(mounted)setState((){
+      if(id==2||id==3||id==4){
         _queries.remove('collections');
         _queries.remove('village');
         _queries.remove('missions');
@@ -145,11 +166,15 @@ class _ScreenPageState extends State<ScreenPage> {
   Future<void> _perform(Future<void> Function() body, {int? next}) async {
     if(_handlingAction)return; // UI double taps must not double-spend.
     _handlingAction=true;
+    if(mounted)setState((){}); // Lock input and reveal loading immediately.
     try{await body();if(!mounted){return;}if(next!=null) {if(next==2){_home();}else{_navigate(next);}} else {setState((){});}}
     catch (e) {
       if (mounted) await showPuzzleMessage(context, _errorText(e), warning: true);
     }
-    finally{_handlingAction=false;}
+    finally{
+      _handlingAction=false;
+      if(mounted)setState((){}); // Always unlock on completion or failure.
+    }
   }
   String _errorText(Object e) {
     if(e is RewardedAdException) {
@@ -206,9 +231,9 @@ class _ScreenPageState extends State<ScreenPage> {
   }
   String _title()=>s.arabic?_screenTitles[id]![0]:_screenTitles[id]![1];
   @override Widget build(BuildContext context){
-    if (id == 1) return Scaffold(body: SafeArea(child: _splash()));
+    if (id == 1) return _blocking(Scaffold(body: SafeArea(child: _splash())));
     if (id == 2) {
-      return Scaffold(body: SafeArea(
+      return _blocking(Scaffold(body: SafeArea(
         child: LayoutBuilder(builder: (context, bounds) {
           return Center(child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
@@ -217,10 +242,10 @@ class _ScreenPageState extends State<ScreenPage> {
             ]),
           ));
         }),
-      ));
+      )));
     }
     final hasBottomNav=id == 11 || id == 8;
-    return Scaffold(
+    return _blocking(Scaffold(
       body:PQBackdrop(bright:[2,3,4].contains(id),child:SafeArea(child:Column(children:[
         if (const [3, 4, 5, 8, 9, 10, 11, 33].contains(id))
           _worldsHeader(title: id == 33 ? s.tr('تسجيل الدخول اليومي', 'Daily check-in') : id == 4 ? _levelWorldName : id == 5 && _currentLevel != null
@@ -236,8 +261,15 @@ class _ScreenPageState extends State<ScreenPage> {
         Expanded(child:_body()),
         if(hasBottomNav)_bottomNavigation(),
       ]))),
-    );
+    ));
   }
+  Widget _blocking(Widget page)=>PuzzleActionBlocker(
+    busy:_handlingAction||_preparingNavigation,
+    label:_preparingNavigation
+      ?s.tr('جاري فتح الصفحة...', 'Opening page...')
+      :s.tr('جاري تنفيذ العملية...', 'Processing...'),
+    child:page,
+  );
   Widget _villageHomeButton() => IconButton(
     tooltip: s.tr('العودة إلى قريتي', 'Back to My Village'),
     constraints: const BoxConstraints.tightFor(width: 80, height: 48),
@@ -433,8 +465,6 @@ class _ScreenPageState extends State<ScreenPage> {
       confirmed:s.authenticated && data['pictures'] is List);
 
   Future<void> _openHomeWorldLevels(String worldId) async {
-    await s.chooseWorld(worldId);
-    if(!mounted)return;
     await _navigate(4,{'world':worldId});
   }
 
@@ -582,7 +612,7 @@ class _ScreenPageState extends State<ScreenPage> {
             enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
             child:GameArtButton(asset:'assets/ui/buttons/play_art.png',
               label:s.tr('العب','Play'),crop:const Rect.fromLTRB(.03,.12,.97,.88),
-              sourceAspectRatio:3,onPressed:()=>_navigate(3))))),
+              sourceAspectRatio:3,onPressed:()=>_openHomeWorldLevels(active))))),
         _homeWorldStrip(ids,data,scale),
         if(s.offline)Padding(padding:EdgeInsets.only(bottom:2*scale),
           child:Text(s.tr('اللعب المحلي متاح — المكافآت تتطلب الاتصال',
@@ -1016,10 +1046,7 @@ class _ScreenPageState extends State<ScreenPage> {
           side: PQWorldCardLighting.rim(accent, available: visibleOpen)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: visibleOpen ? () async {
-            await s.chooseWorld(worldId);
-            if(mounted)await _navigate(4, {'world': worldId});
-          } : null,
+          onTap: visibleOpen ? ()=>_openHomeWorldLevels(worldId) : null,
           child: Stack(children: [
             Positioned.fill(child: ColorFiltered(
               colorFilter:ColorFilter.mode(
@@ -1489,16 +1516,58 @@ class _ScreenPageState extends State<ScreenPage> {
                  PuzzleAdPolicy.instance.unit('rewarded')!=null)
                 Padding(padding:const EdgeInsets.only(top:14),
                   child:PQAction(
-                    label:s.tr('ضاعف عملات المرحلة بإعلان اختياري (+500)',
-                               'Double stage coins with an optional ad (+500)'),
+                    label:_pendingBonusAttemptId=='${result['id']??''}' &&
+                          _pendingBonusRewardId!=null
+                      ? s.tr('التحقق من اعتماد المكافأة', 'Check reward confirmation')
+                      : s.tr('ضاعف عملات المرحلة بإعلان اختياري (+500)',
+                             'Double stage coins with an optional ad (+500)'),
                     onPressed:()=>_perform(()async{
                       final attempt='${result['id']??''}';
                       if(attempt.isEmpty)return;
+                      // A player who already watched the ad can check the
+                      // signed server result without paying another impression.
+                      if(_pendingBonusAttemptId==attempt &&
+                         _pendingBonusRewardId!=null){
+                        try{
+                          final status=await s.api.get(
+                            'ads/requests/$_pendingBonusRewardId')
+                            .timeout(const Duration(seconds:6));
+                          if(obj(status['request'])['state']=='granted'){
+                            try{
+                              await s.refreshPlayer().timeout(
+                                const Duration(seconds:5));
+                            }catch(_){}
+                            if(mounted)setState((){
+                              _bonusCoinsClaimed=true;
+                              _pendingBonusRewardId=null;
+                              _pendingBonusAttemptId=null;
+                            });
+                            _notice(s.tr('تم اعتماد المكافأة من Google.',
+                                         'Reward confirmed by Google SSV.'));
+                          }else{
+                            _notice(s.tr('مكافأتك لا تزال قيد التحقق من Google. يمكنك متابعة اللعب وإعادة التحقق لاحقًا.',
+                                         'Google is still verifying your reward. You can play and check again later.'));
+                          }
+                        }catch(_){
+                          _notice(s.tr('تعذر الاتصال بالسيرفر للتحقق. حاول لاحقًا بدون مشاهدة إعلان جديد.',
+                                       'Could not check the server. Try checking again without watching another ad.'));
+                        }
+                        return;
+                      }
                       final watched=await RewardedAdsService(s).showRewarded(
                         attemptId:attempt,kind:'bonus_coins');
+                      if(watched['ad_not_completed']==true){
+                        _notice(s.tr('لم يصل إشعار إكمال الإعلان من Google. حاول عرض الإعلان مرة أخرى.',
+                                     'No ad-completion signal was received. You may try again.'));
+                        return;
+                      }
                       if(watched['verification_pending']==true){
-                        _notice(s.tr('شاهدت الإعلان، لكن تأكيد المكافأة لم يصل بعد. تحقق من الرصيد أو حاول لاحقًا.',
-                                     'Ad completed. Reward verification is still pending; check your balance later.'));
+                        if(mounted)setState((){
+                          _pendingBonusAttemptId=attempt;
+                          _pendingBonusRewardId='${watched['reward_request_id']}';
+                        });
+                        _notice(s.tr('الإعلان اكتمل. تأكيد المكافأة ما زال قيد التحقق؛ اضغط «التحقق من اعتماد المكافأة» لاحقًا دون مشاهدة إعلان جديد.',
+                                     'Ad completed. Reward verification is pending. Tap Check reward confirmation later without watching another ad.'));
                         return;
                       }
                       if(watched['test_ad']==true){
@@ -1506,7 +1575,11 @@ class _ScreenPageState extends State<ScreenPage> {
                                      'Test ad: no real coins were awarded.'));
                         return;
                       }
-                      if(mounted)setState(()=>_bonusCoinsClaimed=true);
+                      if(mounted)setState((){
+                        _bonusCoinsClaimed=true;
+                        _pendingBonusRewardId=null;
+                        _pendingBonusAttemptId=null;
+                      });
                       _notice(s.tr('تم اعتماد المكافأة بعد تحقق Google.',
                                    'Bonus confirmed by Google SSV.'));
                     }),
