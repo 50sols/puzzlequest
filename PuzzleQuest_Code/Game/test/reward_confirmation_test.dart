@@ -29,7 +29,7 @@ void main(){
     var calls=0;
     final granted=await const RewardConfirmationPoller().waitForGrant(()async{
       calls++;
-      if(calls==1)throw const TimeoutException('network unavailable');
+      if(calls==1)throw TimeoutException('network unavailable');
       return calls==3;
     },sleep:(_)async{});
     expect(granted,isTrue);
