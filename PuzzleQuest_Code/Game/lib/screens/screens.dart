@@ -64,6 +64,8 @@ class _ScreenPageState extends State<ScreenPage> {
   final Map<String,Future<File?>> _shopArtLoads={};
   bool _completionPending = false;
   bool _bonusCoinsClaimed = false;
+  String? _pendingBonusRewardId;
+  String? _pendingBonusAttemptId;
   LevelSpec? _pinnedGameplayLevel;
   bool? _pinnedPracticeMode;
   int _levelPage = 0;
@@ -1489,16 +1491,58 @@ class _ScreenPageState extends State<ScreenPage> {
                  PuzzleAdPolicy.instance.unit('rewarded')!=null)
                 Padding(padding:const EdgeInsets.only(top:14),
                   child:PQAction(
-                    label:s.tr('ضاعف عملات المرحلة بإعلان اختياري (+500)',
-                               'Double stage coins with an optional ad (+500)'),
+                    label:_pendingBonusAttemptId=='${result['id']??''}' &&
+                          _pendingBonusRewardId!=null
+                      ? s.tr('التحقق من اعتماد المكافأة', 'Check reward confirmation')
+                      : s.tr('ضاعف عملات المرحلة بإعلان اختياري (+500)',
+                             'Double stage coins with an optional ad (+500)'),
                     onPressed:()=>_perform(()async{
                       final attempt='${result['id']??''}';
                       if(attempt.isEmpty)return;
+                      // A player who already watched the ad can check the
+                      // signed server result without paying another impression.
+                      if(_pendingBonusAttemptId==attempt &&
+                         _pendingBonusRewardId!=null){
+                        try{
+                          final status=await s.api.get(
+                            'ads/requests/$_pendingBonusRewardId')
+                            .timeout(const Duration(seconds:6));
+                          if(obj(status['request'])['state']=='granted'){
+                            try{
+                              await s.refreshPlayer().timeout(
+                                const Duration(seconds:5));
+                            }catch(_){}
+                            if(mounted)setState((){
+                              _bonusCoinsClaimed=true;
+                              _pendingBonusRewardId=null;
+                              _pendingBonusAttemptId=null;
+                            });
+                            _notice(s.tr('تم اعتماد المكافأة من Google.',
+                                         'Reward confirmed by Google SSV.'));
+                          }else{
+                            _notice(s.tr('مكافأتك لا تزال قيد التحقق من Google. يمكنك متابعة اللعب وإعادة التحقق لاحقًا.',
+                                         'Google is still verifying your reward. You can play and check again later.'));
+                          }
+                        }catch(_){
+                          _notice(s.tr('تعذر الاتصال بالسيرفر للتحقق. حاول لاحقًا بدون مشاهدة إعلان جديد.',
+                                       'Could not check the server. Try checking again without watching another ad.'));
+                        }
+                        return;
+                      }
                       final watched=await RewardedAdsService(s).showRewarded(
                         attemptId:attempt,kind:'bonus_coins');
+                      if(watched['ad_not_completed']==true){
+                        _notice(s.tr('لم يصل إشعار إكمال الإعلان من Google. حاول عرض الإعلان مرة أخرى.',
+                                     'No ad-completion signal was received. You may try again.'));
+                        return;
+                      }
                       if(watched['verification_pending']==true){
-                        _notice(s.tr('شاهدت الإعلان، لكن تأكيد المكافأة لم يصل بعد. تحقق من الرصيد أو حاول لاحقًا.',
-                                     'Ad completed. Reward verification is still pending; check your balance later.'));
+                        if(mounted)setState((){
+                          _pendingBonusAttemptId=attempt;
+                          _pendingBonusRewardId='${watched['reward_request_id']}';
+                        });
+                        _notice(s.tr('الإعلان اكتمل. تأكيد المكافأة ما زال قيد التحقق؛ اضغط «التحقق من اعتماد المكافأة» لاحقًا دون مشاهدة إعلان جديد.',
+                                     'Ad completed. Reward verification is pending. Tap Check reward confirmation later without watching another ad.'));
                         return;
                       }
                       if(watched['test_ad']==true){
@@ -1506,7 +1550,11 @@ class _ScreenPageState extends State<ScreenPage> {
                                      'Test ad: no real coins were awarded.'));
                         return;
                       }
-                      if(mounted)setState(()=>_bonusCoinsClaimed=true);
+                      if(mounted)setState((){
+                        _bonusCoinsClaimed=true;
+                        _pendingBonusRewardId=null;
+                        _pendingBonusAttemptId=null;
+                      });
                       _notice(s.tr('تم اعتماد المكافأة بعد تحقق Google.',
                                    'Bonus confirmed by Google SSV.'));
                     }),
