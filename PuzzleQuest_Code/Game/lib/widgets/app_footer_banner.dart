@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import '../core/banner_config.dart';
+import '../core/ad_policy.dart';
 import '../core/session.dart';
 
 /// Server permission is required before every banner lifecycle. Temporary
@@ -88,8 +89,10 @@ class AppFooterBannerState extends State<AppFooterBanner> {
       if (state == BannerRemoteState.enabled) {
         _configBackoff.reset();
         final snapshot = _remote.snapshot!;
-        final nextUnit = defaultTargetPlatform == TargetPlatform.iOS
-            ? snapshot.iosUnit : snapshot.androidUnit;
+        final nextUnit = PuzzleAdPolicy.testMode
+            ? (PuzzleAdPolicy.instance.unit('banner') ?? '')
+            : (defaultTargetPlatform == TargetPlatform.iOS
+                ? snapshot.iosUnit : snapshot.androidUnit);
         if (nextUnit.isEmpty) {
           _resetAds();
           _unit = null; // No eligible AdMob unit for this OS.
@@ -126,8 +129,10 @@ class AppFooterBannerState extends State<AppFooterBanner> {
     _resetAds();
     if (_remote.state == BannerRemoteState.enabled &&
         _remote.snapshot != null) {
-      _unit = defaultTargetPlatform == TargetPlatform.iOS
-          ? _remote.snapshot!.iosUnit : _remote.snapshot!.androidUnit;
+      _unit = PuzzleAdPolicy.testMode
+          ? PuzzleAdPolicy.instance.unit('banner')
+          : (defaultTargetPlatform == TargetPlatform.iOS
+              ? _remote.snapshot!.iosUnit : _remote.snapshot!.androidUnit);
       unawaited(_load());
     } else {
       unawaited(_refreshConfig());
