@@ -199,12 +199,12 @@ final class BackendTest extends TestCase {
     public function test_bonus_coins_requires_first_completion_and_signed_ssv_once(): void {
         $u=$this->guest();$uid=$u['player']['id'];$a=$this->start($u);
         $this->enableRewardedAdsForTests();
-        $this->postJson('/api/v1/ads/requests',['attempt_id'=>$a['id'],'type'=>'bonus_coins'],$this->headers($u))->assertCreated()->assertJsonPath('reward_request_id',$request['reward_request_id'])->assertJsonPath('reused',true);
+        $this->postJson('/api/v1/ads/requests',['attempt_id'=>$a['id'],'type'=>'bonus_coins'],$this->headers($u))->assertStatus(409);
         $completed=$this->complete($u,$a['id']);
         $this->assertSame(500,$completed['coins_awarded']);
         $this->assertFalse($completed['bonus_coins_claimed']);
         $request=$this->postJson('/api/v1/ads/requests',['attempt_id'=>$a['id'],'type'=>'bonus_coins'],$this->headers($u))->assertCreated()->json();
-        $this->postJson('/api/v1/ads/requests',['attempt_id'=>$a['id'],'type'=>'bonus_coins'],$this->headers($u))->assertStatus(409);
+        $this->postJson('/api/v1/ads/requests',['attempt_id'=>$a['id'],'type'=>'bonus_coins'],$this->headers($u))->assertCreated()->assertJsonPath('reward_request_id',$request['reward_request_id'])->assertJsonPath('reused',true);
         $key=openssl_pkey_new(['config'=>__DIR__.'/../Fixtures/openssl.cnf','private_key_type'=>OPENSSL_KEYTYPE_EC,'curve_name'=>'prime256v1']);
         $public=openssl_pkey_get_details($key)['key'];
         Cache::put('admob:ssv:keys',[['keyId'=>17,'pem'=>$public]],3600);
