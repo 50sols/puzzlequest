@@ -10,6 +10,7 @@ import 'package:puzzlequest_game/core/models.dart';
 import 'package:puzzlequest_game/core/theme.dart';
 import 'package:puzzlequest_game/screens/screens.dart';
 import 'package:puzzlequest_game/widgets/published_village_scene.dart';
+import 'package:puzzlequest_game/widgets/game_art_button.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -128,6 +129,28 @@ void main() {
     await tester.pump();
     expect(s.selectedWorldId,'snow_land');
     expect(find.text('Snow Land'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('home Play opens current world stage grid, not Worlds hub',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final s=makeSession()..arabic=false;
+    addTearDown(s.dispose);
+    await s.chooseWorld('snow_land');
+    await tester.pumpWidget(MaterialApp(theme:puzzleTheme(false),
+      home:ScreenPage(session:s,id:2)));
+    await tester.pump();
+    final play=find.byWidgetPredicate((widget)=>
+      widget is GameArtButton && widget.label=='Play');
+    expect(play,findsOneWidget);
+    await tester.tap(play);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:450));
+    final pages=tester.widgetList<ScreenPage>(find.byType(ScreenPage)).toList();
+    expect(pages.where((page)=>page.id==4),hasLength(1));
+    expect(pages.where((page)=>page.id==3),isEmpty);
+    expect(pages.singleWhere((page)=>page.id==4).extra['world'],'snow_land');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
