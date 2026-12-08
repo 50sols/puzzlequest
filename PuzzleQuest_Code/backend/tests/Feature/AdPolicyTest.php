@@ -83,9 +83,9 @@ final class AdPolicyTest extends TestCase {
        'created_at'=>now(),'updated_at'=>now(),
      ]);
    }
-   app(\\App\\Services\\Wallet::class)->change($uid,'first:green_valley_house_001',
+   app(\App\Services\Wallet::class)->change($uid,'first:green_valley_house_001',
      ['coins'=>500],['attempt_id'=>$newAttempt]);
-   app(\\App\\Services\\Settings::class)->set('ad_monetization',[
+   app(\App\Services\Settings::class)->set('ad_monetization',[
      'production_live'=>true,'banner_enabled'=>false,
      'interstitial_enabled'=>false,'rewarded_enabled'=>true,
      'units'=>['android_rewarded'=>'ca-app-pub-3218037275900725/0123456789'],
@@ -109,7 +109,7 @@ final class AdPolicyTest extends TestCase {
      ->assertJsonPath('reused',true);
    $this->assertSame(2,DB::table('reward_requests')->where('user_id',$uid)
      ->where('state','pending')->count());
-   $this->assertSame(800,app(\\App\\Services\\Wallet::class)->balance($uid)['coins']);
+   $this->assertSame(800,app(\App\Services\Wallet::class)->balance($uid)['coins']);
 
    // Each genuine SSV callback can still arrive in any order. Neither API
    // request nor retry credits resources or invalidates the older receipt.
@@ -134,8 +134,8 @@ final class AdPolicyTest extends TestCase {
    $this->getJson($oldCallback)->assertOk()->assertJsonPath('accepted',true);
    $this->getJson($bonusCallback)->assertOk()->assertJsonPath('duplicate',true);
    $this->getJson($oldCallback)->assertOk()->assertJsonPath('duplicate',true);
-   $this->assertSame(1300,app(\\App\\Services\\Wallet::class)->balance($uid)['coins']);
-   $this->assertSame(3,app(\\App\\Services\\Wallet::class)->balance($uid)['hints']);
+   $this->assertSame(1300,app(\App\Services\Wallet::class)->balance($uid)['coins']);
+   $this->assertSame(3,app(\App\Services\Wallet::class)->balance($uid)['hints']);
    $this->assertSame(2,DB::table('reward_requests')->where('user_id',$uid)
      ->where('state','granted')->count());
  }
