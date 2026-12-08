@@ -140,6 +140,45 @@ final class AdPolicyTest extends TestCase {
      ->where('state','granted')->count());
  }
 
+ public function test_pending_bonus_on_previous_completed_level_does_not_block_next_completed_level(): void {
+   $g=app(Identity::class)->guest(['device_name'=>'Level bonus sequence',
+     'platform'=>'android','device_id'=>(string)Str::uuid()]);
+   $uid=$g['player']['id'];
+   $attempts=[];
+   foreach(['green_valley_house_001','level_002_windmill_spring'] as $level){
+     $id=(string)Str::uuid();$attempts[]=$id;
+     DB::table('attempts')->insert([
+       'id'=>$id,'user_id'=>$uid,'level_id'=>$level,
+       'revision_id'=>(string)Str::uuid(),'state'=>'completed',
+       'snapshot'=>'{}','placed'=>'[]','completed_at'=>now(),
+       'created_at'=>now(),'updated_at'=>now(),
+     ]);
+     app(\App\Services\Wallet::class)->change(
+       $uid,'first:'.$level,['coins'=>500],['attempt_id'=>$id]);
+   }
+   app(\App\Services\Settings::class)->set('ad_monetization',[
+     'production_live'=>true,'banner_enabled'=>false,
+     'interstitial_enabled'=>false,'rewarded_enabled'=>true,
+     'units'=>['android_rewarded'=>'ca-app-pub-3218037275900725/0123456789'],
+   ]);
+   $headers=fn()=>['Authorization'=>'Bearer '.$g['access_token'],
+     'Idempotency-Key'=>(string)Str::uuid()];
+   $first=$this->postJson('/api/v1/ads/requests',
+     ['attempt_id'=>$attempts[0],'type'=>'bonus_coins'],$headers())
+     ->assertCreated()->assertJsonPath('reused',false)->json();
+   $second=$this->postJson('/api/v1/ads/requests',
+     ['attempt_id'=>$attempts[1],'type'=>'bonus_coins'],$headers())
+     ->assertCreated()->assertJsonPath('reused',false)->json();
+   $this->assertNotSame($first['reward_request_id'],$second['reward_request_id']);
+   $this->postJson('/api/v1/ads/requests',
+     ['attempt_id'=>$attempts[1],'type'=>'bonus_coins'],$headers())
+     ->assertCreated()->assertJsonPath('reward_request_id',$second['reward_request_id'])
+     ->assertJsonPath('reused',true);
+   $this->assertSame(2,DB::table('reward_requests')->where('user_id',$uid)
+     ->where('state','pending')->count());
+   $this->assertSame(1300,app(\App\Services\Wallet::class)->balance($uid)['coins']);
+ }
+
  public function test_interstitial_respects_three_levels_and_eight_minute_gate(): void {
    $g=app(Identity::class)->guest(['device_name'=>'Test','platform'=>'android','device_id'=>(string)Str::uuid()]);
    $uid=$g['player']['id'];
