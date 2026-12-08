@@ -7,6 +7,12 @@ import 'models.dart';
 
 /// Ads never grant resources locally. Only a signed Google SSV callback to
 /// Laravel can change a wallet or add a preview entitlement.
+class RewardedAdException implements Exception {
+  const RewardedAdException(this.code);
+  final String code;
+  @override String toString() => 'RewardedAdException($code)';
+}
+
 class RewardedAdsService {
   RewardedAdsService(this.session);
   final PuzzleSession session;
@@ -136,28 +142,69 @@ class RewardedAdsService {
   }
 
   Future<Map<String,dynamic>> showRewarded({required String attemptId,required String kind}) async {
-    if(!PuzzleAdPolicy.instance.rewardedEnabled)throw StateError('Rewarded ads disabled');
+    if(!PuzzleAdPolicy.instance.rewardedEnabled)throw const RewardedAdException('not_ready');
     if (testAds) {
       await previewTestAd();
       return {'test_ad': true};
     }
     if (!buildConfigured || !PuzzleAdPolicy.instance.canServe)
-      throw StateError('Production AdMob has not passed the go-live gate');
+      throw const RewardedAdException('not_ready');
     final platform=defaultTargetPlatform==TargetPlatform.iOS?'ios':'android';
-    final request=await session.api.post('ads/requests',
-      {'attempt_id':attemptId,'type':kind,'platform':platform});
+    Map<String,dynamic> request;
+    try {
+      request=await session.api.post('ads/requests',
+        {'attempt_id':attemptId,'type':kind,'platform':platform});
+    }on ApiException catch(e){
+      // A delayed Google callback may have credited the same first-time reward
+      // after the previous attempt timed out. Never show a second ad for it.
+      if(kind=='bonus_coins' && e.message=='bonus_already_claimed'){
+        await session.refreshPlayer();
+        return {'already_granted':true};
+      }
+      rethrow;
+    }
     final rewardId='${request['reward_request_id']}';
     final ssv=obj(request['ssv']);
     final unit='${request['ad_unit']}';
-    if(rewardId=='null'||unit.isEmpty)throw StateError('Invalid ad configuration');
+    if(rewardId=='null'||unit.isEmpty)throw const RewardedAdException('not_ready');
+    // Reconciles a callback received before a retry, without charging another
+    // ad impression. This is display-only until the server confirms SSV.
+    if(request['reused']==true){
+      try {
+        final status=await session.api.get('ads/requests/$rewardId');
+        if(obj(status['request'])['state']=='granted'){
+          await session.refreshPlayer();
+          return {'already_granted':true};
+        }
+      }catch(_){ /* Try a new impression for the same pending SSV request. */ }
+    }
     await MobileAds.instance.initialize();
     final loaded=Completer<RewardedAd>();
-    await RewardedAd.load(adUnitId:unit,request:const AdRequest(),
-      rewardedAdLoadCallback:RewardedAdLoadCallback(
-        onAdLoaded:loaded.complete,
-        onAdFailedToLoad:(e)=>loaded.completeError(StateError('Ad unavailable: $e')),
-      ));
-    final ad=await loaded.future.timeout(const Duration(seconds:30));
+    var timedOut=false;
+    try {
+      await RewardedAd.load(adUnitId:unit,request:const AdRequest(),
+        rewardedAdLoadCallback:RewardedAdLoadCallback(
+          onAdLoaded:(ad) {
+            if(timedOut || loaded.isCompleted)unawaited(ad.dispose());
+            else loaded.complete(ad);
+          },
+          onAdFailedToLoad:(_) {
+            if(!timedOut && !loaded.isCompleted)
+              loaded.completeError(const RewardedAdException('unavailable'));
+          },
+        ));
+    }catch(_){
+      throw const RewardedAdException('unavailable');
+    }
+    final RewardedAd ad;
+    try {
+      ad=await loaded.future.timeout(const Duration(seconds:30),
+        onTimeout:(){
+          timedOut=true;
+          throw const RewardedAdException('unavailable');
+        });
+    }on RewardedAdException{rethrow;}
+    catch(_){throw const RewardedAdException('unavailable');}
     final finished=Completer<void>();
     try {
       await ad.setServerSideOptions(ServerSideVerificationOptions(
@@ -166,7 +213,7 @@ class RewardedAdsService {
       ad.fullScreenContentCallback=FullScreenContentCallback<RewardedAd>(
         onAdDismissedFullScreenContent:(_) {if(!finished.isCompleted)finished.complete();},
         onAdFailedToShowFullScreenContent:(_,error) {
-          if(!finished.isCompleted)finished.completeError(StateError('$error'));
+          if(!finished.isCompleted)finished.completeError(const RewardedAdException('unavailable'));
         },
       );
       await ad.show(onUserEarnedReward:(_, reward){
@@ -176,12 +223,18 @@ class RewardedAdsService {
     } finally {await ad.dispose();}
     for(var i=0;i<12;i++){
       await Future<void>.delayed(const Duration(seconds:2));
-      final status=await session.api.get('ads/requests/$rewardId');
-      if(obj(status['request'])['state']=='granted') {
-        await session.refreshPlayer();
-        return status;
+      try {
+        final status=await session.api.get('ads/requests/$rewardId');
+        if(obj(status['request'])['state']=='granted') {
+          await session.refreshPlayer();
+          return status;
+        }
+      }catch(_){
+        // Transient network failures must not be reported as revoked rewards.
       }
     }
-    throw StateError('Waiting for verified AdMob callback; no reward has been granted yet');
+    // Do not award anything locally: an authenticated SSV callback may still
+    // arrive later and the UI can reconcile the same request on retry.
+    return {'verification_pending':true,'reward_request_id':rewardId};
   }
 }

@@ -22,12 +22,27 @@ final class Ads {
             if(!$original||(Json::read($original->metadata)['attempt_id']??null)!==$attempt)Json::fail('bonus_only_for_first_completion',409);
             if(DB::table('reward_requests')->where('attempt_id',$attempt)->where('type','bonus_coins')->where('state','granted')->exists())Json::fail('bonus_already_claimed',409);
         }
-        if(DB::table('reward_requests')->where('user_id',$uid)->where('state','pending')->where('expires_at','>',now())->exists())Json::fail('ad_request_pending',409);
+        // A failed/no-fill AdMob load must not strand the player for 24 hours.
+        // Reuse exactly the same pending, SSV-bound request on an explicit retry.
+        // A different attempt/type remains blocked, and no wallet grant occurs here.
+        $pending=DB::table('reward_requests')->where('user_id',$uid)
+            ->where('state','pending')->where('expires_at','>',now())
+            ->orderByDesc('created_at')->first();
+        if($pending && ($pending->attempt_id!==$attempt || $pending->type!==$type))
+            Json::fail('ad_request_pending',409);
+        if($pending && $pending->ad_unit!==$configured)
+            Json::fail('ad_configuration_changed',409);
         if($type==='hint'){
             if(DB::table('reward_requests')->where('attempt_id',$attempt)->where('type','hint')->where('state','granted')->exists()||DB::table('reward_requests')->where('user_id',$uid)->where('type','hint')->where('state','granted')->where('updated_at','>=',now()->startOfDay())->count()>=3)Json::fail('rewarded_hint_limit',409);
         }elseif($type==='full_image'&&DB::table('preview_entitlements')->where('attempt_id',$attempt)->whereIn('state',['granted','active','paused'])->exists())Json::fail('preview_already_available',409);
+        if($pending)return [
+            'reward_request_id'=>$pending->id,'ad_unit'=>$pending->ad_unit,
+            'ssv'=>['user_id'=>(string)$uid,'custom_data'=>$pending->id],
+            'state'=>'pending','expires_at'=>CarbonImmutable::parse($pending->expires_at)->toIso8601String(),
+            'reused'=>true,
+        ];
         $id=(string)Str::uuid();DB::table('reward_requests')->insert(['id'=>$id,'user_id'=>$uid,'attempt_id'=>$attempt,'type'=>$type,'ad_unit'=>$units[0],'expires_at'=>now()->addDay(),'created_at'=>now(),'updated_at'=>now()]);
-        return ['reward_request_id'=>$id,'ad_unit'=>$units[0],'ssv'=>['user_id'=>(string)$uid,'custom_data'=>$id],'state'=>'pending','expires_at'=>now()->addDay()->toIso8601String()];
+        return ['reward_request_id'=>$id,'ad_unit'=>$units[0],'ssv'=>['user_id'=>(string)$uid,'custom_data'=>$id],'state'=>'pending','expires_at'=>now()->addDay()->toIso8601String(),'reused'=>false];
     }
     public function verifyCallback(string $rawQuery): array {
         $position=strrpos($rawQuery,'&signature=');if($position===false)Json::fail('invalid_ssv_signature',400);

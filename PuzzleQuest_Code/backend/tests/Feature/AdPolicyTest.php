@@ -37,6 +37,38 @@ final class AdPolicyTest extends TestCase {
    $this->post('/admin/module/9',['action'=>'ad_live','live'=>'0','confirm'=>'1'])->assertRedirect();
    $this->assertFalse(app(AdConfiguration::class)->get()['production_live']);
  }
+ public function test_rewarded_bonus_reuses_pending_request_without_double_grant(): void {
+   $g=app(Identity::class)->guest(['device_name'=>'Reward retry','platform'=>'android','device_id'=>(string)Str::uuid()]);
+   $uid=$g['player']['id'];
+   $attempt=(string)Str::uuid();
+   DB::table('attempts')->insert([
+     'id'=>$attempt,'user_id'=>$uid,'level_id'=>'green_valley_house_001',
+     'revision_id'=>(string)Str::uuid(),'state'=>'completed','snapshot'=>'{}',
+     'placed'=>'[]','completed_at'=>now(),'created_at'=>now(),'updated_at'=>now(),
+   ]);
+   app(\App\Services\Wallet::class)->change($uid,'first:green_valley_house_001',
+     ['coins'=>500],['attempt_id'=>$attempt]);
+   app(\App\Services\Settings::class)->set('ad_monetization',[
+     'production_live'=>true,'banner_enabled'=>false,
+     'interstitial_enabled'=>false,'rewarded_enabled'=>true,
+     'units'=>['android_rewarded'=>'ca-app-pub-3218037275900725/0123456789'],
+   ]);
+   $headers=['Authorization'=>'Bearer '.$g['access_token'],
+     'Idempotency-Key'=>(string)Str::uuid()];
+   $payload=['attempt_id'=>$attempt,'type'=>'bonus_coins','platform'=>'android'];
+   $first=$this->postJson('/api/v1/ads/requests',$payload,$headers)
+     ->assertCreated()->assertJsonPath('reused',false);
+   $id=$first->json('reward_request_id');
+   $headers['Idempotency-Key']=(string)Str::uuid();
+   $this->postJson('/api/v1/ads/requests',$payload,$headers)->assertCreated()
+     ->assertJsonPath('reward_request_id',$id)->assertJsonPath('reused',true)
+     ->assertJsonPath('ssv.custom_data',$id);
+   $this->assertSame(1,DB::table('reward_requests')->where('user_id',$uid)->count());
+   $this->assertSame(0,DB::table('reward_requests')->where('user_id',$uid)
+     ->where('state','granted')->count());
+   $this->assertSame(500,app(\App\Services\Wallet::class)->balance($uid)['coins']-300);
+ }
+
  public function test_interstitial_respects_three_levels_and_eight_minute_gate(): void {
    $g=app(Identity::class)->guest(['device_name'=>'Test','platform'=>'android','device_id'=>(string)Str::uuid()]);
    $uid=$g['player']['id'];
