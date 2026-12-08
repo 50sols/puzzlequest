@@ -155,16 +155,3 @@ jobs:
         run: |
           flutter test --dart-define=ADS_TEST_MODE=false --dart-define=ADMOB_CONFIGURED=true test/ad_production_policy_test.dart
           flutter test test/banner_config_test.dart
- pubspec.yaml
-          grep -q 'pub-3218037275900725' android/app/build.gradle.kts
-
-      - name: Flutter analysis
-        run: flutter analyze --no-fatal-infos
-
-      - name: Flutter test suite
-        run: flutter test
-
-      - name: Additional signed-build mode checks
-        run: |
-          flutter test --dart-define=ADS_TEST_MODE=false --dart-define=ADMOB_CONFIGURED=true test/ad_production_policy_test.dart
-          flutter test test/banner_config_test.dart
