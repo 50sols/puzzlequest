@@ -12,8 +12,13 @@ import '../core/session.dart';
 /// Server permission is required before every banner lifecycle. Temporary
 /// config outages fail closed; failed ad rotations keep the previous ad alive.
 class AppFooterBanner extends StatefulWidget {
-  const AppFooterBanner({super.key, required this.session});
+  const AppFooterBanner({
+    super.key, required this.session, this.fetchConfigForTest,
+  });
   final PuzzleSession session;
+  // Deterministic widget tests must not request live network or native ads.
+  @visibleForTesting
+  final Future<Map<String, dynamic>> Function()? fetchConfigForTest;
 
   @override
   State<AppFooterBanner> createState() => AppFooterBannerState();
@@ -47,7 +52,8 @@ class AppFooterBannerState extends State<AppFooterBanner> with WidgetsBindingObs
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
     );
     WidgetsBinding.instance.addObserver(this);
-    _remote = BannerRemoteConfig(() => widget.session.api.get('ads/config'));
+    _remote = BannerRemoteConfig(widget.fetchConfigForTest ??
+        () => widget.session.api.get('ads/config'));
     _policyPoll = Timer.periodic(const Duration(minutes: 2),
         (_) => unawaited(_refreshConfig()));
   }
@@ -58,7 +64,8 @@ class AppFooterBannerState extends State<AppFooterBanner> with WidgetsBindingObs
     if (!identical(oldWidget.session, widget.session)) {
       _configEpoch++;
       _resetAds();
-      _remote = BannerRemoteConfig(() => widget.session.api.get('ads/config'));
+      _remote = BannerRemoteConfig(widget.fetchConfigForTest ??
+        () => widget.session.api.get('ads/config'));
       unawaited(_refreshConfig());
     }
   }
