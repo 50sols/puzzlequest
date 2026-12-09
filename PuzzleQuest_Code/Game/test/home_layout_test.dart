@@ -40,7 +40,7 @@ void main() {
         expect(find.byKey(const ValueKey('home-world-carousel')),findsOneWidget);
         expect(find.byKey(const ValueKey('home-collection-world-carousel')),findsOneWidget);
         expect(find.byType(SingleChildScrollView),findsNothing);
-        // Owner-locked placement: picture → Play → world download strip → footer icons.
+        // Owner-locked placement: picture → side-by-side Play and offline task → collection strip → persistent footer.
         final picture=find.byKey(const ValueKey('home-world-carousel'));
         final play=find.byType(GameArtButton);
         final strip=find.byKey(const ValueKey('home-collection-world-carousel'));
@@ -49,8 +49,20 @@ void main() {
           lessThanOrEqualTo(tester.getTopLeft(play).dy+2));
         expect(tester.getBottomLeft(play).dy,
           lessThanOrEqualTo(tester.getTopLeft(strip).dy+2));
-        expect(find.byKey(const ValueKey('download-world-green_valley')),
-          findsOneWidget);
+        final download=find.byKey(const ValueKey('download-world-green_valley'));
+        expect(download,findsOneWidget);
+        // The locked download remains tappable and shows the verified 35-ad goal.
+        expect(find.text('0/35'),findsOneWidget);
+        expect(tester.widget<InkWell>(download).onTap,isNotNull);
+        expect(tester.getTopLeft(download).dy,
+          lessThanOrEqualTo(tester.getBottomLeft(play).dy+2));
+        expect(tester.getBottomLeft(download).dy,
+          greaterThanOrEqualTo(tester.getTopLeft(play).dy-2));
+        expect(tester.getTopLeft(download).dx,
+          greaterThan(tester.getTopLeft(play).dx));
+        expect(find.byKey(const ValueKey('game-footer')),findsOneWidget);
+        expect(tester.getBottomLeft(strip).dy,
+          lessThanOrEqualTo(tester.getTopLeft(find.byKey(const ValueKey('game-footer'))).dy+2));
         await tester.pumpWidget(const SizedBox());
         session.dispose();
       });
