@@ -715,7 +715,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       return Semantics(
         button:true,enabled:interactive,label:'$label — $detail',
         child:Opacity(
-          opacity:complete||unlocked?1:.55,
+          opacity:complete||unlocked?1:.82,
           child:Material(color:Colors.transparent,child:InkWell(
             key:ValueKey('download-world-$id'),
             borderRadius:BorderRadius.circular(16*scale),
@@ -750,9 +750,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                       style:TextStyle(fontSize:11*scale,color:PQColors.white)),
                   ]else...[
                     Stack(alignment:Alignment.center,children:[
-                      Image.asset('assets/design/ui/icons/cloud.png',
-                        width:44*scale,height:30*scale,fit:BoxFit.contain,
-                        excludeFromSemantics:true),
+                      Opacity(opacity:complete||unlocked?1:.48,
+                        child:Image.asset('assets/design/ui/icons/cloud.png',
+                          width:44*scale,height:30*scale,fit:BoxFit.contain,
+                          excludeFromSemantics:true)),
                       PositionedDirectional(end:0,bottom:0,child:Icon(
                         complete?Icons.check_circle_rounded
                         :unlocked?Icons.file_download_rounded
@@ -761,7 +762,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                     ]),
                     Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
                       style:TextStyle(fontSize:math.max(11,12*scale),
-                        fontWeight:FontWeight.w800,color:PQColors.white)),
+                        fontWeight:FontWeight.w800,
+                        color:unlocked||complete?PQColors.background:PQColors.white)),
                     if(!complete&&!unlocked)
                       Text('$progress/35',textDirection:TextDirection.ltr,
                         style:TextStyle(fontSize:math.max(11,12*scale),
