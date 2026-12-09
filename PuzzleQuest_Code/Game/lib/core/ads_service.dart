@@ -242,7 +242,7 @@ class RewardedAdsService {
 
     final finished=Completer<void>();
     final earnedOnDevice=Completer<void>();
-    Future<void>? persistedEarnedProof;
+    Future<bool>? persistedEarnedProof;
     try {
       await ad.setServerSideOptions(ServerSideVerificationOptions(
         userId:'${ssv['user_id']}', customData:'${ssv['custom_data']}',
