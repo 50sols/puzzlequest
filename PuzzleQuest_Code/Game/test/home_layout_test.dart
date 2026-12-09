@@ -58,8 +58,13 @@ void main() {
           lessThanOrEqualTo(tester.getBottomLeft(play).dy+2));
         expect(tester.getBottomLeft(download).dy,
           greaterThanOrEqualTo(tester.getTopLeft(play).dy-2));
-        expect(tester.getTopLeft(download).dx,
-          greaterThan(tester.getTopLeft(play).dx));
+        if (arabic) {
+          expect(tester.getTopLeft(download).dx,
+            lessThan(tester.getTopLeft(play).dx));
+        } else {
+          expect(tester.getTopLeft(download).dx,
+            greaterThan(tester.getTopLeft(play).dx));
+        }
         expect(find.byKey(const ValueKey('game-footer')),findsOneWidget);
         expect(tester.getBottomLeft(strip).dy,
           lessThanOrEqualTo(tester.getTopLeft(find.byKey(const ValueKey('game-footer'))).dy+2));
