@@ -22,7 +22,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
     Route::get('support/recovered/{id}',[\App\Http\Controllers\SupportRecoveryController::class,'view']);
     Route::post('support/recovered/{id}/reply',[\App\Http\Controllers\SupportRecoveryController::class,'reply'])->middleware('throttle:identity');
     Route::middleware('player')->group(function(){
-        Route::get('me',[Auth::class,'me']);Route::post('auth/logout',[Auth::class,'logout']);
+        Route::get('me',[Auth::class,'me']);Route::get('wallet/overview',[Game::class,'walletOverview']);Route::post('auth/logout',[Auth::class,'logout']);
         Route::post('account/reauth',[Auth::class,'reauth'])->middleware('throttle:identity');Route::post('account/reauth/request',[Auth::class,'reauthRequest'])->middleware('throttle:identity');Route::post('account/reauth/verify',[Auth::class,'reauthVerify'])->middleware('throttle:identity');
         Route::get('catalog',[Game::class,'catalog']);Route::get('attempts/{id}',[Game::class,'view']);Route::get('shop',[Game::class,'shop']);
         Route::get('rewards/daily',[Game::class,'daily']);
