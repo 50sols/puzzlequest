@@ -72,11 +72,13 @@ class AppFooterBannerState extends State<AppFooterBanner> with WidgetsBindingObs
         _configEpoch++;
         _event('banner_background_suspended');
         _resetAds();
+        break;
       case BannerLifecycleTransition.resumed:
         // Revalidate server policy and create a fresh native banner. A cached
         // BannerAd may appear blank even though it was previously loaded.
         _event('banner_foreground_resumed');
         unawaited(_refreshConfig());
+        break;
       case BannerLifecycleTransition.none:
         break;
     }
