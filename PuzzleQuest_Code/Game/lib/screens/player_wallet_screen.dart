@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
+import '../widgets/verified_level_image.dart';
 
 /// Wallet art uses the approved purple/gold PuzzleQuest palette.
 class PlayerWalletIcon extends StatelessWidget {
@@ -121,6 +122,30 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
     if(value=='initial')return s.tr('هدية البداية','Starting gift');
     return s.tr('حركة محفظة','Wallet activity');
   }
+  Widget _picture(Map<String,dynamic> progress){
+    final id=(progress['level_id']??'').toString();
+    final matching=s.levels.where((level)=>level.id==id);
+    final level=matching.isEmpty?null:matching.first;
+    return Padding(padding:const EdgeInsets.only(bottom:8),
+      child:_panel(Row(children:[
+        ClipRRect(borderRadius:BorderRadius.circular(12),
+          child:level==null
+            ?const SizedBox(width:62,height:62,
+                child:Icon(Icons.collections_rounded,color:PQColors.gold,size:34))
+            :VerifiedLevelImage(level:level,width:62,height:62)),
+        const SizedBox(width:11),
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+          children:[
+            Text(level==null?id:localized(level.title,s.arabic),
+              maxLines:2,overflow:TextOverflow.ellipsis,
+              style:const TextStyle(fontWeight:FontWeight.bold)),
+            Text(level?.code??id,
+              style:const TextStyle(fontSize:11,color:PQColors.muted)),
+          ])),
+        Text('★ ${number(progress['best_stars'])}',
+          style:const TextStyle(fontSize:17,color:PQColors.gold)),
+      ])));
+  }
   Widget _transaction(Map<String,dynamic> entry){
     final delta=obj(entry['delta']);
     final changes=<String>[];
@@ -162,6 +187,7 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
         ?obj(data['wallet']):obj(s.player['wallet']);
       final counts=obj(data['claim_counts']);
       final badges=arr(data['achievements']).map((v)=>v.toString()).toList();
+      final pictures=arr(data['pictures']).map(obj).toList();
       final history=[
         ...arr(data['activity']).map(obj),
         ..._older,
@@ -233,6 +259,10 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
               Expanded(child:_stat(s.tr('الصناديق','Chests'),
                 number(counts['chest']))),
             ]),
+            _title(s.tr('الصور التي جمعتها','Collected pictures')),
+            if(pictures.isEmpty)_panel(Text(s.tr(
+              'لم تجمع صورًا حتى الآن.','No pictures collected yet.'))),
+            for(final progress in pictures)_picture(progress),
             _title(s.tr('الشارات المكتسبة','Earned badges')),
             if(badges.isEmpty)_panel(Text(s.tr(
               'لم تحصل على شارات حتى الآن.','No earned badges yet.')))
