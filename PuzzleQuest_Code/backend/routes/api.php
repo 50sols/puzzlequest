@@ -25,7 +25,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
         Route::get('me',[Auth::class,'me']);Route::post('auth/logout',[Auth::class,'logout']);
         Route::post('account/reauth',[Auth::class,'reauth'])->middleware('throttle:identity');Route::post('account/reauth/request',[Auth::class,'reauthRequest'])->middleware('throttle:identity');Route::post('account/reauth/verify',[Auth::class,'reauthVerify'])->middleware('throttle:identity');
         Route::get('catalog',[Game::class,'catalog']);Route::get('attempts/{id}',[Game::class,'view']);Route::get('shop',[Game::class,'shop']);
-        Route::get('rewards/daily',[Game::class,'daily']);Route::get('missions',[Game::class,'missions']);Route::get('collections',[Game::class,'collections']);Route::get('village',[Game::class,'buildings']);Route::get('leaderboard/weekly',[Game::class,'leaderboard']);Route::get('ads/requests/{id}',[Game::class,'adStatus']);
+        Route::get('rewards/daily',[Game::class,'daily']);
+        Route::get('offline-downloads/{world}/status',
+            [\App\Http\Controllers\OfflineDownloadController::class,'status']);Route::get('missions',[Game::class,'missions']);Route::get('collections',[Game::class,'collections']);Route::get('village',[Game::class,'buildings']);Route::get('leaderboard/weekly',[Game::class,'leaderboard']);Route::get('ads/requests/{id}',[Game::class,'adStatus']);
         Route::get('account/devices',[Account::class,'devices']);Route::get('account/exports',[Account::class,'exports']);Route::get('account/exports/{id}/download',[Account::class,'downloadExport']);
         Route::get('inbox',[Account::class,'inbox']);Route::get('support/tickets',[Account::class,'tickets']);Route::get('support/tickets/{id}',[Account::class,'ticket']);Route::get('support/tickets/{id}/image',[Account::class,'ticketImage']);
         Route::middleware('operation')->group(function(){
@@ -34,6 +36,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
             Route::post('attempts',[Game::class,'start']);Route::post('attempts/{id}/clock',[Game::class,'clock']);Route::post('attempts/{id}/events',[Game::class,'eventsBatch']);
             Route::post('attempts/{id}/assistance',[Game::class,'assist']);Route::post('attempts/{id}/offline/reserve',[Game::class,'reserve']);Route::post('attempts/{id}/offline/sync',[Game::class,'sync']);
             Route::post('shop/purchases',[Game::class,'purchase']);Route::post('rewards/daily/claim',[Game::class,'dailyClaim']);Route::post('missions/{id}/claim',[Game::class,'claimMission']);Route::post('rewards/chest/claim',[Game::class,'chest']);Route::post('village/{id}/upgrade',[Game::class,'upgrade']);Route::post('village/scenes/{sceneId}/restore',[Game::class,'restoreLandmark'])->whereUuid('sceneId');
+            Route::post('offline-downloads/{world}/consume',
+                [\App\Http\Controllers\OfflineDownloadController::class,'consume']);
             Route::post('ads/requests',[Game::class,'requestAd']);Route::post('ads/interstitial/authorize',[Game::class,'interstitial']);Route::post('attempts/{id}/preview/activate',[Game::class,'activatePreview']);Route::post('previews/{id}/lifecycle',[Game::class,'previewTick']);
             Route::patch('account/profile',[Account::class,'profile']);Route::post('account/consent',[Account::class,'consent']);Route::post('account/devices/revoke',[Account::class,'revoke']);Route::post('account/email/request',[Account::class,'emailRequest']);
             Route::post('account/exports',[Account::class,'export']);Route::post('account/deletion',[Account::class,'delete']);

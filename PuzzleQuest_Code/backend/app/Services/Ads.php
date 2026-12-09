@@ -14,9 +14,21 @@ final class Ads {
         },3);
     }
     public function request(int $uid,string $attempt,string $type,string $platform='android'): array {
-        if(!in_array($type,['hint','full_image','bonus_coins'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);if(!$settings['production_live'])Json::fail('paid_ads_not_approved',503);$configured=$this->adConfig->unit($platform,'rewarded');if(!$configured)Json::fail('admob_not_configured',503);$units=[$configured];
-        $a=$this->game->owned($uid,$attempt);
-        if($a->offline||($type==='bonus_coins'?$a->state!=='completed':!in_array($a->state,['playing','paused'],true)))Json::fail('attempt_not_eligible',409);
+        if(!in_array($type,['hint','full_image','bonus_coins','offline_download'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);if(!$settings['production_live'])Json::fail('paid_ads_not_approved',503);$configured=$this->adConfig->unit($platform,'rewarded');if(!$configured)Json::fail('admob_not_configured',503);$units=[$configured];
+        if($type==='offline_download'){
+            $challenge=DB::table('offline_download_challenges')->where('id',$attempt)
+                ->where('user_id',$uid)->first();
+            if(!$challenge || $challenge->state!=='collecting' ||
+                $challenge->progress>=35)Json::fail('offline_challenge_not_active',409);
+            $latest=DB::table('offline_download_challenges')
+                ->where('user_id',$uid)->where('world_id',$challenge->world_id)
+                ->where('state','!=','consumed')->orderByDesc('created_at')->orderByDesc('id')->first();
+            if(!$latest || $latest->id!==$challenge->id)
+                Json::fail('offline_challenge_not_active',409);
+        }else{
+            $a=$this->game->owned($uid,$attempt);
+            if($a->offline||($type==='bonus_coins'?$a->state!=='completed':!in_array($a->state,['playing','paused'],true)))Json::fail('attempt_not_eligible',409);
+        }
         if($type==='bonus_coins'){
             $original=DB::table('ledger')->where('user_id',$uid)->where('reference','first:'.$a->level_id)->first();
             if(!$original||(Json::read($original->metadata)['attempt_id']??null)!==$attempt)Json::fail('bonus_only_for_first_completion',409);
@@ -28,15 +40,16 @@ final class Ads {
         // callbacks remain valid; no reward is ever granted without Google SSV.
         // Idempotent middleware locks this user's row for the full transaction,
         // preventing concurrent duplicate requests across devices.
-        $pending=DB::table('reward_requests')->where('user_id',$uid)
+        // Every deliberately watched hint/offline ad has its OWN signed ID.
+        // Reusing an old request would prevent counting a new real impression.
+        $pending=in_array($type,['hint','offline_download'],true)?null:
+            DB::table('reward_requests')->where('user_id',$uid)
             ->where('attempt_id',$attempt)->where('type',$type)
             ->where('state','pending')->where('expires_at','>',now())
             ->orderByDesc('created_at')->first();
         if($pending && $pending->ad_unit!==$configured)
             Json::fail('ad_configuration_changed',409);
-        if($type==='hint'){
-            if(DB::table('reward_requests')->where('attempt_id',$attempt)->where('type','hint')->where('state','granted')->exists()||DB::table('reward_requests')->where('user_id',$uid)->where('type','hint')->where('state','granted')->where('updated_at','>=',now()->startOfDay())->count()>=3)Json::fail('rewarded_hint_limit',409);
-        }elseif($type==='full_image'&&DB::table('preview_entitlements')->where('attempt_id',$attempt)->whereIn('state',['granted','active','paused'])->exists())Json::fail('preview_already_available',409);
+        if($type==='full_image'&&DB::table('preview_entitlements')->where('attempt_id',$attempt)->whereIn('state',['granted','active','paused'])->exists())Json::fail('preview_already_available',409);
         if($pending)return [
             'reward_request_id'=>$pending->id,'ad_unit'=>$pending->ad_unit,
             'ssv'=>['user_id'=>(string)$uid,'custom_data'=>$pending->id],
@@ -71,8 +84,18 @@ final class Ads {
             if($r->state!=='pending'||now()->gte($r->expires_at)||$query['user_id']!==(string)$r->user_id||$normalize($query['ad_unit'])!==$normalize($r->ad_unit)||$rewardAmount===false||$rewardItem===''||strlen($rewardItem)>128||$time<$issued-300||$time>now()->getTimestamp()+300)Json::fail('invalid_ssv_binding',400);
             if(DB::table('reward_requests')->where('provider_transaction_id',$query['transaction_id'])->exists())Json::fail('ssv_transaction_reused',409);
             if($r->type==='hint'){
-                if(DB::table('reward_requests')->where('attempt_id',$r->attempt_id)->where('type','hint')->where('state','granted')->exists()||DB::table('reward_requests')->where('user_id',$r->user_id)->where('type','hint')->where('state','granted')->where('updated_at','>=',now()->startOfDay())->count()>=3)Json::fail('rewarded_hint_limit',409);
                 $this->wallet->change($r->user_id,'ad:'.$r->id,['hints'=>1]);
+            }elseif($r->type==='offline_download'){
+                // Ignore late signed views from a CONSUMED generation.
+                $challenge=DB::table('offline_download_challenges')
+                    ->where('id',$r->attempt_id)->where('user_id',$r->user_id)
+                    ->lockForUpdate()->first();
+                if($challenge && $challenge->state==='collecting'){
+                    $progress=min(35,(int)$challenge->progress+1);
+                    DB::table('offline_download_challenges')->where('id',$challenge->id)
+                        ->update(['progress'=>$progress,
+                            'state'=>$progress===35?'ready':'collecting','updated_at'=>now()]);
+                }
             }elseif($r->type==='bonus_coins'){
                 $attempt=DB::table('attempts')->where('id',$r->attempt_id)->where('user_id',$r->user_id)->first();
                 $first=$attempt?DB::table('ledger')->where('user_id',$r->user_id)->where('reference','first:'.$attempt->level_id)->first():null;

@@ -103,11 +103,11 @@ final class AdPolicyTest extends TestCase {
      ['attempt_id'=>$newAttempt,'type'=>'bonus_coins','platform'=>'android'],$headers())
      ->assertCreated()->assertJsonPath('reward_request_id',$bonus['reward_request_id'])
      ->assertJsonPath('reused',true);
-   $this->postJson('/api/v1/ads/requests',
+   $secondHint=$this->postJson('/api/v1/ads/requests',
      ['attempt_id'=>$oldAttempt,'type'=>'hint','platform'=>'android'],$headers())
-     ->assertCreated()->assertJsonPath('reward_request_id',$old['reward_request_id'])
-     ->assertJsonPath('reused',true);
-   $this->assertSame(2,DB::table('reward_requests')->where('user_id',$uid)
+     ->assertCreated()->assertJsonPath('reused',false)->json();
+   $this->assertNotSame($old['reward_request_id'],$secondHint['reward_request_id']);
+   $this->assertSame(3,DB::table('reward_requests')->where('user_id',$uid)
      ->where('state','pending')->count());
    $this->assertSame(800,app(\App\Services\Wallet::class)->balance($uid)['coins']);
 

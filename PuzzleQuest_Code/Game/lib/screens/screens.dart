@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/api.dart';
 import '../core/ads_service.dart';
+import '../core/offline_download_task.dart';
 import '../core/ad_policy.dart';
 import '../core/meta_app_events.dart';
 import '../core/push_service.dart';
@@ -64,6 +65,10 @@ class ScreenPage extends StatefulWidget {
 class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   final StudioArtworkStore _shopArtStore=StudioArtworkStore();
   final Map<String,Future<File?>> _shopArtLoads={};
+  final Map<String,OfflineDownloadTask> _offlineTasks={};
+  final Set<String> _offlineTaskLoading={};
+  final Set<String> _offlineTaskBusy={};
+  Timer? _offlineTaskTimer;
   bool _preparingNavigation=false;
   bool _completionPending = false;
   bool _bonusCoinsClaimed = false;
@@ -525,20 +530,119 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     await _navigate(4,{'world':worldId});
   }
 
+  Future<void> _refreshWorldTask(String id) async {
+    if(!mounted || !s.authenticated || s.offline ||
+       _offlineTaskLoading.contains(id))return;
+    _offlineTaskLoading.add(id);
+    try {
+      final result=await s.api.get('offline-downloads/$id/status');
+      if(mounted)setState(()=>_offlineTasks[id]=OfflineDownloadTask.fromServer(result));
+    }catch(_){/* Unreachable server never creates a local permission. */}
+    finally{_offlineTaskLoading.remove(id);}
+  }
+
   Future<void> _downloadWorldContent(String worldId) async {
+    // A server-issued one-time ticket must be consumed before any device
+    // prefetch starts. Failed/cancelled downloads must earn a new 35 views.
+    final permit=await s.api.post('offline-downloads/$worldId/consume',{});
+    if(permit['accepted']!=true)throw StateError('Offline permit rejected');
+    await _refreshWorldTask(worldId); // Already reset to zero on the server.
     await s.worldDownloads.start(worldId,s.levels);
     if(!mounted)return;
     final state=s.worldDownloads.stateFor(worldId);
-    if(state.error!=null){
-      final message=state.error=='another_world_in_progress'
-        ?s.tr('فيه عالم آخر بيتحمّل دلوقتي. جرّب بعد اكتماله.',
-          'Another world is downloading. Retry when it finishes.')
-        :state.error=='no_published_levels'
-          ?s.tr('مفيش مراحل منشورة متاحة للتحميل بعد.',
-            'No published stages are available for download yet.')
-          :s.tr('التحميل اتوقف. الملفات السليمة محفوظة، ويمكن إعادة المحاولة.',
-            'Download interrupted. Verified files are cached; retry when connected.');
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));
+    if(!state.finished){
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:Text(s.tr(
+          'التحميل ما اكتملش، ومهمة الـ35 إعلان بدأت من الصفر مرة تانية.',
+          'Download incomplete. The 35-ad task has restarted from zero.'))));
+    }else{
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:Text(s.tr('تم تنزيل ملفات العالم بنجاح.',
+          'All world files downloaded successfully.'))));
+    }
+  }
+
+  Future<void> _watchWorldDownload(String worldId) async {
+    if(_offlineTaskBusy.contains(worldId)||!mounted||s.offline||
+       !s.authenticated)return;
+    _offlineTaskBusy.add(worldId);
+    setState((){});
+    try{
+      await _refreshWorldTask(worldId);
+      final task=_offlineTasks[worldId];
+      if(task==null || task.id.isEmpty)throw StateError('Offline task unavailable');
+      if(s.worldDownloads.stateFor(worldId).finished)return;
+      if(task.ready){
+        final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>
+          AlertDialog(
+            title:Text(s.tr('تنزيل العالم الآن','Download world now')),
+            content:Text(s.tr(
+              'اكتملت مهمة 35 إعلانًا. الزر مفتوح لمحاولة تنزيل واحدة. إذا بدأ التحميل ولم يكتمل، هتبدأ المهمة من الصفر.',
+              'All 35 ads are verified. This permits one download attempt. If it is interrupted or fails, the task resets to zero.')),
+            actions:[
+              TextButton(onPressed:()=>Navigator.pop(ctx,false),
+                child:Text(s.tr('إلغاء','Cancel'))),
+              FilledButton(onPressed:()=>Navigator.pop(ctx,true),
+                child:Text(s.tr('بدء التحميل','Start download'))),
+            ]));
+        if(confirmed==true && mounted)await _downloadWorldContent(worldId);
+        return;
+      }
+      final yes=await showDialog<bool>(context:context,builder:(ctx)=>
+        AlertDialog(
+          title:Text(s.tr('مهمة فتح التحميل الأوفلاين',
+            'Unlock offline download')),
+          content:Text(s.tr(
+            'شاهد 35 إعلان مكافأة باختيارك لفتح تنزيل هذا العالم مرة واحدة. المؤكد حتى الآن: ${task.verified}/35. كل مشاهدة جديدة تحتاج موافقتك، ومش هتتحسب غير بعد تأكيد السيرفر.',
+            'Watch 35 rewarded ads voluntarily to unlock a single world download. Verified: ${task.verified}/35. Every ad is opt-in and counts only after server verification.')),
+          actions:[
+            TextButton(onPressed:()=>Navigator.pop(ctx,false),
+              child:Text(s.tr('إلغاء','Cancel'))),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,true),
+              child:Text(s.tr('شاهد إعلانًا واحدًا (+1)','Watch one ad (+1)'))),
+          ]));
+      if(yes!=true||!mounted)return;
+      final reward=await RewardedAdsService(s).showRewarded(
+        attemptId:task.id,kind:'offline_download');
+      if(reward['test_ad']==true){
+        throw StateError('Test advertisements cannot unlock download.');
+      }
+      if(reward['verification_pending']==true){
+        if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content:Text(s.tr('جارٍ التحقق تلقائيًا من مشاهدة الإعلان.',
+            'Verifying this rewarded view automatically.'))));
+        final outcome=await RewardedAdsService(s).waitForGrant(
+          attemptId:task.id,kind:'offline_download',
+          requestId:'${reward['reward_request_id']}',
+          isActive:()=>mounted && !s.offline);
+        if(outcome['confirmed']!=true){
+          if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content:Text(s.tr(
+              'التأكيد لم يصل بعد. تقدم المهمة لا يتغير إلا بعد تأكيد السيرفر.',
+              'Confirmation is still pending; progress is never granted locally.'))));
+          return;
+        }
+      }else if(reward['confirmed']!=true){
+        throw StateError('Ad view was not verified');
+      }
+      await _refreshWorldTask(worldId);
+      if(mounted){
+        final updated=_offlineTasks[worldId];
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content:Text(updated?.ready==true
+            ?s.tr('مبروك! زر تحميل العالم اتفتح لمرة واحدة.',
+              'Unlocked! One offline download attempt is ready.')
+            :s.tr('تم اعتماد الإعلان: ${updated?.verified??0}/35.',
+              'Rewarded view verified: ${updated?.verified??0}/35.'))));
+      }
+    }catch(e){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:Text(s.tr(
+          'تعذر إكمال العملية أو التحقق الآن. التقدم المعتمد محفوظ في السيرفر.',
+          'Could not complete or verify now. Confirmed progress remains on the server.'))));
+    }finally{
+      _offlineTaskBusy.remove(worldId);
+      if(mounted)setState((){});
     }
   }
 
@@ -547,6 +651,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     if(index<0||index>=ids.length||index==_homeWorldIndex)return;
     setState(()=>_homeWorldIndex=index);
     unawaited(s.chooseWorld(ids[index]));
+    unawaited(_refreshWorldTask(ids[index]));
     final other=fromPicture?_homeCollectionPages:_homeScenePages;
     if(other.hasClients)unawaited(other.animateToPage(index,
       duration:const Duration(milliseconds:240),curve:Curves.easeOutCubic));
@@ -556,34 +661,53 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     animation:s.worldDownloads,
     builder:(context,_) {
       final state=s.worldDownloads.stateFor(id);
-      if(state.running){
-        return SizedBox(width:45*scale,child:Column(
-          mainAxisAlignment:MainAxisAlignment.center,children:[
-            SizedBox(width:19*scale,height:19*scale,
-              child:CircularProgressIndicator(
-                value:state.total>0?state.done/state.total:null,
-                strokeWidth:2.4,color:PQColors.gold)),
-            Text('${state.percent}%',textDirection:TextDirection.ltr,
-              style:TextStyle(fontSize:9*scale,color:PQColors.gold)),
-          ]));
-      }
+      final task=_offlineTasks[id];
+      if(state.running)return SizedBox(width:51*scale,child:Column(
+        mainAxisAlignment:MainAxisAlignment.center,children:[
+          SizedBox(width:20*scale,height:20*scale,
+            child:CircularProgressIndicator(
+              value:state.total>0?state.done/state.total:null,
+              strokeWidth:2.4,color:PQColors.gold)),
+          Text('${state.percent}%',textDirection:TextDirection.ltr,
+            style:TextStyle(fontSize:9*scale,color:PQColors.gold)),
+        ]));
       final complete=state.finished;
-      return IconButton(
-        key:ValueKey('download-world-$id'),
-        constraints:BoxConstraints.tightFor(width:37*scale,height:38*scale),
-        padding:EdgeInsets.zero,
-        iconSize:23*scale,
-        tooltip:complete
-          ?s.tr('بازل العالم محفوظة للجهاز','World puzzles saved on device')
-          :state.error!=null
-            ?s.tr('إعادة تحميل بازل العالم','Retry world puzzle download')
-            :s.tr('تحميل بازل العالم في الخلفية','Download world puzzles while using the app'),
-        onPressed:s.offline||!s.authenticated
-          ?null:()=>unawaited(_downloadWorldContent(id)),
-        icon:Icon(complete?Icons.download_done_rounded:
-          state.error!=null?Icons.refresh_rounded:
-          Icons.download_for_offline_outlined,
-          color:complete?PQColors.gold:PQColors.white),
+      final unlocked=task?.ready==true;
+      final busy=_offlineTaskBusy.contains(id);
+      final progress=task?.verified??0;
+      return Opacity(
+        opacity:complete||unlocked?1:.58,
+        child:SizedBox(width:51*scale,height:45*scale,
+          child:IconButton(
+            key:ValueKey('download-world-$id'),
+            constraints:BoxConstraints.tightFor(
+              width:51*scale,height:45*scale),
+            padding:EdgeInsets.zero,
+            tooltip:complete?s.tr('مكتمل: الملفات محفوظة','Downloaded to device')
+              :unlocked?s.tr('التحميل مفتوح لمرة واحدة','One download unlocked')
+              :s.tr('مهمة مشاهدة 35 إعلانًا: $progress/35',
+                  'Watch 35 rewarded ads: $progress/35'),
+            onPressed:complete||busy||s.offline||!s.authenticated
+              ?null:()=>unawaited(_watchWorldDownload(id)),
+            icon:Stack(alignment:Alignment.center,children:[
+              if(complete)
+                Icon(Icons.download_done_rounded,size:28*scale,color:PQColors.gold)
+              else if(unlocked)
+                Icon(Icons.cloud_download_rounded,size:28*scale,color:PQColors.gold)
+              else ...[
+                Image.asset('assets/design/ui/icons/video.png',
+                  width:27*scale,height:27*scale,fit:BoxFit.contain),
+                Positioned(right:0,top:0,child:Icon(
+                  Icons.lock_rounded,size:12*scale,color:PQColors.white)),
+              ],
+              if(!complete&&!unlocked)
+                Positioned(bottom:0,child:Text('$progress/35',
+                  textDirection:TextDirection.ltr,
+                  style:TextStyle(fontSize:9*scale,fontWeight:FontWeight.bold,
+                    color:PQColors.white))),
+            ]),
+          ),
+        ),
       );
     },
   );
@@ -2325,6 +2449,18 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         unawaited(_recoverBonusAutomatically());
       });
     }
+    if(widget.id==2){
+      WidgetsBinding.instance.addPostFrameCallback((_){
+        for(final world in _homeWorldIds()) {
+          unawaited(_refreshWorldTask(world));
+        }
+      });
+      _offlineTaskTimer=Timer.periodic(const Duration(seconds:15),(_){
+        if(mounted && s.authenticated && !s.offline){
+          unawaited(_refreshWorldTask(s.selectedWorldId));
+        }
+      });
+    }
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     _seenCatalogEpoch=widget.session.catalogEpoch;
     widget.session.addListener(_onRecoveredSession);
@@ -2345,7 +2481,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     widget.session.removeListener(_onRecoveredSession);
     _nameField.dispose();_emailField.dispose();_passwordField.dispose();_confirmPasswordField.dispose();
-    _otpTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();
+    _otpTicker?.cancel();_offlineTaskTimer?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();
     _homeScenePages.dispose();
     _homeCollectionPages.dispose();
     _collectionWorldPages.dispose();
