@@ -61,7 +61,7 @@ class ScreenPage extends StatefulWidget {
   final PuzzleSession session;final int id;final Map<String,dynamic> extra;
   @override State<ScreenPage> createState()=>_ScreenPageState();
 }
-class _ScreenPageState extends State<ScreenPage> {
+class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   final StudioArtworkStore _shopArtStore=StudioArtworkStore();
   final Map<String,Future<File?>> _shopArtLoads={};
   bool _preparingNavigation=false;
@@ -69,6 +69,61 @@ class _ScreenPageState extends State<ScreenPage> {
   bool _bonusCoinsClaimed = false;
   String? _pendingBonusRewardId;
   String? _pendingBonusAttemptId;
+  bool _bonusAutoChecking=false;
+
+  Future<void> _recoverBonusAutomatically() async {
+    if(!mounted || id!=7 || !s.authenticated)return;
+    final attempt='${obj(widget.extra['result'])['id']??''}';
+    if(attempt.isEmpty || _bonusCoinsClaimed)return;
+    try{
+      final saved=await RewardedAdsService(s).pendingRewardId(
+        attemptId:attempt,kind:'bonus_coins');
+      if(saved!=null && mounted)_trackBonusVerification(attempt,saved);
+    }catch(_){/* Return to result later; the proof is stored locally. */}
+  }
+
+  void _trackBonusVerification(String attempt,String rewardId){
+    if(!mounted)return;
+    if(_pendingBonusAttemptId!=attempt || _pendingBonusRewardId!=rewardId){
+      setState((){
+        _pendingBonusAttemptId=attempt;
+        _pendingBonusRewardId=rewardId;
+      });
+    }
+    if(_bonusAutoChecking)return;
+    _bonusAutoChecking=true;
+    unawaited(_verifyBonusAutomatically(attempt,rewardId));
+  }
+
+  Future<void> _verifyBonusAutomatically(String attempt,String rewardId) async {
+    try{
+      final status=await RewardedAdsService(s).waitForGrant(
+        attemptId:attempt,kind:'bonus_coins',requestId:rewardId,
+        isActive:()=>mounted && id==7 && _pendingBonusRewardId==rewardId);
+      if(!mounted || _pendingBonusRewardId!=rewardId)return;
+      if(status['confirmed']==true){
+        setState((){
+          _bonusCoinsClaimed=true;
+          _pendingBonusRewardId=null;
+          _pendingBonusAttemptId=null;
+        });
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content:Text(s.tr('تمت إضافة 500 عملة تلقائيًا بعد تحقق Google.',
+            '500 coins credited automatically after Google verification.'))));
+      }else if(status['ad_not_completed']==true){
+        setState((){
+          _pendingBonusRewardId=null;
+          _pendingBonusAttemptId=null;
+        });
+      }
+    }finally{_bonusAutoChecking=false;}
+  }
+
+  @override void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.resumed && id==7){
+      unawaited(_recoverBonusAutomatically());
+    }
+  }
   LevelSpec? _pinnedGameplayLevel;
   bool? _pinnedPracticeMode;
   int _levelPage = 0;
@@ -1525,7 +1580,7 @@ class _ScreenPageState extends State<ScreenPage> {
                   child:PQAction(
                     label:_pendingBonusAttemptId=='${result['id']??''}' &&
                           _pendingBonusRewardId!=null
-                      ? s.tr('التحقق من اعتماد المكافأة', 'Check reward confirmation')
+                      ? s.tr('جارٍ التحقق تلقائيًا من المكافأة', 'Reward confirmation running automatically')
                       : s.tr('ضاعف عملات المرحلة بإعلان اختياري (+500)',
                              'Double stage coins with an optional ad (+500)'),
                     onPressed:()=>_perform(()async{
@@ -1535,31 +1590,8 @@ class _ScreenPageState extends State<ScreenPage> {
                       // signed server result without paying another impression.
                       if(_pendingBonusAttemptId==attempt &&
                          _pendingBonusRewardId!=null){
-                        try{
-                          final status=await s.api.get(
-                            'ads/requests/$_pendingBonusRewardId')
-                            .timeout(const Duration(seconds:6));
-                          if(obj(status['request'])['state']=='granted'){
-                            try{
-                              await s.refreshPlayer().timeout(
-                                const Duration(seconds:5));
-                            }catch(_){}
-                            if(mounted)setState((){
-                              _bonusCoinsClaimed=true;
-                              _pendingBonusRewardId=null;
-                              _pendingBonusAttemptId=null;
-                            });
-                            _notice(s.tr('تم اعتماد المكافأة من Google.',
-                                         'Reward confirmed by Google SSV.'));
-                          }else{
-                            _notice(s.tr('مكافأتك لا تزال قيد التحقق من Google. يمكنك متابعة اللعب وإعادة التحقق لاحقًا.',
-                                         'Google is still verifying your reward. You can play and check again later.'));
-                          }
-                        }catch(_){
-                          _notice(s.tr('تعذر الاتصال بالسيرفر للتحقق. حاول لاحقًا بدون مشاهدة إعلان جديد.',
-                                       'Could not check the server. Try checking again without watching another ad.'));
-                        }
-                        return;
+                        _trackBonusVerification(attempt,_pendingBonusRewardId!);
+                        return; // Automatic SSV checks, no extra advertisement.
                       }
                       final watched=await RewardedAdsService(s).showRewarded(
                         attemptId:attempt,kind:'bonus_coins');
@@ -1569,13 +1601,9 @@ class _ScreenPageState extends State<ScreenPage> {
                         return;
                       }
                       if(watched['verification_pending']==true){
-                        if(mounted)setState((){
-                          _pendingBonusAttemptId=attempt;
-                          _pendingBonusRewardId='${watched['reward_request_id']}';
-                        });
-                        _notice(s.tr('الإعلان اكتمل. تأكيد المكافأة ما زال قيد التحقق؛ اضغط «التحقق من اعتماد المكافأة» لاحقًا دون مشاهدة إعلان جديد.',
-                                     'Ad completed. Reward verification is pending. Tap Check reward confirmation later without watching another ad.'));
-                        return;
+                        _trackBonusVerification(
+                          attempt,'${watched['reward_request_id']}');
+                        return; // Grant will update the result UI automatically.
                       }
                       if(watched['test_ad']==true){
                         _notice(s.tr('إعلان تجريبي: لن تضاف عملات فعلية.',
@@ -2291,6 +2319,12 @@ class _ScreenPageState extends State<ScreenPage> {
   Timer? _otpTicker;
   @override void initState(){
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if(widget.id==7){
+      WidgetsBinding.instance.addPostFrameCallback((_){
+        unawaited(_recoverBonusAutomatically());
+      });
+    }
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     _seenCatalogEpoch=widget.session.catalogEpoch;
     widget.session.addListener(_onRecoveredSession);
@@ -2308,6 +2342,7 @@ class _ScreenPageState extends State<ScreenPage> {
   }}
   int get _otpWait => _resendAvailableAt==null?0:math.max(0,_resendAvailableAt!.difference(DateTime.now()).inSeconds+1);
   @override void dispose(){
+    WidgetsBinding.instance.removeObserver(this);
     widget.session.removeListener(_onRecoveredSession);
     _nameField.dispose();_emailField.dispose();_passwordField.dispose();_confirmPasswordField.dispose();
     _otpTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();

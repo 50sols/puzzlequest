@@ -30,6 +30,40 @@ class RewardConfirmationPoller {
   }
 }
 
+/// Bounded automatic SSV reconciliation. A pending callback is retried
+/// without starting another ad and without granting anything client-side.
+class PendingRewardWatcher {
+  const PendingRewardWatcher({
+    this.maxChecks=24,
+    this.interval=const Duration(seconds:5),
+    this.requestTimeout=const Duration(seconds:7),
+  });
+
+  final int maxChecks;
+  final Duration interval;
+  final Duration requestTimeout;
+
+  Future<Map<String,dynamic>> watch(
+    Future<Map<String,dynamic>> Function() check,{
+    required String requestId,
+    bool Function()? isActive,
+    Future<void> Function(Duration)? sleep,
+  }) async {
+    final pause=sleep??Future<void>.delayed;
+    for(var i=0;i<maxChecks;i++){
+      if(isActive!=null && !isActive())break;
+      if(i>0)await pause(interval);
+      if(isActive!=null && !isActive())break;
+      try{
+        final status=await check().timeout(requestTimeout);
+        if(status['confirmed']==true || status['ad_not_completed']==true)
+          return status;
+      }catch(_){/* Retry after network/HTTP failure, never fake a grant. */}
+    }
+    return {'verification_pending':true,'reward_request_id':requestId};
+  }
+}
+
 /// Only an authenticated SSV status may authorize a reward. In particular the
 /// preview entitlement must come from the server, never the ad SDK callback.
 class RewardGrantResult {

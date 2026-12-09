@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/push_service.dart';
@@ -9,6 +10,7 @@ import 'widgets/pq_widgets.dart';
 import 'widgets/app_footer_banner.dart';
 import 'widgets/persistent_banner_layout.dart';
 import 'core/ad_policy.dart';
+import 'core/ads_service.dart';
 import 'core/orientation.dart';
 
 Future<void> main() async {
@@ -29,7 +31,31 @@ class PuzzleQuestApp extends StatefulWidget {
   @override State<PuzzleQuestApp> createState()=>_PuzzleQuestAppState();
 }
 
-class _PuzzleQuestAppState extends State<PuzzleQuestApp> {
+class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObserver {
+  Timer? _rewardRecoveryTimer;
+  bool _inForeground=true;
+  @override void initState(){
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _rewardRecoveryTimer=Timer.periodic(const Duration(seconds:20),(_){
+      if(_inForeground)unawaited(
+        RewardedAdsService.reconcilePendingInBackground(widget.session));
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      unawaited(RewardedAdsService.reconcilePendingInBackground(widget.session));
+    });
+  }
+  @override void didChangeAppLifecycleState(AppLifecycleState state){
+    _inForeground=state==AppLifecycleState.resumed;
+    if(_inForeground)unawaited(
+      RewardedAdsService.reconcilePendingInBackground(widget.session));
+  }
+  @override void dispose(){
+    _rewardRecoveryTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
   final _navigator=GlobalKey<NavigatorState>();
   bool _firstLaunchChecked=false;
   bool _startupComplete=false;
