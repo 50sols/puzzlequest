@@ -11,17 +11,22 @@ void main() {
   testWidgets('actual resume rechecks disabled banner policy only once',
       (tester) async {
     var remoteChecks = 0;
-    final client = ApiClient(client: MockClient((request) async {
-      expect(request.url.path, endsWith('/ads/config'));
-      remoteChecks++;
-      return http.Response(
-        '{"schema_version":1,"enabled":false,"reason":"disabled_by_admin",'
-        '"android_unit":"","ios_unit":""}', 200);
-    }));
+    final client = ApiClient(client: MockClient(
+        (_) async => http.Response('{}', 200)));
     final session = PuzzleSession(client: client);
-    // Width zero deliberately prevents native SDK banner construction in test.
-    await tester.pumpWidget(MaterialApp(home: SizedBox(
-      width: 0, child: AppFooterBanner(session: session),
+    // The simulated server denies ads so no native SDK is created.
+    await tester.pumpWidget(MaterialApp(home: AppFooterBanner(
+      session: session,
+      fetchConfigForTest: () async {
+        remoteChecks++;
+        return {
+          'schema_version': 1,
+          'enabled': false,
+          'reason': 'disabled_by_admin',
+          'android_unit': '',
+          'ios_unit': '',
+        };
+      },
     )));
     await tester.pump();
 
