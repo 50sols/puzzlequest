@@ -195,6 +195,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     // Show a blocking loader for foreground I/O; hide it before the route
     // is pushed so browsing a stage never leaves a stuck loading overlay.
     if(_preparingNavigation)return;
+    // Save and pause the in-flight puzzle before navigating via the footer.
+    if(id==6){
+      final gameplay=_gameplayKey.currentState;
+      if(gameplay!=null && !await gameplay.prepareToLeave())return;
+      if(!mounted)return;
+    }
     _preparingNavigation=true;
     if(mounted)setState((){});
     try{
@@ -215,8 +221,14 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       if(mounted)setState((){});
     }
     if(!mounted)return;
-    await Navigator.push(context,MaterialPageRoute(
-      builder:(_)=>ScreenPage(session:s,id:target,extra:extra)));
+    if(id==6){
+      // Prevent a paused gameplay route from remaining in the back stack.
+      await Navigator.pushReplacement(context,MaterialPageRoute(
+        builder:(_)=>ScreenPage(session:s,id:target,extra:extra)));
+    }else{
+      await Navigator.push(context,MaterialPageRoute(
+        builder:(_)=>ScreenPage(session:s,id:target,extra:extra)));
+    }
     if(mounted)setState((){
       if(id==2||id==3||id==4){
         _queries.remove('collections');
@@ -309,7 +321,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   @override Widget build(BuildContext context){
     if (id == 1) return _blocking(Scaffold(body: SafeArea(child: _splash())));
     if (id == 2) {
-      return _blocking(Scaffold(body: SafeArea(
+      return _blocking(Scaffold(
+        bottomNavigationBar:_bottomNavigation(),
+        body: SafeArea(bottom:false,
         child: LayoutBuilder(builder: (context, bounds) {
           return Center(child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
@@ -320,9 +334,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         }),
       )));
     }
-    final hasBottomNav=id == 11 || id == 8 || id == 41;
+    final showGameFooter=(id>=2 && id<=17) || (id>=25 && id<=41);
     return _blocking(Scaffold(
-      body:PQBackdrop(bright:[2,3,4].contains(id),child:SafeArea(child:Column(children:[
+      bottomNavigationBar:showGameFooter?_bottomNavigation():null,
+      body:PQBackdrop(bright:[2,3,4].contains(id),child:SafeArea(bottom:false,child:Column(children:[
         if (const [3, 4, 5, 8, 9, 10, 11, 33].contains(id))
           _worldsHeader(title: id == 33 ? s.tr('تسجيل الدخول اليومي', 'Daily check-in') : id == 4 ? _levelWorldName : id == 5 && _currentLevel != null
             ? s.tr('المرحلة ${_currentLevel!.code}', 'Level ${_currentLevel!.code}') : null)
@@ -335,7 +350,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           ]),
         ),
         Expanded(child:_body()),
-        if(hasBottomNav)_bottomNavigation(),
       ]))),
     ));
   }
@@ -380,6 +394,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   );
 
   Widget _bottomNavigation()=>SafeArea(top:false,child:Container(
+    key:const ValueKey('game-footer'),
     color:PQColors.background.withValues(alpha:.92),height:70,
     child:Row(mainAxisAlignment:MainAxisAlignment.spaceAround,children:[
       _nav(Icons.home_filled,2,s.tr('الرئيسية','Home')),
