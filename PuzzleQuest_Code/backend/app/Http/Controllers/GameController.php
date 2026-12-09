@@ -51,6 +51,38 @@ final class GameController extends Controller {
     public function missions(Request $r){return response()->json(['missions'=>$this->rewards->missions($this->uid($r)),'events'=>[]]);}
     public function claimMission(Request $r,string $id){return response()->json($this->rewards->mission($this->uid($r),$id));}
     public function chest(Request $r){return response()->json($this->rewards->chest($this->uid($r)));}
+    /**
+     * Read-only player wallet and paginated transactions. Only the authenticated
+     * player can access these rows; never trust a user ID supplied by the app.
+     */
+    public function walletOverview(Request $r){
+        $uid=$this->uid($r);
+        $page=(int)($r->validate(['page'=>'sometimes|integer|min:1|max:1000'])['page']??1);
+        $perPage=25;
+        $rows=DB::table('ledger')->where('user_id',$uid)
+            ->orderByDesc('created_at')->orderByDesc('id')
+            ->offset(($page-1)*$perPage)->limit($perPage+1)
+            ->get(['id','reference','delta','created_at']);
+        $activity=$rows->take($perPage)->map(static fn($row)=>[
+            'id'=>$row->id,
+            'reference'=>$row->reference,
+            'delta'=>Json::read($row->delta),
+            'created_at'=>$row->created_at,
+        ])->values();
+        $counts=DB::table('claims')->where('user_id',$uid)
+            ->selectRaw('type, COUNT(*) as total')->groupBy('type')
+            ->pluck('total','type')->toArray();
+        return response()->json([
+            'wallet'=>app(\App\Services\Wallet::class)->balance($uid),
+            'achievements'=>DB::table('claims')->where('user_id',$uid)
+                ->where('type','achievement')->pluck('reference'),
+            'claim_counts'=>$counts,
+            'pictures_collected'=>DB::table('progress')->where('user_id',$uid)->count(),
+            'best_stars'=>(int)DB::table('progress')->where('user_id',$uid)->sum('best_stars'),
+            'activity'=>$activity,
+            'next_page'=>$rows->count()>$perPage?$page+1:null,
+        ])->header('Cache-Control','private, no-store, max-age=0');
+    }
     public function collections(Request $r){$uid=$this->uid($r);return response()->json(['pictures'=>DB::table('progress')->where('user_id',$uid)->get(),'achievements'=>DB::table('claims')->where('user_id',$uid)->where('type','achievement')->pluck('reference'),'definitions'=>config('puzzlequest.rules.achievements.entries'),'published_collection_content'=>app(\App\Services\StudioDocuments::class)->publicCatalog('collection')['items'],'published_achievement_art'=>app(\App\Services\StudioDocuments::class)->publicCatalog('achievement')['items']]);}
     public function buildings(Request $r){$uid=$this->uid($r);$rows=[];foreach(config('puzzlequest.rules.village.buildings')as$id=>$rules)$rows[]=['id'=>$id,'stage'=>(int)(DB::table('player_buildings')->where('user_id',$uid)->where('building_id',$id)->value('stage')??0),'transitions'=>$rules['transitions']];return response()->json(['buildings'=>$rows,'published_village_scenes'=>app(\App\Services\StudioDocuments::class)->publicCatalog('village_scene')['items'],'published_village_items'=>app(\App\Services\StudioDocuments::class)->publicCatalog('village_item')['items'],'studio_media_assets'=>app(\App\Services\StudioDocuments::class)->publicCatalog()['assets'],
         'restoration'=>app(\App\Services\VillageRestoration::class)->state($uid)]);}
