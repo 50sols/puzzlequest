@@ -134,7 +134,7 @@ def build(output: Path, from_version: str | None = None) -> Path:
         "git_sha": git_sha,
         "dependencies": {"composer": "unchanged", "frontend_assets": "updated" if include_bundled_art else "unchanged",
                          "flutter_bundled_art": max(0, len(art_files)-1)},
-        "migrations": [],
+        "migrations": spec.get("migrations", []),
         "release_notes": notes,
         "files": checksums,
         "built_at_utc": datetime.now(timezone.utc).isoformat(),
