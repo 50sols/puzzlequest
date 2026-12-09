@@ -157,6 +157,12 @@ class RewardedAdsService {
   }
 
   Future<Map<String,dynamic>> _showRewarded({required String attemptId,required String kind}) async {
+    // Re-check publisher settings and privacy consent on an explicit ad tap.
+    // Never bypass the live-gate, Google UMP or server-authoritative reward.
+    if(!testAds && session.authenticated && !session.offline){
+      await PuzzleAdPolicy.instance.ensurePrivacyConsent();
+      await PuzzleAdPolicy.instance.refresh(session.api);
+    }
     if(!PuzzleAdPolicy.instance.rewardedEnabled)throw const RewardedAdException('not_ready');
     if (testAds) {
       await previewTestAd();
@@ -222,9 +228,11 @@ class RewardedAdsService {
             if(timedOut || loaded.isCompleted)unawaited(ad.dispose());
             else loaded.complete(ad);
           },
-          onAdFailedToLoad:(_) {
-            if(!timedOut && !loaded.isCompleted)
-              loaded.completeError(const RewardedAdException('unavailable'));
+          onAdFailedToLoad:(error) {
+            if(!timedOut && !loaded.isCompleted){
+              loaded.completeError(RewardedAdException(
+                error.code==3?'no_fill':'unavailable'));
+            }
           },
         ));
     }catch(_){
