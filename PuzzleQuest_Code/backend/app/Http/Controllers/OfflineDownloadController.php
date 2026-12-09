@@ -18,7 +18,8 @@ final class OfflineDownloadController extends Controller {
  }
  private function current(int $uid,string $world):object {
   $row=DB::table('offline_download_challenges')->where('user_id',$uid)
-   ->where('world_id',$world)->orderByDesc('created_at')
+   ->where('world_id',$world)->where('state','!=','consumed')
+   ->orderByDesc('created_at')
    ->orderByDesc('id')->first();
   if($row)return $row;
   $id=(string)Str::uuid();

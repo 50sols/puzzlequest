@@ -22,7 +22,7 @@ final class Ads {
                 $challenge->progress>=35)Json::fail('offline_challenge_not_active',409);
             $latest=DB::table('offline_download_challenges')
                 ->where('user_id',$uid)->where('world_id',$challenge->world_id)
-                ->orderByDesc('created_at')->orderByDesc('id')->first();
+                ->where('state','!=','consumed')->orderByDesc('created_at')->orderByDesc('id')->first();
             if(!$latest || $latest->id!==$challenge->id)
                 Json::fail('offline_challenge_not_active',409);
         }else{
