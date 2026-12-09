@@ -81,4 +81,36 @@ void main(){
     expect(granted,isFalse);
     expect(calls,2);
   });
+  test('automatic reward watcher retries pending until signed server grant',()async{
+    var calls=0;
+    final result=await const PendingRewardWatcher(
+      maxChecks:4,interval:Duration.zero).watch(()async{
+      calls++;
+      return calls==3
+        ? {'confirmed':true,'reward_request_id':'reward-1'}
+        : {'verification_pending':true};
+    },requestId:'reward-1',sleep:(_)=>Future<void>.value());
+    expect(calls,3);
+    expect(result['confirmed'],true);
+  });
+
+  test('automatic watcher never turns absent SSV into a grant',()async{
+    var calls=0;
+    final result=await const PendingRewardWatcher(
+      maxChecks:3,interval:Duration.zero).watch(()async{
+      calls++;
+      throw const FormatException('Network error');
+    },requestId:'reward-2',sleep:(_)=>Future<void>.value());
+    expect(calls,3);
+    expect(result,{'verification_pending':true,'reward_request_id':'reward-2'});
+  });
+
+  test('automatic watcher stops after navigation without granting',()async{
+    final result=await const PendingRewardWatcher(
+      maxChecks:4).watch(()async{
+      fail('should not poll disposed route');
+    },requestId:'reward-3',isActive:()=>false);
+    expect(result['verification_pending'],true);
+  });
+
 }

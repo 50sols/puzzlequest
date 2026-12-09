@@ -547,8 +547,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _showError(widget.session.tr('إعلان تجريبي؛ لن يمنح تلميحًا إلا بعد تحقق Google.',
           'Test ad only. Real hints require verified Google SSV.'));
       }else if(answer['verification_pending']==true){
-        _showError(widget.session.tr('تأكيد التلميح قيد الانتظار. اضغط تلميح لاحقًا للتحقق دون إعلان جديد.',
-          'Hint verification is pending. Tap Hint later to recheck without another ad.'));
+        unawaited(_verifyHintAutomatically(_attemptId!,
+          '${answer['reward_request_id']}'));
       }else if(answer['ad_not_completed']==true){
         _showError(widget.session.tr('لم يؤكد Google اكتمال الإعلان. يمكنك المحاولة مرة أخرى.',
           'Google did not confirm completion. You can retry.'));
@@ -564,6 +564,48 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       await _hint();
     }
   }
+  Future<void> _verifyHintAutomatically(
+      String attemptId,String requestId) async {
+    final result=await RewardedAdsService(widget.session).waitForGrant(
+      attemptId:attemptId,kind:'hint',requestId:requestId,
+      isActive:()=>mounted && _attemptId==attemptId && !_terminal);
+    if(!mounted || _attemptId!=attemptId)return;
+    if(result['confirmed']==true && widget.session.hints>0 &&
+       _selected!=null && !_terminal){
+      await _hint(); // Apply the already server-granted hint automatically.
+    }
+  }
+
+  Future<void> _verifyImageAutomatically(
+      String attemptId,String requestId) async {
+    final result=await RewardedAdsService(widget.session).waitForGrant(
+      attemptId:attemptId,kind:'full_image',requestId:requestId,
+      isActive:()=>mounted && _attemptId==attemptId && !_terminal);
+    if(!mounted || _attemptId!=attemptId || _terminal ||
+       result['confirmed']!=true)return;
+    final grant=arr(result['entitlements']).where((e)=>
+      obj(e)['state']=='granted' && obj(e)['source']=='rewarded');
+    if(grant.isEmpty)return;
+    final entitlementId='${obj(grant.first)['id']}';
+    if(_watchingAd)return;
+    setState(()=>_watchingAd=true);
+    try{
+      await _pause(fromLifecycle:true);
+      final activated=await widget.session.api.post(
+        'attempts/$attemptId/preview/activate',
+        {'entitlement_id':entitlementId});
+      await RewardedAdsService(widget.session).clearUsedPreview(attemptId);
+      if(mounted)setState(()=>_watchingAd=false);
+      if(_paused)await _resume();
+      if(mounted)await _preview(
+        number(activated['remaining_ms'],10000),entitlementId);
+    }catch(e){if(mounted)_showError(e);}
+    finally{
+      if(mounted && _watchingAd)setState(()=>_watchingAd=false);
+      if(_paused)await _resume();
+    }
+  }
+
   Widget _previewChoice(BuildContext dialogContext,{
     required String title,required String detail,
     required IconData icon,required String choice}) => Material(
@@ -629,8 +671,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           return;
         }
         if(status['verification_pending']==true){
-          _showError(widget.session.tr('تأكيد معاينة الصورة قيد الانتظار. افتح الصورة لاحقًا للتحقق دون إعلان جديد.',
-            'Preview verification is pending. Open Full Image later to recheck without another ad.'));
+          unawaited(_verifyImageAutomatically(_attemptId!,
+            '${status['reward_request_id']}'));
           return;
         }
         if(status['ad_not_completed']==true){

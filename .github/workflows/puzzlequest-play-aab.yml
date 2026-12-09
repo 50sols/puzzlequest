@@ -11,12 +11,12 @@ on:
       version_name:
         description: "SemVer versionName"
         required: true
-        default: "1.2.8"
+        default: "1.2.9"
         type: string
       version_code:
         description: "Unused Google Play versionCode"
         required: true
-        default: "14"
+        default: "15"
         type: string
       enable_push:
         description: "Enable real FCM only after device/backend QA"

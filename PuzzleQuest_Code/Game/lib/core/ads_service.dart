@@ -242,6 +242,7 @@ class RewardedAdsService {
 
     final finished=Completer<void>();
     final earnedOnDevice=Completer<void>();
+    Future<bool>? persistedEarnedProof;
     try {
       await ad.setServerSideOptions(ServerSideVerificationOptions(
         userId:'${ssv['user_id']}', customData:'${ssv['custom_data']}',
@@ -260,7 +261,7 @@ class RewardedAdsService {
         // SDK acknowledgement is UX-only: NEVER credit the wallet here.
         if(!earnedOnDevice.isCompleted)earnedOnDevice.complete();
         if(pendingPrefs!=null && pendingKey!=null){
-          unawaited(pendingPrefs.setString(pendingKey,rewardId));
+          persistedEarnedProof=pendingPrefs.setString(pendingKey,rewardId);
         }
       });
       // Normally dismissal resolves immediately. Mediation SDKs occasionally
@@ -281,6 +282,12 @@ class RewardedAdsService {
       }on TimeoutException{
         // No trusted client-side completion signal yet. Still perform one
         // authenticated status lookup in case Google SSV already arrived.
+      }
+    }
+    // Do not race a fast status reply against the durable, on-device proof.
+    if(persistedEarnedProof!=null) {
+      try { await persistedEarnedProof; } catch (_) {
+        // An already signed server grant remains valid, even if disk fails.
       }
     }
     if(!earnedOnDevice.isCompleted){
@@ -314,6 +321,93 @@ class RewardedAdsService {
       }
     }
     return {'verification_pending':true,'reward_request_id':rewardId};
+  }
+
+  /// Recover the SDK-earned SSV proof after navigation or process restart.
+  /// Merely owning a request ID never authorizes a reward.
+  Future<String?> pendingRewardId({
+    required String attemptId,required String kind,
+  }) async {
+    final playerId=session.player['id'];
+    if(playerId==null || !session.authenticated)return null;
+    final prefs=await SharedPreferences.getInstance();
+    final value=prefs.getString('pq.rewarded.pending.$playerId.$attemptId.$kind');
+    return value==null || value.isEmpty?null:value;
+  }
+
+  /// A signed SSV notification can arrive after the ad closes. Reconcile it
+  /// automatically, not just after a manual "Check reward" button press.
+  /// A watcher can be abandoned when its route is disposed; the persisted
+  /// earned proof is used to restart verification on a future visit.
+  Future<Map<String,dynamic>> waitForGrant({
+    required String attemptId,required String kind,required String requestId,
+    bool Function()? isActive,
+    PendingRewardWatcher watcher=const PendingRewardWatcher(),
+  }) async {
+    final result=await watcher.watch(() async {
+      final response=await session.api.get('ads/requests/$requestId');
+      final request=obj(response['request']);
+      if(request['attempt_id']?.toString()!=attemptId ||
+         request['type']?.toString()!=kind) {
+        throw const FormatException('Reward request binding mismatch');
+      }
+      return RewardGrantResult.fromServer(requestId,response);
+    },requestId:requestId,isActive:isActive);
+    if(result['confirmed']==true){
+      await _refreshConfirmedBalance();
+      if(kind!='full_image'){
+        final playerId=session.player['id'];
+        if(playerId!=null){
+          final prefs=await SharedPreferences.getInstance();
+          await prefs.remove('pq.rewarded.pending.$playerId.$attemptId.$kind');
+        }
+      }
+    } else if(result['ad_not_completed']==true){
+      final playerId=session.player['id'];
+      if(playerId!=null){
+        final prefs=await SharedPreferences.getInstance();
+        await prefs.remove('pq.rewarded.pending.$playerId.$attemptId.$kind');
+      }
+    }
+    return result;
+  }
+
+  static bool _backgroundChecking=false;
+  static final Set<String> _backgroundConfirmed={};
+
+  /// Session-wide, passive recovery continues even after leaving the result
+  /// screen; no ad can be re-shown and no client-side grant is possible.
+  static Future<void> reconcilePendingInBackground(PuzzleSession session) async {
+    if(_backgroundChecking || !session.authenticated || session.offline)return;
+    final playerId=session.player['id'];
+    if(playerId==null)return;
+    _backgroundChecking=true;
+    try{
+      final prefs=await SharedPreferences.getInstance();
+      final prefix='pq.rewarded.pending.$playerId.';
+      final keys=prefs.getKeys().where((k)=>k.startsWith(prefix)).take(12);
+      var newlyGranted=false;
+      for(final key in keys){
+        final requestId=prefs.getString(key);
+        if(requestId==null||requestId.isEmpty)continue;
+        try{
+          final response=await session.api.get('ads/requests/$requestId')
+            .timeout(const Duration(seconds:5));
+          final outcome=RewardGrantResult.fromServer(requestId,response);
+          if(outcome['confirmed']==true){
+            if(_backgroundConfirmed.add('$playerId:$requestId'))newlyGranted=true;
+            // Keep the proof until the original screen consumes it, especially
+            // for full-image entitlements awaiting activation.
+          }else if(outcome['ad_not_completed']==true){
+            await prefs.remove(key);
+          }
+        }catch(_){/* Intermittent network failure is not a denied reward. */}
+      }
+      if(newlyGranted){
+        try{await session.refreshPlayer().timeout(const Duration(seconds:6));}
+        catch(_){/* A later session refresh retries. */}
+      }
+    }finally{_backgroundChecking=false;}
   }
 
   /// Called only after the server accepted activation of the verified preview.
