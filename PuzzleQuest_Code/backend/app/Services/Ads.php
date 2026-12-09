@@ -60,12 +60,35 @@ final class Ads {
         return ['reward_request_id'=>$id,'ad_unit'=>$units[0],'ssv'=>['user_id'=>(string)$uid,'custom_data'=>$id],'state'=>'pending','expires_at'=>now()->addDay()->toIso8601String(),'reused'=>false];
     }
     public function verifyCallback(string $rawQuery): array {
+        // The AdMob console Verify URL probe can be an empty GET. An empty
+        // request is a health check ONLY and cannot credit a player.
+        // Nonempty unsigned/malformed callback requests still fail closed.
+        if($rawQuery==='')return [
+            'accepted'=>false,'verification_only'=>true,'reward_granted'=>false,
+        ];
         $position=strrpos($rawQuery,'&signature=');if($position===false)Json::fail('invalid_ssv_signature',400);
         $signed=substr($rawQuery,0,$position);parse_str(substr($rawQuery,$position+1),$tail);parse_str($rawQuery,$query);
         if(!isset($tail['signature'],$tail['key_id'])||count($tail)!==2||!preg_match('/^signature=[^&]+&key_id=[^&]+$/D',substr($rawQuery,$position+1)))Json::fail('invalid_ssv_query',400);
         try{$keys=Cache::remember('admob:ssv:keys',1800,fn()=>Http::timeout(8)->get('https://www.gstatic.com/admob/reward/verifier-keys.json')->throw()->json('keys'));$key=collect($keys)->first(fn($k)=>(string)$k['keyId']===(string)$tail['key_id']);if(!$key)Json::fail('unknown_ssv_key',400);$signature=base64_decode(strtr($tail['signature'],'-_','+/'),true);if(!$signature||openssl_verify($signed,$signature,$key['pem'],OPENSSL_ALGO_SHA256)!==1)Json::fail('invalid_ssv_signature',400);}catch(\Illuminate\Http\Client\ConnectionException $e){Json::fail('ssv_verifier_unavailable',503);}
-        foreach(['transaction_id','custom_data','user_id','ad_unit','reward_amount','reward_item','timestamp']as$field)if(!isset($query[$field])||!is_string($query[$field]))Json::fail('invalid_ssv_payload',400);
-        if(strlen($query['transaction_id'])>190||!ctype_digit($query['timestamp']))Json::fail('invalid_ssv_payload',400);
+        // Google-signed console probes normally omit these optional SDK
+        // parameters, because there is no real player or request involved.
+        // Authenticate the Google ECDSA signature FIRST. Then acknowledge a
+        // valid probe without minting coins/hints/offline progress or storing a
+        // transaction. Real grants still require BOTH identifiers.
+        foreach(['transaction_id','ad_unit','reward_amount','reward_item','timestamp']as$field)
+            if(!isset($query[$field])||!is_string($query[$field]))
+                Json::fail('invalid_ssv_payload',400);
+        if(strlen($query['transaction_id'])>190||!ctype_digit($query['timestamp']))
+            Json::fail('invalid_ssv_payload',400);
+        if(!isset($query['user_id'])&&!isset($query['custom_data'])){
+            // The signature is valid and the sample has no reward identity.
+            // This exact response is never a successful player reward.
+            return ['accepted'=>false,'verification_only'=>true,'reward_granted'=>false];
+        }
+        if(!isset($query['user_id'],$query['custom_data'])||
+            !is_string($query['user_id'])||!is_string($query['custom_data'])||
+            $query['user_id']===''||$query['custom_data']==='')
+            Json::fail('invalid_ssv_payload',400);
         $request=DB::table('reward_requests')->where('id',$query['custom_data'])->first();if(!$request)Json::fail('unknown_reward_request',404);
         return DB::transaction(function()use($request,$query){
             DB::table('users')->where('id',$request->user_id)->lockForUpdate()->first();$r=DB::table('reward_requests')->where('id',$request->id)->lockForUpdate()->first();
