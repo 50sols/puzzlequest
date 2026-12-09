@@ -11,12 +11,12 @@ on:
       version_name:
         description: "SemVer versionName"
         required: true
-        default: "1.2.6"
+        default: "1.2.8"
         type: string
       version_code:
         description: "Unused Google Play versionCode"
         required: true
-        default: "12"
+        default: "14"
         type: string
       enable_push:
         description: "Enable real FCM only after device/backend QA"
@@ -195,6 +195,8 @@ jobs:
 
       - name: Build signed original-package AAB
         env:
+          META_APP_ID: ${{ secrets.META_APP_ID }}
+          META_CLIENT_TOKEN: ${{ secrets.META_CLIENT_TOKEN }}
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/puzzlequest-upload.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -214,6 +216,8 @@ jobs:
 
       - name: Verify signed AAB and record hashes
         env:
+          META_APP_ID: ${{ secrets.META_APP_ID }}
+          META_CLIENT_TOKEN: ${{ secrets.META_CLIENT_TOKEN }}
           VERSION_NAME: ${{ inputs.version_name }}
           VERSION_CODE: ${{ inputs.version_code }}
           PUSH_CONFIGURED: ${{ inputs.enable_push }}
@@ -242,6 +246,8 @@ jobs:
             "firebase_project":"puzzlequest50sols",
             "push_enabled":os.environ["PUSH_CONFIGURED"]=="true",
             "ads_test_mode":False,"paid_ads_enabled":os.environ["LIVE_ADS"]=="true",
+            "meta_android_sdk":"com.facebook.android:facebook-core:19.0.1",
+            "meta_app_events_enabled":bool(os.environ.get("META_APP_ID") and os.environ.get("META_CLIENT_TOKEN")),
             "play_console_uploaded":False,"device_and_backend_qa_pending":True
           }
           Path("dist-play/BUILD_INFO.json").write_text(json.dumps(d,indent=2)+"\n")

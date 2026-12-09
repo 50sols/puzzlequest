@@ -2,6 +2,9 @@ package com.puzzlequest50sols.com
 
 import android.Manifest
 import android.app.Notification
+import android.os.Bundle
+import com.facebook.FacebookSdk
+import com.facebook.appevents.AppEventsLogger
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -160,6 +163,40 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ensurePushChannel()
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "puzzlequest/meta_events")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "levelCompleted") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                if (!resources.getBoolean(R.bool.pq_meta_events_enabled) ||
+                    !FacebookSdk.isInitialized()) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                try {
+                    val levelCode = call.argument<String>("level_code") ?: ""
+                    val worldId = call.argument<String>("world_id") ?: ""
+                    val stars = call.argument<Int>("stars") ?: 0
+                    val safe = Regex("^[a-zA-Z0-9_-]{1,64}$")
+                    if (!safe.matches(levelCode) || !safe.matches(worldId) ||
+                        stars !in 1..3) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    val parameters = Bundle().apply {
+                        putString("world_id", worldId)
+                        putString("level_code", levelCode)
+                        putInt("stars", stars)
+                    }
+                    // No player ID, account data or wallet amounts are sent.
+                    AppEventsLogger.newLogger(applicationContext)
+                        .logEvent("pq_level_completed", parameters)
+                    result.success(true)
+                } catch (_: Exception) {
+                    result.success(false)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "puzzlequest/notifications")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

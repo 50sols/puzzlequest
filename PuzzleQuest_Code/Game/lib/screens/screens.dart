@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../core/api.dart';
 import '../core/ads_service.dart';
 import '../core/ad_policy.dart';
+import '../core/meta_app_events.dart';
 import '../core/push_service.dart';
 import '../core/models.dart';
 import '../core/session.dart';
@@ -1428,6 +1429,11 @@ class _ScreenPageState extends State<ScreenPage> {
       onCompleted: (response) {
         if (!mounted) return;
         unawaited(s.refreshPlayer().catchError((Object _) {}));
+        if(!practice && response['state']=='completed'){
+          unawaited(MetaAppEvents.levelCompleted(
+            worldId:level.worldId,levelCode:level.code,
+            stars:number(response['rating'])));
+        }
         Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) =>
           ScreenPage(session: s, id: 7, extra: {'level': level.id, 'result': response})));
       },
