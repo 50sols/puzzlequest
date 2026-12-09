@@ -705,7 +705,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         ?s.tr('جارٍ التحميل','Downloading')
         :complete?s.tr('تم التحميل','Downloaded')
         :unlocked?s.tr('حمّل العالم','Download world')
-        :s.tr('شاهد للتحميل','Watch to unlock');
+        :s.tr('شاهد إعلانات','Watch ads');
       final detail=complete
         ?s.tr('تم تنزيل العالم إلى الجهاز','World saved on device')
         :unlocked
@@ -760,11 +760,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                         color:PQColors.gold,size:17*scale)),
                     ]),
                     Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
-                      style:TextStyle(fontSize:12*scale,
+                      style:TextStyle(fontSize:math.max(11,12*scale),
                         fontWeight:FontWeight.w800,color:PQColors.white)),
                     if(!complete&&!unlocked)
                       Text('$progress/35',textDirection:TextDirection.ltr,
-                        style:TextStyle(fontSize:12*scale,
+                        style:TextStyle(fontSize:math.max(11,12*scale),
                           fontWeight:FontWeight.bold,color:PQColors.gold)),
                   ],
                 ]),
