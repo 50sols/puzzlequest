@@ -850,7 +850,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                     worldId:worldId))))));
           },
         ))),
-        SizedBox(height:80*scale,child:Padding(
+        // Keep the illustrated ad task readable on compact 568px screens.
+        SizedBox(height:96*scale,child:Padding(
           padding:EdgeInsets.symmetric(horizontal:12*scale),
           child:Row(children:[
             Expanded(flex:6,child:_HomePlayShine(
