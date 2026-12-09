@@ -29,3 +29,31 @@ class RewardConfirmationPoller {
     return false;
   }
 }
+
+/// Only an authenticated SSV status may authorize a reward. In particular the
+/// preview entitlement must come from the server, never the ad SDK callback.
+class RewardGrantResult {
+  static Map<String,dynamic> fromServer(
+      String requestId,Map<String,dynamic> response) {
+    final raw=response['request'];
+    if(raw is! Map || raw['id']?.toString()!=requestId){
+      throw const FormatException('Reward status does not match request');
+    }
+    if(raw['state']=='granted'){
+      return {
+        'confirmed':true,
+        'reward_request_id':requestId,
+        'entitlements':response['entitlements'] is List
+            ? List<dynamic>.from(response['entitlements'] as List)
+            : <dynamic>[],
+      };
+    }
+    if(raw['state']=='pending'){
+      final expiry=DateTime.tryParse('${raw['expires_at'] ?? ''}');
+      if(expiry==null || expiry.isAfter(DateTime.now())){
+        return {'verification_pending':true,'reward_request_id':requestId};
+      }
+    }
+    return {'ad_not_completed':true,'reward_request_id':requestId};
+  }
+}

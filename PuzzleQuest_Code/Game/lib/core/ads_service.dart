@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'session.dart';
 import 'api.dart';
 import 'ad_policy.dart';
@@ -143,7 +144,19 @@ class RewardedAdsService {
     }
   }
 
+  static bool _rewardedInFlight=false;
+
   Future<Map<String,dynamic>> showRewarded({required String attemptId,required String kind}) async {
+    if(_rewardedInFlight)throw const RewardedAdException('in_progress');
+    _rewardedInFlight=true;
+    try{
+      return await _showRewarded(attemptId:attemptId,kind:kind);
+    }finally{
+      _rewardedInFlight=false;
+    }
+  }
+
+  Future<Map<String,dynamic>> _showRewarded({required String attemptId,required String kind}) async {
     if(!PuzzleAdPolicy.instance.rewardedEnabled)throw const RewardedAdException('not_ready');
     if (testAds) {
       await previewTestAd();
@@ -151,6 +164,29 @@ class RewardedAdsService {
     }
     if (!buildConfigured || !PuzzleAdPolicy.instance.canServe)
       throw const RewardedAdException('not_ready');
+    // Persist only a genuinely earned impression while Google SSV is pending.
+    // This survives navigation and process death without issuing another ad.
+    final playerId=session.player['id'];
+    final pendingKey=playerId==null?null:'pq.rewarded.pending.$playerId.$attemptId.$kind';
+    final SharedPreferences? pendingPrefs=pendingKey==null
+        ? null : await SharedPreferences.getInstance();
+    final saved=pendingKey==null?null:pendingPrefs?.getString(pendingKey);
+    if(saved!=null && saved.isNotEmpty){
+      try{
+        final outcome=await _checkReward(saved);
+        if(outcome['ad_not_completed']==true ||
+            (outcome['confirmed']==true && (kind!='full_image' ||
+            !arr(outcome['entitlements']).any((e)=>
+              obj(e)['source']=='rewarded' && obj(e)['state']=='granted')))){
+          await pendingPrefs!.remove(pendingKey!);
+        }
+        // Keep an unconsumed verified image entitlement recoverable if its
+        // activation failed or the player navigated before opening it.
+        return outcome;
+      }catch(_){
+        return {'verification_pending':true,'reward_request_id':saved};
+      }
+    }
     final platform=defaultTargetPlatform==TargetPlatform.iOS?'ios':'android';
     Map<String,dynamic> request;
     try {
@@ -169,17 +205,12 @@ class RewardedAdsService {
     final ssv=obj(request['ssv']);
     final unit='${request['ad_unit']}';
     if(rewardId=='null'||unit.isEmpty)throw const RewardedAdException('not_ready');
-    // Reconciles a callback received before a retry, without charging another
-    // ad impression. This is display-only until the server confirms SSV.
+    // If a prior attempt was verified, grant its outcome without another ad.
     if(request['reused']==true){
-      try {
-        final status=await session.api.get('ads/requests/$rewardId')
-          .timeout(const Duration(seconds:5));
-        if(obj(status['request'])['state']=='granted'){
-          await _refreshConfirmedBalance();
-          return {'already_granted':true};
-        }
-      }catch(_){ /* Retry the same ungranted SSV request. */ }
+      try{
+        final previous=await _checkReward(rewardId);
+        if(previous['confirmed']==true)return previous;
+      }catch(_){ /* Prior attempt may have failed before showing an ad. */ }
     }
     await MobileAds.instance.initialize();
     final loaded=Completer<RewardedAd>();
@@ -228,6 +259,9 @@ class RewardedAdsService {
       await ad.show(onUserEarnedReward:(_, reward) {
         // SDK acknowledgement is UX-only: NEVER credit the wallet here.
         if(!earnedOnDevice.isCompleted)earnedOnDevice.complete();
+        if(pendingPrefs!=null && pendingKey!=null){
+          unawaited(pendingPrefs.setString(pendingKey,rewardId));
+        }
       });
       // Normally dismissal resolves immediately. Mediation SDKs occasionally
       // omit a dismissal event; release the loading state shortly after the
@@ -251,12 +285,8 @@ class RewardedAdsService {
     }
     if(!earnedOnDevice.isCompleted){
       try {
-        final status=await session.api.get('ads/requests/$rewardId')
-          .timeout(const Duration(seconds:4));
-        if(obj(status['request'])['state']=='granted'){
-          await _refreshConfirmedBalance();
-          return {'confirmed':true,'reward_request_id':rewardId};
-        }
+        final outcome=await _checkReward(rewardId);
+        if(outcome['confirmed']==true)return outcome;
       }catch(_){}
       return {'ad_not_completed':true,'reward_request_id':rewardId};
     }
@@ -264,15 +294,44 @@ class RewardedAdsService {
     // Confirmation can be delayed independently of the SDK. Cap polling at
     // ten seconds (including network errors), release the button in all cases,
     // and let the player check again WITHOUT replaying an advertisement.
+    Map<String,dynamic>? grantedResponse;
     final confirmed=await const RewardConfirmationPoller().waitForGrant(()async{
       final response=await session.api.get('ads/requests/$rewardId');
-      return obj(response['request'])['state']=='granted';
+      if(obj(response['request'])['state']=='granted'){
+        grantedResponse=response;
+        return true;
+      }
+      return false;
     }).timeout(const Duration(seconds:10),onTimeout:()=>false);
-    if(confirmed){
-      await _refreshConfirmedBalance();
-      return {'confirmed':true,'reward_request_id':rewardId};
+    if(confirmed && grantedResponse!=null){
+      final result=RewardGrantResult.fromServer(rewardId,grantedResponse!);
+      if(result['confirmed']==true){
+        await _refreshConfirmedBalance();
+        if(pendingPrefs!=null && pendingKey!=null && kind!='full_image'){
+          await pendingPrefs.remove(pendingKey);
+        }
+        return result;
+      }
     }
     return {'verification_pending':true,'reward_request_id':rewardId};
+  }
+
+  /// Called only after the server accepted activation of the verified preview.
+  Future<void> clearUsedPreview(String attemptId) async {
+    final playerId=session.player['id'];
+    if(playerId==null)return;
+    try {
+      final prefs=await SharedPreferences.getInstance();
+      await prefs.remove('pq.rewarded.pending.$playerId.$attemptId.full_image');
+    }catch(_){ /* Storage issues must not suppress a valid preview. */ }
+  }
+
+  Future<Map<String,dynamic>> _checkReward(String requestId) async {
+    final response=await session.api.get('ads/requests/$requestId')
+      .timeout(const Duration(seconds:6));
+    final result=RewardGrantResult.fromServer(requestId,response);
+    if(result['confirmed']==true)await _refreshConfirmedBalance();
+    return result;
   }
 
   Future<void> _refreshConfirmedBalance() async {

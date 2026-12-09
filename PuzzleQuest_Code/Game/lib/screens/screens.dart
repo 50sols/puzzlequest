@@ -181,6 +181,7 @@ class _ScreenPageState extends State<ScreenPage> {
       return switch(e.code) {
         'unavailable' => s.tr('الإعلان غير متاح الآن. حاول مرة تانية لاحقًا.', 'Ad unavailable. Please try again later.'),
         'not_ready' => s.tr('إعلانات المكافآت غير مفعّلة حاليًا، جرّب لاحقًا.', 'Rewarded ads are not currently available.'),
+         'in_progress' => s.tr('يوجد إعلان مكافأة قيد العرض بالفعل.', 'A rewarded ad is already in progress.'),
         _ => s.tr('تعذر عرض إعلان المكافأة. حاول لاحقًا.', 'Unable to show rewarded ad. Please try again.'),
       };
     }
@@ -1573,6 +1574,11 @@ class _ScreenPageState extends State<ScreenPage> {
                       if(watched['test_ad']==true){
                         _notice(s.tr('إعلان تجريبي: لن تضاف عملات فعلية.',
                                      'Test ad: no real coins were awarded.'));
+                        return;
+                      }
+                      if(watched['confirmed']!=true && watched['already_granted']!=true){
+                        _notice(s.tr('تعذر التحقق من المكافأة حتى الآن. تحقق مجددًا لاحقًا.',
+                          'Reward not verified yet. Check again later.'));
                         return;
                       }
                       if(mounted)setState((){
