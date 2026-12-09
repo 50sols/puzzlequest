@@ -854,8 +854,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                 s.tr('المجموعة','Collection'),0,()=>_navigate(9))),
               Expanded(child:_homeShortcut('assets/ui/buttons/rank_art.png',
                 s.tr('الترتيب','Rank'),0,()=>_navigate(10))),
-              Expanded(child:_homeShortcut('assets/design/art/rewards/treasure_chest.png',
-                s.tr('المحفظة','Wallet'),0,()=>_navigate(41))),
+              Expanded(child:_homeWalletShortcut()),
             ]),
           ))),
       ]);
@@ -1093,8 +1092,20 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       ]),
     );
   }
+  Widget _homeWalletShortcut()=>Semantics(
+    button:true,label:s.tr('المحفظة','Wallet'),
+    child:InkWell(onTap:()=>_navigate(41),
+      child:SizedBox(height:72,child:Column(
+        mainAxisAlignment:MainAxisAlignment.center,children:[
+          const PlayerWalletIcon(size:36),
+          const SizedBox(height:4),
+          FittedBox(fit:BoxFit.scaleDown,child:Text(s.tr('المحفظة','Wallet'),
+            maxLines:1,style:const TextStyle(fontSize:10,
+              fontWeight:FontWeight.bold,color:PQColors.white))),
+        ])),
+    ));
   Widget _homeShortcut(String art, String label, int badge, VoidCallback? onTap) {
-    // Small phones fit six picture-buttons without a scrolling overflow.
+    // Scale the seven home destinations to avoid horizontal overflow.
     final compact=(MediaQuery.sizeOf(context).height/844).clamp(.65,1.0).toDouble();
     return Semantics(
       button: onTap != null,
