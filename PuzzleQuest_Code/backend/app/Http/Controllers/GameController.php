@@ -78,6 +78,8 @@ final class GameController extends Controller {
                 ->where('type','achievement')->pluck('reference'),
             'claim_counts'=>$counts,
             'pictures_collected'=>DB::table('progress')->where('user_id',$uid)->count(),
+            'pictures'=>DB::table('progress')->where('user_id',$uid)
+                ->orderBy('level_id')->get(['level_id','best_stars']),
             'best_stars'=>(int)DB::table('progress')->where('user_id',$uid)->sum('best_stars'),
             'activity'=>$activity,
             'next_page'=>$rows->count()>$perPage?$page+1:null,
