@@ -158,7 +158,8 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
     future:_future,builder:(context,snapshot){
       final data=snapshot.data??<String,dynamic>{};
       final ready=snapshot.hasData;
-      final wallet=ready?obj(data['wallet']):obj(s.player['wallet']);
+      final wallet=data['wallet'] is Map
+        ?obj(data['wallet']):obj(s.player['wallet']);
       final counts=obj(data['claim_counts']);
       final badges=arr(data['achievements']).map((v)=>v.toString()).toList();
       final history=[
@@ -212,7 +213,7 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
                 s.tr('معاينة الصورة','Image previews'),number(wallet['full_image_uses']))),
             ]);
           }),
-          if(ready)...[
+          if(ready&&!s.offline&&s.authenticated)...[
             _title(s.tr('مقتنياتي وإنجازاتي','My collection & achievements')),
             Row(children:[
               Expanded(child:_stat(s.tr('الصور','Pictures'),
