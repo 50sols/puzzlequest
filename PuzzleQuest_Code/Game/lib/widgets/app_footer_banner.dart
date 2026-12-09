@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import '../core/banner_config.dart';
+import '../core/banner_lifecycle.dart';
 import '../core/ad_policy.dart';
 import '../core/session.dart';
 
@@ -18,8 +19,11 @@ class AppFooterBanner extends StatefulWidget {
   State<AppFooterBanner> createState() => AppFooterBannerState();
 }
 
-class AppFooterBannerState extends State<AppFooterBanner> {
+class AppFooterBannerState extends State<AppFooterBanner> with WidgetsBindingObserver {
   late BannerRemoteConfig _remote;
+  late final BannerLifecycle _lifecycle;
+  int _configEpoch = 0;
+  bool _refreshQueued = false;
   final BannerLoadEpoch _epoch = BannerLoadEpoch();
   final BannerRetryBackoff _configBackoff = BannerRetryBackoff();
   final BannerRetryBackoff _adBackoff = BannerRetryBackoff();
@@ -37,6 +41,12 @@ class AppFooterBannerState extends State<AppFooterBanner> {
   @override
   void initState() {
     super.initState();
+    // A native AdWidget can lose its backing Android view after backgrounding.
+    _lifecycle = BannerLifecycle(
+      initiallyResumed: WidgetsBinding.instance.lifecycleState == null ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+    );
+    WidgetsBinding.instance.addObserver(this);
     _remote = BannerRemoteConfig(() => widget.session.api.get('ads/config'));
     _policyPoll = Timer.periodic(const Duration(minutes: 2),
         (_) => unawaited(_refreshConfig()));
@@ -46,9 +56,29 @@ class AppFooterBannerState extends State<AppFooterBanner> {
   void didUpdateWidget(covariant AppFooterBanner oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.session, widget.session)) {
+      _configEpoch++;
       _resetAds();
       _remote = BannerRemoteConfig(() => widget.session.api.get('ads/config'));
       unawaited(_refreshConfig());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (_lifecycle.update(state)) {
+      case BannerLifecycleTransition.suspended:
+        // Drop the old platform view and invalidate its asynchronous callbacks.
+        // Do not make ad requests while the app is in the background.
+        _configEpoch++;
+        _event('banner_background_suspended');
+        _resetAds();
+      case BannerLifecycleTransition.resumed:
+        // Revalidate server policy and create a fresh native banner. A cached
+        // BannerAd may appear blank even though it was previously loaded.
+        _event('banner_foreground_resumed');
+        unawaited(_refreshConfig());
+      case BannerLifecycleTransition.none:
+        break;
     }
   }
 
@@ -78,11 +108,18 @@ class AppFooterBannerState extends State<AppFooterBanner> {
   }
 
   Future<void> _refreshConfig() async {
-    if (!mounted || _fetching) return;
+    if (!mounted || !_lifecycle.isResumed) return;
+    if (_fetching) {
+      // A pending pre-background request must not swallow the resume refresh.
+      _refreshQueued = true;
+      return;
+    }
     _fetching = true;
+    final generation = _configEpoch;
     try {
       final state = await _remote.refresh();
-      if (!mounted) return;
+      if (!mounted || !_lifecycle.isResumed ||
+          generation != _configEpoch) return;
       _event('remote_config', detail: state == BannerRemoteState.unavailable
           ? 'connection_or_schema_failure'
           : _remote.snapshot!.reason);
@@ -120,12 +157,17 @@ class AppFooterBannerState extends State<AppFooterBanner> {
       }
     } finally {
       _fetching = false;
+      if (_refreshQueued && mounted && _lifecycle.isResumed) {
+        _refreshQueued = false;
+        unawaited(_refreshConfig());
+      }
     }
   }
 
   void _resize(int width) {
     if (!mounted || width <= 0 || width == _width) return;
     _width = width;
+    if (!_lifecycle.isResumed) return;
     _resetAds();
     if (_remote.state == BannerRemoteState.enabled &&
         _remote.snapshot != null) {
@@ -140,7 +182,7 @@ class AppFooterBannerState extends State<AppFooterBanner> {
   }
 
   void _scheduleAdRetry() {
-    if (!mounted || _unit == null ||
+    if (!mounted || !_lifecycle.isResumed || _unit == null ||
         _remote.state != BannerRemoteState.enabled) return;
     _retry?.cancel();
     final delay = _adBackoff.next();
@@ -149,8 +191,8 @@ class AppFooterBannerState extends State<AppFooterBanner> {
   }
 
   Future<void> _load() async {
-    if (!mounted || _unit == null || _unit!.isEmpty || _width == null ||
-        _loading != null || _starting ||
+    if (!mounted || !_lifecycle.isResumed || _unit == null ||
+        _unit!.isEmpty || _width == null || _loading != null || _starting ||
         _remote.state != BannerRemoteState.enabled) return;
     _starting = true;
     final generation = _epoch.next();
@@ -161,7 +203,8 @@ class AppFooterBannerState extends State<AppFooterBanner> {
     try {
       await MobileAds.instance.initialize();
       final size = await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(width);
-      if (!mounted || !_epoch.isCurrent(generation) || _unit != unit) return;
+      if (!mounted || !_lifecycle.isResumed ||
+          !_epoch.isCurrent(generation) || _unit != unit) return;
       if (size == null) {
         _event('banner_size_unavailable');
         _scheduleAdRetry();
@@ -173,7 +216,8 @@ class AppFooterBannerState extends State<AppFooterBanner> {
         request: const AdRequest(nonPersonalizedAds: true),
         listener: BannerAdListener(
           onAdLoaded: (loaded) {
-            if (!mounted || !_epoch.isCurrent(generation) ||
+            if (!mounted || !_lifecycle.isResumed ||
+                !_epoch.isCurrent(generation) ||
                 !identical(_loading, loaded)) return;
             final previous = _visible;
             _loading = null;
@@ -191,7 +235,8 @@ class AppFooterBannerState extends State<AppFooterBanner> {
                 () => unawaited(_load()));
           },
           onAdFailedToLoad: (failed, error) {
-            if (!mounted || !_epoch.isCurrent(generation) ||
+            if (!mounted || !_lifecycle.isResumed ||
+                !_epoch.isCurrent(generation) ||
                 !identical(_loading, failed)) return;
             _loading = null;
             _event('banner_load_failed', code: error.code, domain: error.domain);
@@ -217,6 +262,7 @@ class AppFooterBannerState extends State<AppFooterBanner> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _policyPoll?.cancel();
     _retry?.cancel();
     _rotation?.cancel();
