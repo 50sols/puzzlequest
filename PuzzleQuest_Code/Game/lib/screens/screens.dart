@@ -689,57 +689,87 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       duration:const Duration(milliseconds:240),curve:Curves.easeOutCubic));
   }
 
-  Widget _worldDownloadIcon(String id,double scale)=>AnimatedBuilder(
+  /// Prominent, tappable offline task next to Play. Only server-verified SSV
+  /// progress can unlock the one-time download; a dim CTA remains clickable.
+  Widget _worldDownloadCta(String id,double scale)=>AnimatedBuilder(
     animation:s.worldDownloads,
     builder:(context,_) {
       final state=s.worldDownloads.stateFor(id);
       final task=_offlineTasks[id];
-      if(state.running)return SizedBox(width:51*scale,child:Column(
-        mainAxisAlignment:MainAxisAlignment.center,children:[
-          SizedBox(width:20*scale,height:20*scale,
-            child:CircularProgressIndicator(
-              value:state.total>0?state.done/state.total:null,
-              strokeWidth:2.4,color:PQColors.gold)),
-          Text('${state.percent}%',textDirection:TextDirection.ltr,
-            style:TextStyle(fontSize:9*scale,color:PQColors.gold)),
-        ]));
       final complete=state.finished;
       final unlocked=task?.ready==true;
       final busy=_offlineTaskBusy.contains(id);
       final progress=task?.verified??0;
-      return Opacity(
-        opacity:complete||unlocked?1:.58,
-        child:SizedBox(width:51*scale,height:45*scale,
-          child:IconButton(
+      final interactive=!complete && !busy && !state.running;
+      final label=state.running
+        ?s.tr('جارٍ التحميل','Downloading')
+        :complete?s.tr('تم التحميل','Downloaded')
+        :unlocked?s.tr('حمّل العالم','Download world')
+        :s.tr('شاهد للتحميل','Watch to unlock');
+      final detail=complete
+        ?s.tr('تم تنزيل العالم إلى الجهاز','World saved on device')
+        :unlocked
+          ?s.tr('التحميل مفتوح لمرة واحدة','One download unlocked')
+          :s.tr('الإعلانات المؤكدة: $progress/35',
+              'Verified ads: $progress/35');
+      return Semantics(
+        button:true,enabled:interactive,label:'$label — $detail',
+        child:Opacity(
+          opacity:complete||unlocked?1:.55,
+          child:Material(color:Colors.transparent,child:InkWell(
             key:ValueKey('download-world-$id'),
-            constraints:BoxConstraints.tightFor(
-              width:51*scale,height:45*scale),
-            padding:EdgeInsets.zero,
-            tooltip:complete?s.tr('مكتمل: الملفات محفوظة','Downloaded to device')
-              :unlocked?s.tr('التحميل مفتوح لمرة واحدة','One download unlocked')
-              :s.tr('مهمة مشاهدة 35 إعلانًا: $progress/35',
-                  'Watch 35 rewarded ads: $progress/35'),
-            onPressed:complete||busy||s.offline||!s.authenticated
-              ?null:()=>unawaited(_watchWorldDownload(id)),
-            icon:Stack(alignment:Alignment.center,children:[
-              if(complete)
-                Icon(Icons.download_done_rounded,size:28*scale,color:PQColors.gold)
-              else if(unlocked)
-                Icon(Icons.cloud_download_rounded,size:28*scale,color:PQColors.gold)
-              else ...[
-                Image.asset('assets/design/ui/icons/video.png',
-                  width:27*scale,height:27*scale,fit:BoxFit.contain),
-                Positioned(right:0,top:0,child:Icon(
-                  Icons.lock_rounded,size:12*scale,color:PQColors.white)),
-              ],
-              if(!complete&&!unlocked)
-                Positioned(bottom:0,child:Text('$progress/35',
-                  textDirection:TextDirection.ltr,
-                  style:TextStyle(fontSize:9*scale,fontWeight:FontWeight.bold,
-                    color:PQColors.white))),
-            ]),
-          ),
-        ),
+            borderRadius:BorderRadius.circular(16*scale),
+            onTap:interactive ? (){
+              if(s.authenticated&&!s.offline){
+                unawaited(_watchWorldDownload(id));
+              }else{
+                unawaited(showPuzzleMessage(context,s.tr(
+                  'سجّل الدخول واتصل بالإنترنت لمشاهدة إعلانات المكافأة وفتح التحميل.',
+                  'Sign in and connect to watch rewarded ads and unlock downloads.')));
+              }
+            }:null,
+            child:Container(
+              width:double.infinity,
+              padding:EdgeInsets.symmetric(horizontal:4*scale,vertical:3*scale),
+              decoration:BoxDecoration(
+                gradient:LinearGradient(colors:unlocked||complete
+                  ?const [Color(0xFFFFD775),Color(0xFF99550D)]
+                  :const [Color(0xFF4D3A7D),Color(0xFF261B46)]),
+                border:Border.all(
+                  color:unlocked||complete?PQColors.gold:PQColors.muted,
+                  width:1.5*scale),
+                borderRadius:BorderRadius.circular(16*scale)),
+              child:Column(
+                mainAxisAlignment:MainAxisAlignment.center,children:[
+                  if(state.running)...[
+                    SizedBox(width:26*scale,height:26*scale,
+                      child:CircularProgressIndicator(
+                        value:state.total>0?state.done/state.total:null,
+                        strokeWidth:2.4,color:PQColors.gold)),
+                    Text('${state.percent}%',textDirection:TextDirection.ltr,
+                      style:TextStyle(fontSize:11*scale,color:PQColors.white)),
+                  ]else...[
+                    Stack(alignment:Alignment.center,children:[
+                      Image.asset('assets/design/ui/icons/cloud.png',
+                        width:44*scale,height:30*scale,fit:BoxFit.contain,
+                        excludeFromSemantics:true),
+                      PositionedDirectional(end:0,bottom:0,child:Icon(
+                        complete?Icons.check_circle_rounded
+                        :unlocked?Icons.file_download_rounded
+                        :Icons.ondemand_video_rounded,
+                        color:PQColors.gold,size:17*scale)),
+                    ]),
+                    Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
+                      style:TextStyle(fontSize:12*scale,
+                        fontWeight:FontWeight.w800,color:PQColors.white)),
+                    if(!complete&&!unlocked)
+                      Text('$progress/35',textDirection:TextDirection.ltr,
+                        style:TextStyle(fontSize:12*scale,
+                          fontWeight:FontWeight.bold,color:PQColors.gold)),
+                  ],
+                ]),
+            ),
+          ))),
       );
     },
   );
@@ -763,7 +793,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             Expanded(child:Text(s.tr('المجموعة','Collection')+' · '+_homeWorldTitle(id),
               maxLines:1,overflow:TextOverflow.ellipsis,
               style:TextStyle(fontSize:13*scale,fontWeight:FontWeight.w700))),
-            _worldDownloadIcon(id,scale),
             Text(progress.confirmed?'${progress.percent}%':'—',
               textDirection:TextDirection.ltr,
               style:TextStyle(fontSize:14*scale,color:PQColors.gold,
@@ -819,13 +848,17 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                     worldId:worldId))))));
           },
         ))),
-        SizedBox(height:72*scale,child:Padding(
-          padding:EdgeInsets.symmetric(horizontal:32*scale),
-          child:_HomePlayShine(
-            enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
-            child:GameArtButton(asset:'assets/ui/buttons/play_art.png',
-              label:s.tr('العب','Play'),crop:const Rect.fromLTRB(.03,.12,.97,.88),
-              sourceAspectRatio:3,onPressed:()=>_openHomeWorldLevels(active))))),
+        SizedBox(height:80*scale,child:Padding(
+          padding:EdgeInsets.symmetric(horizontal:12*scale),
+          child:Row(children:[
+            Expanded(flex:6,child:_HomePlayShine(
+              enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
+              child:GameArtButton(asset:'assets/ui/buttons/play_art.png',
+                label:s.tr('العب','Play'),crop:const Rect.fromLTRB(.03,.12,.97,.88),
+                sourceAspectRatio:3,onPressed:()=>_openHomeWorldLevels(active)))),
+            SizedBox(width:8*scale),
+            Expanded(flex:4,child:_worldDownloadCta(active,scale)),
+          ]))),
         _homeWorldStrip(ids,data,scale),
         if(s.offline)Padding(padding:EdgeInsets.only(bottom:2*scale),
           child:Text(s.tr('اللعب المحلي متاح — المكافآت تتطلب الاتصال',
