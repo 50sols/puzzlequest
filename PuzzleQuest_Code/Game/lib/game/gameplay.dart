@@ -527,24 +527,42 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
   Future<void> _rewardedHint() async {
-    if(_attemptId==null)return;
+    if(_attemptId==null || _watchingAd || !mounted)return;
     final yes=await showDialog<bool>(context:context,builder:(ctx)=>PuzzleDialog(
       title:Text(widget.session.tr('تلميح من إعلان','Rewarded Hint')),
-      content:Text(widget.session.tr('هل تريد مشاهدة إعلان اختياري للحصول على تلميح واحد؟','Watch an optional ad to earn one hint?')),
+      content:Text(widget.session.tr('شاهد إعلانًا اختياريًا أو تحقق من مكافأة سابقة لم تعتمد بعد.',
+        'Watch an optional ad or check a previously earned reward.')),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
-        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Watch'))],
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),
+          child:Text(widget.session.tr('متابعة','Continue')))],
     ));
-    if(yes!=true)return;
-    _watchingAd=true;
-    await _pause(fromLifecycle:true);
+    if(yes!=true || !mounted)return;
+    setState(()=>_watchingAd=true);
+    var applyGrantedHint=false;
     try{
-      final answer=await RewardedAdsService(widget.session).showRewarded(attemptId:_attemptId!,kind:'hint');
-      if(answer['test_ad']==true) _showError(widget.session.tr(
-        'هذا إعلان تجريبي فقط؛ لا تُمنح تلميحات إلا بعد تحقق Google من إعلان إنتاجي.',
-        'Demo ad only. Real hints are granted only after verified production SSV.'));
+      await _pause(fromLifecycle:true);
+      final answer=await RewardedAdsService(widget.session)
+        .showRewarded(attemptId:_attemptId!,kind:'hint');
+      if(answer['test_ad']==true){
+        _showError(widget.session.tr('إعلان تجريبي؛ لن يمنح تلميحًا إلا بعد تحقق Google.',
+          'Test ad only. Real hints require verified Google SSV.'));
+      }else if(answer['verification_pending']==true){
+        _showError(widget.session.tr('تأكيد التلميح قيد الانتظار. اضغط تلميح لاحقًا للتحقق دون إعلان جديد.',
+          'Hint verification is pending. Tap Hint later to recheck without another ad.'));
+      }else if(answer['ad_not_completed']==true){
+        _showError(widget.session.tr('لم يؤكد Google اكتمال الإعلان. يمكنك المحاولة مرة أخرى.',
+          'Google did not confirm completion. You can retry.'));
+      }else if(answer['confirmed']==true){
+        applyGrantedHint=true;
+      }
+    }catch(e){_showError(e);}
+    finally{
+      if(mounted)setState(()=>_watchingAd=false);
+      if(_paused)await _resume();
     }
-    catch(e){_showError(e);}
-    finally{_watchingAd=false;await _resume();}
+    if(applyGrantedHint && mounted && widget.session.hints>0 && _selected!=null){
+      await _hint();
+    }
   }
   Widget _previewChoice(BuildContext dialogContext,{
     required String title,required String detail,
@@ -569,6 +587,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           ])),
       ));
   Future<void> _showFullImage() async {
+    if(_watchingAd || _attemptId==null)return;
     final choice=await showPuzzleSheet<String>(context:context,backgroundColor:PQColors.surface,
       builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
         Text(widget.session.tr('عرض الصورة الكاملة','Preview completed image'),
@@ -598,30 +617,46 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         await _preview(number(result['remaining_ms'],30000),'${result['id']}');
       }catch(e){_showError(e);}
     }else if(choice=='ad'){
-      // Only the actual ad pauses the game; the subsequent 10-second image
-      // preview does not pause gameplay. No local reward before Google SSV.
-      _watchingAd=true;
-      await _pause(fromLifecycle:true);
-      try {
-        final status=await RewardedAdsService(widget.session).showRewarded(attemptId:_attemptId!,kind:'full_image');
-        if (status['test_ad'] == true) {
+      if(!mounted || _watchingAd)return;
+      setState(()=>_watchingAd=true);
+      try{
+        await _pause(fromLifecycle:true);
+        final status=await RewardedAdsService(widget.session)
+          .showRewarded(attemptId:_attemptId!,kind:'full_image');
+        if(status['test_ad']==true){
           _showError(widget.session.tr('إعلان تجريبي بدون مكافأة معتمدة.',
             'Test ad only; no verified preview entitlement was awarded.'));
           return;
         }
+        if(status['verification_pending']==true){
+          _showError(widget.session.tr('تأكيد معاينة الصورة قيد الانتظار. افتح الصورة لاحقًا للتحقق دون إعلان جديد.',
+            'Preview verification is pending. Open Full Image later to recheck without another ad.'));
+          return;
+        }
+        if(status['ad_not_completed']==true){
+          _showError(widget.session.tr('لم يؤكد Google اكتمال الإعلان؛ حاول مرة أخرى.',
+            'Google did not confirm ad completion. You may retry.'));
+          return;
+        }
+        if(status['confirmed']!=true)throw const RewardedAdException('unavailable');
         final entitlements=arr(status['entitlements']);
-        final usable=entitlements.where((e)=>obj(e)['state']=='granted' && obj(e)['source']=='rewarded');
-        if(usable.isEmpty)throw StateError('Verified preview entitlement not yet available');
+        final usable=entitlements.where((e)=>
+          obj(e)['state']=='granted' && obj(e)['source']=='rewarded');
+        if(usable.isEmpty){
+          _showError(widget.session.tr('الإعلان معتمد، لكن حق معاينة الصورة لم يصل. حاول التحقق مجددًا.',
+            'Ad verified, but preview entitlement is missing. Recheck.'));
+          return;
+        }
         final entitlementId='${obj(usable.first)['id']}';
-        final activated=await widget.session.api.post('attempts/$_attemptId/preview/activate',{
-          'entitlement_id':entitlementId,
-        });
-        
-        _watchingAd=false;
-        await _resume();
+        final activated=await widget.session.api.post('attempts/$_attemptId/preview/activate',
+          {'entitlement_id':entitlementId});
+        if(mounted)setState(()=>_watchingAd=false);
+        if(_paused)await _resume();
         await _preview(number(activated['remaining_ms'],10000),entitlementId);
-      }catch(e){_showError(e);} finally {
-        if(_watchingAd){_watchingAd=false;await _resume();}
+      }catch(e){_showError(e);}
+      finally{
+        if(mounted && _watchingAd)setState(()=>_watchingAd=false);
+        if(_paused)await _resume();
       }
     }
     // The active gameplay clock continues during the image preview itself.
@@ -690,7 +725,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       ]),
     ));}
     final manifest=_manifest!;final board=_board!;
-    return PopScope(canPop:false,onPopInvokedWithResult:(didPop,result){if(!didPop)_pause();},child:Column(children:[
+    return PopScope(canPop:false,onPopInvokedWithResult:(didPop,result){
+      if(!didPop && !_watchingAd)_pause();
+    },child:Stack(children:[
+      AbsorbPointer(absorbing:_watchingAd,child:Column(children:[
        if(_practice)Padding(padding:const EdgeInsets.all(6),
          child:Text(s.tr('لعب تدريبي دون إنترنت — لا مكافآت أو نجوم معتمدة',
            'Offline practice — no verified coins or stars'),
@@ -834,6 +872,19 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         const SizedBox(width: 8),
         Expanded(child: _gameTool(s.tr('إيقاف', 'Pause'), 'ui/icons/pause.png', () => _pause())),
       ])),
+    ])),
+      if(_watchingAd)Positioned.fill(child:ColoredBox(
+        color:const Color(0xB30B0526),
+        child:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          const CircularProgressIndicator(),
+          const SizedBox(height:16),
+          Padding(padding:const EdgeInsets.symmetric(horizontal:24),
+            child:Text(s.tr('جارٍ عرض الإعلان والتحقق من المكافأة…',
+              'Showing ad and verifying reward…'),
+              textAlign:TextAlign.center,
+              style:const TextStyle(color:Colors.white))),
+        ])),
+      )),
     ]));
   }
 
@@ -859,7 +910,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _ => const Rect.fromLTRB(.01,.29,.99,.72),
     };
     return GameArtButton(asset:'assets/ui/buttons/${name}_art.png',label:label,
-      crop:crop,badge:badge,onPressed:_paused||_terminal?null:onTap);
+      crop:crop,badge:badge,onPressed:_paused||_terminal||_watchingAd?null:onTap);
   }
 
 }

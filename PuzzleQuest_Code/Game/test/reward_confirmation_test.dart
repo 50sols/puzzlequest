@@ -36,6 +36,39 @@ void main(){
     expect(calls,3);
   });
 
+  test('verified preview includes server entitlement',(){
+    final outcome=RewardGrantResult.fromServer('req-7',{
+      'request':{'id':'req-7','state':'granted'},
+      'entitlements':[{'id':'ent-1','state':'granted','source':'rewarded'}],
+    });
+    expect(outcome['confirmed'],isTrue);
+    expect((outcome['entitlements'] as List).single['id'],'ent-1');
+  });
+
+  test('pending SSV cannot mint a local reward',(){
+    final outcome=RewardGrantResult.fromServer('req-8',{
+      'request':{'id':'req-8','state':'pending',
+        'expires_at':'2999-01-01T00:00:00Z'},
+    });
+    expect(outcome['verification_pending'],isTrue);
+    expect(outcome.containsKey('confirmed'),isFalse);
+  });
+
+  test('expired pending request may be retried without grant',(){
+    final outcome=RewardGrantResult.fromServer('req-9',{
+      'request':{'id':'req-9','state':'pending',
+        'expires_at':'2000-01-01T00:00:00Z'},
+    });
+    expect(outcome['ad_not_completed'],isTrue);
+    expect(outcome.containsKey('confirmed'),isFalse);
+  });
+
+  test('mismatched request cannot be credited',(){
+    expect(()=>RewardGrantResult.fromServer('req-10',{
+      'request':{'id':'other','state':'granted'},
+    }),throwsFormatException);
+  });
+
   test('stuck status request is bounded by per-check timeout',()async{
     var calls=0;
     final p=RewardConfirmationPoller(
