@@ -1092,18 +1092,23 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       ]),
     );
   }
-  Widget _homeWalletShortcut()=>Semantics(
-    button:true,label:s.tr('المحفظة','Wallet'),
-    child:InkWell(onTap:()=>_navigate(41),
-      child:SizedBox(height:72,child:Column(
-        mainAxisAlignment:MainAxisAlignment.center,children:[
-          const PlayerWalletIcon(size:36),
-          const SizedBox(height:4),
-          FittedBox(fit:BoxFit.scaleDown,child:Text(s.tr('المحفظة','Wallet'),
-            maxLines:1,style:const TextStyle(fontSize:10,
-              fontWeight:FontWeight.bold,color:PQColors.white))),
-        ])),
-    ));
+  Widget _homeWalletShortcut(){
+    // Small devices reserve 72*scale for the entire home shortcut row.
+    // Scale the wallet icon too, or a 568px phone overflows this footer.
+    final compact=(MediaQuery.sizeOf(context).height/844).clamp(.65,1.0).toDouble();
+    return Semantics(
+      button:true,label:s.tr('المحفظة','Wallet'),
+      child:InkWell(onTap:()=>_navigate(41),
+        child:SizedBox(height:72*compact,child:Column(
+          mainAxisAlignment:MainAxisAlignment.center,children:[
+            PlayerWalletIcon(size:36*compact),
+            SizedBox(height:4*compact),
+            FittedBox(fit:BoxFit.scaleDown,child:Text(s.tr('المحفظة','Wallet'),
+              maxLines:1,style:TextStyle(fontSize:math.max(9,11*compact),
+                fontWeight:FontWeight.bold,color:PQColors.white))),
+          ])),
+      ));
+  }
   Widget _homeShortcut(String art, String label, int badge, VoidCallback? onTap) {
     // Scale the seven home destinations to avoid horizontal overflow.
     final compact=(MediaQuery.sizeOf(context).height/844).clamp(.65,1.0).toDouble();
