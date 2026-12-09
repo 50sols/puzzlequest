@@ -31,9 +31,20 @@ import '../widgets/published_village_scene.dart';
 import '../widgets/world_progress.dart';
 import '../widgets/world_image_reveal.dart';
 import '../game/gameplay.dart';
+import 'player_wallet_screen.dart';
 import '../core/content.dart';
 import '../core/studio_artwork.dart';
 import 'dart:typed_data';
+
+/// Keep a first-clear bonus visible when AdMob has no fill or consent is pending.
+/// The actual ad is still gated by the publisher policy and Google SSV.
+@visibleForTesting
+bool shouldOfferStageBonus(Map<String,dynamic> result,{
+  required bool alreadyClaimed,
+  required bool authenticated,
+  required bool offline,
+}) => number(result['coins_awarded'])>0 && !alreadyClaimed &&
+  result['bonus_coins_claimed']!=true && authenticated && !offline;
 
 const _screenTitles=<int, List<String>>{
   1:['شاشة البداية','Splash'],2:['قريتي','My Village'],3:['العوالم','Worlds'],
@@ -55,6 +66,7 @@ const _screenTitles=<int, List<String>>{
   36:['المساعدة والدعم','Help & Support'],37:['الاتصال','Connection Recovery'],
   38:['الإعلان غير متاح','Ad Unavailable'],39:['حالات النظام','System States'],
   40:['خيارات الخصوصية','Privacy Consent'],
+  41:['محفظتي','My Wallet'],
 };
 
 class ScreenPage extends StatefulWidget {
@@ -240,7 +252,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   String _errorText(Object e) {
     if(e is RewardedAdException) {
       return switch(e.code) {
-        'unavailable' => s.tr('الإعلان غير متاح الآن. حاول مرة تانية لاحقًا.', 'Ad unavailable. Please try again later.'),
+        'unavailable' => s.tr('تعذر تحميل إعلان المكافأة. حاول لاحقًا.', 'Rewarded ad failed to load. Please retry later.'),
+        'no_fill' => s.tr('لا يوجد إعلان مكافأة متاح حاليًا من Google. حاول بعد قليل.',
+          'Google has no rewarded ad available right now. Please retry later.'),
         'not_ready' => s.tr('إعلانات المكافآت غير مفعّلة حاليًا، جرّب لاحقًا.', 'Rewarded ads are not currently available.'),
          'in_progress' => s.tr('يوجد إعلان مكافأة قيد العرض بالفعل.', 'A rewarded ad is already in progress.'),
         _ => s.tr('تعذر عرض إعلان المكافأة. حاول لاحقًا.', 'Unable to show rewarded ad. Please try again.'),
@@ -306,7 +320,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         }),
       )));
     }
-    final hasBottomNav=id == 11 || id == 8;
+    final hasBottomNav=id == 11 || id == 8 || id == 41;
     return _blocking(Scaffold(
       body:PQBackdrop(bright:[2,3,4].contains(id),child:SafeArea(child:Column(children:[
         if (const [3, 4, 5, 8, 9, 10, 11, 33].contains(id))
@@ -373,6 +387,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       _nav(Icons.assignment_turned_in,8,s.tr('المهام','Missions')),
       _nav(Icons.collections,9,s.tr('المجموعة','Collection')),
       _nav(Icons.storefront,11,s.tr('المتجر','Shop')),
+      _nav(Icons.account_balance_wallet_rounded,41,s.tr('المحفظة','Wallet')),
     ]),
   ));
   /// Navigation art uses actual bundled imagery, including the shop footer.
@@ -388,7 +403,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     return Expanded(child:InkWell(
       onTap:target==id?null:()=>_navigate(target),
       child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
-        Image.asset(art,width:33,height:33,fit:BoxFit.contain,
+        if(target==41)const PlayerWalletIcon(size:33)
+        else Image.asset(art,width:33,height:33,fit:BoxFit.contain,
           excludeFromSemantics:true),
         FittedBox(fit:BoxFit.scaleDown,child:Text(label,maxLines:1,
           style:TextStyle(fontSize:10,
@@ -410,7 +426,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     case 31:return _tutorial();case 32:return _village();case 33:return _daily();
     case 34:return _achievements();case 35:return _inbox();case 36:return _support();
     case 37:return _connection();case 38:return _adUnavailable();case 39:return _systemStates();
-    case 40:return _consent();default:return PQEmpty(text:_title());
+    case 40:return _consent();case 41:return PlayerWalletScreen(session:s);
+    default:return PQEmpty(text:_title());
   }}
   Widget _scroll(Widget child)=>SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,8,16,24),child:child);
   Widget _stack(List<Widget> children)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children);
@@ -837,6 +854,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                 s.tr('المجموعة','Collection'),0,()=>_navigate(9))),
               Expanded(child:_homeShortcut('assets/ui/buttons/rank_art.png',
                 s.tr('الترتيب','Rank'),0,()=>_navigate(10))),
+              Expanded(child:_homeShortcut('assets/design/art/rewards/treasure_chest.png',
+                s.tr('المحفظة','Wallet'),0,()=>_navigate(41))),
             ]),
           ))),
       ]);
@@ -1695,18 +1714,20 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                 _resultStat('stars_three', '$rating / 3', s.tr('التقييم', 'Rating')),
                 _resultStat('puzzle_piece', s.tr('الصورة', 'Picture'), s.tr('المجموعة', 'Collection')),
               ]),
-              if(number(result['coins_awarded'])>0 && !_bonusCoinsClaimed &&
-                 result['bonus_coins_claimed']!=true &&
-                 s.authenticated && !s.offline &&
-                 PuzzleAdPolicy.instance.rewardedEnabled &&
-                 PuzzleAdPolicy.instance.unit('rewarded')!=null)
+              if(shouldOfferStageBonus(result,
+                  alreadyClaimed:_bonusCoinsClaimed,
+                  authenticated:s.authenticated,offline:s.offline))
                 Padding(padding:const EdgeInsets.only(top:14),
                   child:PQAction(
                     label:_pendingBonusAttemptId=='${result['id']??''}' &&
                           _pendingBonusRewardId!=null
                       ? s.tr('جارٍ التحقق تلقائيًا من المكافأة', 'Reward confirmation running automatically')
-                      : s.tr('ضاعف عملات المرحلة بإعلان اختياري (+500)',
-                             'Double stage coins with an optional ad (+500)'),
+                      : (PuzzleAdPolicy.instance.rewardedEnabled &&
+                          PuzzleAdPolicy.instance.unit('rewarded')!=null
+                          ? s.tr('ضاعف عملات المرحلة بإعلان اختياري (+500)',
+                              'Double stage coins with an optional ad (+500)')
+                          : s.tr('مضاعفة العملات: تحقق من توفر الإعلان',
+                              'Double coins: check ad availability')),
                     onPressed:()=>_perform(()async{
                       final attempt='${result['id']??''}';
                       if(attempt.isEmpty)return;
