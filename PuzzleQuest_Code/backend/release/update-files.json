@@ -1,22 +1,16 @@
 {
-  "from_version": "1.0.28",
-  "version": "1.0.29",
+  "from_version": "1.0.29",
+  "version": "1.0.30",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
   "files": [
     "app/Services/Ads.php",
-    "app/Http/Controllers/GameController.php",
-    "app/Http/Controllers/OfflineDownloadController.php",
-    "routes/api.php",
-    "database/migrations/2026_12_09_000001_create_offline_download_challenges.php",
     "config/puzzlequest.php"
   ],
-  "notes": "Add 35 signed rewarded-view world-download challenges and repeatable wallet-backed rewarded hints. Requires additive migration before mobile client rollout.",
+  "notes": "Accept AdMob console URL verification probes without granting rewards; require Google ECDSA plus bound user and request IDs for real SSV. No schema changes.",
   "supported_from_versions": [
-    "1.0.28"
+    "1.0.29"
   ],
-  "migrations": [
-    "2026_12_09_000001_create_offline_download_challenges.php"
-  ]
+  "migrations": []
 }
