@@ -174,9 +174,14 @@ class RewardedAdsService {
     if(saved!=null && saved.isNotEmpty){
       try{
         final outcome=await _checkReward(saved);
-        if(outcome['confirmed']==true || outcome['ad_not_completed']==true){
+        if(outcome['ad_not_completed']==true ||
+            (outcome['confirmed']==true && (kind!='full_image' ||
+            !arr(outcome['entitlements']).any((e)=>
+              obj(e)['source']=='rewarded' && obj(e)['state']=='granted')))){
           await pendingPrefs!.remove(pendingKey!);
         }
+        // Keep an unconsumed verified image entitlement recoverable if its
+        // activation failed or the player navigated before opening it.
         return outcome;
       }catch(_){
         return {'verification_pending':true,'reward_request_id':saved};
@@ -302,13 +307,23 @@ class RewardedAdsService {
       final result=RewardGrantResult.fromServer(rewardId,grantedResponse!);
       if(result['confirmed']==true){
         await _refreshConfirmedBalance();
-        if(pendingPrefs!=null && pendingKey!=null){
+        if(pendingPrefs!=null && pendingKey!=null && kind!='full_image'){
           await pendingPrefs.remove(pendingKey);
         }
         return result;
       }
     }
     return {'verification_pending':true,'reward_request_id':rewardId};
+  }
+
+  /// Called only after the server accepted activation of the verified preview.
+  Future<void> clearUsedPreview(String attemptId) async {
+    final playerId=session.player['id'];
+    if(playerId==null)return;
+    try {
+      final prefs=await SharedPreferences.getInstance();
+      await prefs.remove('pq.rewarded.pending.$playerId.$attemptId.full_image');
+    }catch(_){ /* Storage issues must not suppress a valid preview. */ }
   }
 
   Future<Map<String,dynamic>> _checkReward(String requestId) async {

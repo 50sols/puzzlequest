@@ -650,6 +650,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         final entitlementId='${obj(usable.first)['id']}';
         final activated=await widget.session.api.post('attempts/$_attemptId/preview/activate',
           {'entitlement_id':entitlementId});
+        // A signed entitlement stays recoverable until activation succeeds.
+        await RewardedAdsService(widget.session).clearUsedPreview(_attemptId!);
         if(mounted)setState(()=>_watchingAd=false);
         if(_paused)await _resume();
         await _preview(number(activated['remaining_ms'],10000),entitlementId);
