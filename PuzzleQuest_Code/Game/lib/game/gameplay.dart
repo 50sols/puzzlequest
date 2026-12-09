@@ -506,13 +506,35 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     catch(e){_showError(e);}
   }
   Future<void> _hint() async {
+    if(_terminal||_attemptId==null||_manifest==null || _watchingAd)return;
+    final choice=await showDialog<String>(context:context,builder:(ctx)=>PuzzleDialog(
+      title:Text(widget.session.tr('رصيد التلميحات: ${widget.session.hints}',
+        'Available hints: ${widget.session.hints}')),
+      content:Text(widget.session.tr(
+        'استخدم تلميحًا من رصيدك، أو شاهد إعلان مكافأة لإضافة تلميح جديد للرصيد.',
+        'Use a saved hint, or choose a rewarded ad to add one new hint.')),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx),
+          child:Text(widget.session.tr('إلغاء','Cancel'))),
+        if(widget.session.hints>0)TextButton(
+          onPressed:()=>Navigator.pop(ctx,'use'),
+          child:Text(widget.session.tr('استخدام','Use hint'))),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,'watch'),
+          child:Text(widget.session.tr('مشاهدة إعلان (+1)','Watch ad (+1)'))),
+      ],
+    ));
+    if(choice=='watch')await _rewardedHint();
+    if(choice=='use')await _useHint();
+  }
+
+  Future<void> _useHint() async {
     if(_terminal||_attemptId==null||_manifest==null)return;
     final selected=_selected;
     if(selected==null || !_remainingPieces.any((p)=>p.id==selected)){
       _showError(widget.session.tr(
-        'اختار قطعة من سطر قطع البازل الأول، وبعدها اضغط تلميح.',
-        'Select a puzzle piece from the tray before using Hint.'));
-      return; // Never debit the wallet without an explicit selection.
+        'اختار قطعة أولًا قبل استخدام التلميح.',
+        'Select a puzzle piece before spending a hint.'));
+      return;
     }
     try{
       final r=await widget.session.mutate('attempts/$_attemptId/assistance',
@@ -520,25 +542,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       if(r['piece_id']?.toString()!=selected)
         throw const FormatException('Unexpected hint piece');
       if(mounted)setState(()=>_hintPieceId=selected);
-    }catch(e){
-      if(widget.session.hints==0 && _attemptId!=null){
-        await _rewardedHint();
-      }else{_showError(e);}
-    }
+    }catch(e){_showError(e);}
   }
+
   Future<void> _rewardedHint() async {
     if(_attemptId==null || _watchingAd || !mounted)return;
-    final yes=await showDialog<bool>(context:context,builder:(ctx)=>PuzzleDialog(
-      title:Text(widget.session.tr('تلميح من إعلان','Rewarded Hint')),
-      content:Text(widget.session.tr('شاهد إعلانًا اختياريًا أو تحقق من مكافأة سابقة لم تعتمد بعد.',
-        'Watch an optional ad or check a previously earned reward.')),
-      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
-        FilledButton(onPressed:()=>Navigator.pop(ctx,true),
-          child:Text(widget.session.tr('متابعة','Continue')))],
-    ));
-    if(yes!=true || !mounted)return;
     setState(()=>_watchingAd=true);
-    var applyGrantedHint=false;
     try{
       await _pause(fromLifecycle:true);
       final answer=await RewardedAdsService(widget.session)
@@ -553,16 +562,17 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _showError(widget.session.tr('لم يؤكد Google اكتمال الإعلان. يمكنك المحاولة مرة أخرى.',
           'Google did not confirm completion. You can retry.'));
       }else if(answer['confirmed']==true){
-        applyGrantedHint=true;
+        if(mounted)setState((){});
+        _showError(widget.session.tr(
+          'تم إضافة تلميح واحد لرصيدك. اختَر استخدامه متى تحب.',
+          'One hint added to your balance. Choose when to use it.'));
       }
     }catch(e){_showError(e);}
     finally{
       if(mounted)setState(()=>_watchingAd=false);
       if(_paused)await _resume();
     }
-    if(applyGrantedHint && mounted && widget.session.hints>0 && _selected!=null){
-      await _hint();
-    }
+    // Earning and spending are separate user decisions.
   }
   Future<void> _verifyHintAutomatically(
       String attemptId,String requestId) async {
@@ -570,9 +580,11 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       attemptId:attemptId,kind:'hint',requestId:requestId,
       isActive:()=>mounted && _attemptId==attemptId && !_terminal);
     if(!mounted || _attemptId!=attemptId)return;
-    if(result['confirmed']==true && widget.session.hints>0 &&
-       _selected!=null && !_terminal){
-      await _hint(); // Apply the already server-granted hint automatically.
+    if(result['confirmed']==true && widget.session.hints>0){
+      setState((){});
+      _showError(widget.session.tr(
+        'التلميح الجديد اتضاف لرصيدك. اضغط زر التلميح لاستخدامه.',
+        'New hint credited. Tap Hint when you want to spend it.'));
     }
   }
 

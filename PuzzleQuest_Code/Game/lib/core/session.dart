@@ -511,10 +511,9 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     final result = await api.get('catalog');
     _readCatalog(result);
     offline=false;
-    // First successful backend catalog load starts a serial device download:
-    // published world covers, stage photos, then SHA-verified puzzle masters
-    // and pieces. The app stays navigable and no work runs when offline.
-    unawaited(worldDownloads.startAll(levels));
+    // Puzzles must not bulk-download on catalog refresh; the user must
+    // unlock and explicitly start one offline-world download through SSV.
+    // Bundled assets remain accessible for normal local practice.
     _warmPublishedArtwork(catalogData);
     unawaited(_warmShopArtwork());
     final prefs = await SharedPreferences.getInstance();
