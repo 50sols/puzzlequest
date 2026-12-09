@@ -14,6 +14,16 @@ if (googleServicesConfig.isFile) {
 val playStoreRelease = providers.gradleProperty("playStoreRelease").orNull == "true"
 val qaRelease = providers.gradleProperty("localTestRelease").orNull == "true"
 val diagnosticRelease = providers.gradleProperty("originalFirebaseDiagnostic").orNull == "true"
+// Configure only a Meta Developers app registered to com.puzzlequest50sols.com.
+// The SDK remains inert without both valid app identifiers.
+val metaAppId = providers.environmentVariable("META_APP_ID").orNull?.trim().orEmpty()
+val metaClientToken = providers.environmentVariable("META_CLIENT_TOKEN").orNull?.trim().orEmpty()
+check((metaAppId.isEmpty() && metaClientToken.isEmpty()) ||
+    (metaAppId.matches(Regex("^[0-9]{5,32}$")) &&
+     metaClientToken.matches(Regex("^[A-Za-z0-9]{8,256}$")))) {
+    "Provide both valid PuzzleQuest META_APP_ID and META_CLIENT_TOKEN or neither"
+}
+val metaConfigured = metaAppId.isNotEmpty() && metaClientToken.isNotEmpty()
 check(!playStoreRelease || (!qaRelease && !diagnosticRelease)) {
     "Play Store signing cannot be combined with QA/diagnostic build flags"
 }
@@ -32,6 +42,10 @@ android {
         targetSdk = if (playStoreRelease) 36 else flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        resValue("string", "facebook_app_id", if (metaConfigured) metaAppId else "0")
+        resValue("string", "facebook_client_token", if (metaConfigured) metaClientToken else "unconfigured")
+        resValue("bool", "pq_meta_events_enabled", metaConfigured.toString())
+        manifestPlaceholders["META_APP_EVENTS_ENABLED"] = metaConfigured.toString()
         // Google sample App ID for QA; publisher Android App ID for
         // signed production. This is a native compile-time identifier.
         manifestPlaceholders["ADMOB_APP_ID"] =
@@ -90,4 +104,8 @@ kotlin {
     }
 }
 
+dependencies {
+    // Official Meta App Events Android SDK; Facebook Login is not required.
+    implementation("com.facebook.android:facebook-core:19.0.1")
+}
 flutter { source = "../.." }

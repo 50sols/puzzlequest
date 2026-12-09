@@ -15,6 +15,15 @@
             android:resource="@drawable/ic_stat_puzzlequest"/>
         <!-- Google SDK test app ID only. Replace with publisher App ID before enabling production ads. -->
         <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="${ADMOB_APP_ID}"/>
+        <!-- Meta app installs and launches are tracked only when the correct
+             Meta App ID AND client token were provided at build time. -->
+        <meta-data android:name="com.facebook.sdk.ApplicationId" android:value="@string/facebook_app_id"/>
+        <meta-data android:name="com.facebook.sdk.ClientToken" android:value="@string/facebook_client_token"/>
+        <meta-data android:name="com.facebook.sdk.AutoInitEnabled" android:value="${META_APP_EVENTS_ENABLED}"/>
+        <meta-data android:name="com.facebook.sdk.AutoLogAppEventsEnabled" android:value="${META_APP_EVENTS_ENABLED}"/>
+        <meta-data android:name="com.facebook.sdk.AutoLogMetaDataEnabled" android:value="false"/>
+        <meta-data android:name="com.facebook.sdk.AutoLogProductImprovementEnabled" android:value="false"/>
+        <meta-data android:name="com.facebook.sdk.AdvertiserIDCollectionEnabled" android:value="false"/>
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
             android:screenOrientation="portrait"
             android:taskAffinity="" android:theme="@style/LaunchTheme"
