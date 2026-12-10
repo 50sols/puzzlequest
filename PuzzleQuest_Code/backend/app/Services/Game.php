@@ -140,7 +140,14 @@ final class Game {
     public function eventBatch(int $uid,string $id,array $events): array {
         $a=$this->owned($uid,$id);if($a->offline||$a->state!=='playing')Json::fail('attempt_not_playing',409);
         $snapshot=Json::read($a->snapshot);$elapsed=$this->elapsed($a);
-        if($elapsed>=$this->effectiveLimitMs($a,$snapshot)){DB::table('attempts')->where('id',$id)->update(['state'=>'timed_out','elapsed_ms'=>$elapsed,'active_since'=>null,'updated_at'=>now()]);return $this->view($uid,$id);}
+        if($elapsed>=$this->effectiveLimitMs($a,$snapshot)){
+            // Freeze the attempt at its limit so the player can purchase extra
+            // time or finish a verified ad milestone instead of losing progress.
+            DB::table('attempts')->where('id',$id)->update([
+                'state'=>'paused','elapsed_ms'=>$this->effectiveLimitMs($a,$snapshot),
+                'active_since'=>null,'updated_at'=>now()]);
+            return $this->view($uid,$id)+['clock_expired'=>true];
+        }
         $this->place($a,$events);
         if(count(Json::read(DB::table('attempts')->where('id',$id)->value('placed')))===$snapshot['piece_count'])$this->finish($uid,$id,$elapsed,true);
         return $this->view($uid,$id);

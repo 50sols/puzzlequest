@@ -884,7 +884,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
               enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
               child:GameArtButton(asset:'assets/ui/buttons/play_art.png',
                 label:s.tr('العب','Play'),crop:const Rect.fromLTRB(.03,.12,.97,.88),
-                sourceAspectRatio:3,height:76*scale,
+                sourceAspectRatio:3,height:visualHeight,
                 onPressed:()=>_openHomeWorldLevels(active)))),
             SizedBox(width:8*scale),
             Expanded(flex:4,child:Center(
@@ -931,7 +931,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             errorBuilder:(context,error,stack)=>Image.asset(
               'assets/design/art/characters/hero_avatar.png',
               width:52*scale,height:52*scale,fit:BoxFit.cover)))),
-          if(s.authenticated && PuzzleGameplayPolicy.hasCoinCrown(s.coins))
+          if(s.authenticated && (PuzzleGameplayPolicy.hasCoinCrown(s.coins) ||
+              arr(s.cached('collections')['achievements']).contains('crown_10_coins')))
             Positioned(top:-8,right:-6,child:Icon(Icons.workspace_premium_rounded,
               size:24*scale,color:PQColors.gold,
               shadows:const [Shadow(color:Colors.black87,blurRadius:4)])),

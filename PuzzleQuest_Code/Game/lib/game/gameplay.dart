@@ -281,7 +281,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
   Future<void> _handleServerEvents(Map<String,dynamic> result) async {
-    if (result['state']=='timed_out') {await _fail();return;}
+    if (result['state']=='timed_out' || result['clock_expired']==true) {
+      await _expireTime();return;
+    }
     final acknowledged=arr(result['placed_piece_ids']).map((x)=>'$x').toSet();
     if (acknowledged.containsAll(_journal!.events.map((e)=>'${e['piece_id']}'))) {
       await _journal!.markAcknowledged();
@@ -314,9 +316,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     } finally {_restoringPreview=false;}
   }
   Future<void> _expireTime() async {
-    if(_finished||_paused||_expiredPromptOpen||!mounted)return;
+    if(_finished||_expiredPromptOpen||!mounted)return;
+    if(_practice||_offlineTicket){await _fail();return;}
     _expiredPromptOpen=true;
-    await _pause(fromLifecycle:true);
+    if(!_paused)await _pause(fromLifecycle:true);
     if(!mounted){_expiredPromptOpen=false;return;}
     final choice=await showDialog<String>(context:context,barrierDismissible:false,
       builder:(ctx)=>PuzzleDialog(
@@ -401,7 +404,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           '30 seconds added successfully.'));
       }
     }catch(e){_showError(e);}
-    finally{_rewardActionBusy=false;}
+    finally{
+      if(mounted&&_paused&&!_finished&&_remaining>0)await _resume();
+      _rewardActionBusy=false;
+    }
   }
   Future<void> _showSkipStageChoice() async {
     if(_finished||_rewardActionBusy||!mounted||_practice||_offlineTicket)return;
@@ -419,7 +425,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),
           child:Text(widget.session.tr('شاهد إعلان (+1)','Watch one ad (+1)'))),
       ]));
-    if(accepted!=true||!mounted)return;
+    if(accepted!=true||!mounted){
+      if(mounted&&_paused&&!_finished&&_remaining>0)await _resume();
+      return;
+    }
     _rewardActionBusy=true;
     try{
       final earned=await _verifiedReward('skip_level');
@@ -429,7 +438,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         'إعلانات التخطي المعتمدة: $_skipAdsVerified/$_skipTarget',
         'Verified skip ads: $_skipAdsVerified/$_skipTarget'));
     }catch(e){_showError(e);}
-    finally{_rewardActionBusy=false;}
+    finally{
+      if(mounted&&_paused&&!_finished&&_remaining>0)await _resume();
+      _rewardActionBusy=false;
+    }
   }
   Future<void> _shuffleFromTray() async {
     if(_paused||_finished||_terminal)return;
@@ -501,7 +513,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(!fromLifecycle&&mounted)_showPause();
   }
   Future<void> _resume() async {
-    if(_finished)return;
+    if(_finished||_remaining<=0)return;
     _lifecyclePaused=false;
     if(_attemptId!=null && !_offlineTicket && !_practice){
       try{await widget.session.api.post('attempts/$_attemptId/clock',{'action':'resume'});}catch(_){/* retain local timing */}
@@ -512,7 +524,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   void didChangeAppLifecycleState(AppLifecycleState state){
     if(state==AppLifecycleState.paused||state==AppLifecycleState.inactive||state==AppLifecycleState.hidden){
       _pause(fromLifecycle:true);
-    } else if(state==AppLifecycleState.resumed&&_lifecyclePaused&&_paused&&!_finished&&!_watchingAd){
+    } else if(state==AppLifecycleState.resumed&&_lifecyclePaused&&_paused&&!_finished&&!_watchingAd&&_remaining>0){
       // Resume only after foreground return; the app is never ticking in the background.
       _resume();
     }
