@@ -16,7 +16,7 @@ on:
       version_code:
         description: "Unused Google Play versionCode"
         required: true
-        default: "18"
+        default: "20"
         type: string
       enable_push:
         description: "Enable real FCM only after device/backend QA"
