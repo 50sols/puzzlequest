@@ -129,7 +129,20 @@ final class BackendTest extends TestCase {
         }
         $this->assertSame(8,DB::table('claims')->where('user_id',$uid)->where('type','daily')->count());
     }
-    public function test_shuffle_purchase_is_atomic_and_requires_paused_attempt(): void {$u=$this->guest();$a=$this->start($u);$this->postJson('/api/v1/attempts/'.$a['id'].'/assistance',['type'=>'shuffle','confirm_purchase'=>true],$this->headers($u))->assertConflict();$this->postJson('/api/v1/attempts/'.$a['id'].'/clock',['action'=>'pause'],$this->headers($u))->assertOk();$this->postJson('/api/v1/attempts/'.$a['id'].'/assistance',['type'=>'shuffle','confirm_purchase'=>true],$this->headers($u))->assertOk()->assertJsonPath('wallet.coins',150);$this->assertSame(1,DB::table('attempts')->where('id',$a['id'])->value('shuffles_used'));}
+    public function test_shuffle_first_use_is_free_and_requires_paused_attempt(): void {
+        $u=$this->guest();
+        $a=$this->start($u);
+        $endpoint='/api/v1/attempts/'.$a['id'].'/assistance';
+        $this->postJson($endpoint,['type'=>'shuffle'], $this->headers($u))->assertConflict();
+        $this->postJson('/api/v1/attempts/'.$a['id'].'/clock',
+            ['action'=>'pause'],$this->headers($u))->assertOk();
+        $this->postJson($endpoint,['type'=>'shuffle','confirm_purchase'=>true],
+            $this->headers($u))->assertOk()->assertJsonPath('wallet.coins',300)
+              ->assertJsonPath('shuffles_used',1);
+        $this->postJson($endpoint,['type'=>'shuffle'],
+            $this->headers($u))->assertConflict()->assertJsonPath('error','shuffle_ad_required');
+        $this->assertSame(1,DB::table('attempts')->where('id',$a['id'])->value('shuffles_used'));
+    }
     public function test_daily_rewards_are_single_claim_utc_and_missing_days_do_not_reset(): void {$u=$this->guest();$this->postJson('/api/v1/rewards/daily/claim',[],$this->headers($u))->assertOk()->assertJsonPath('wallet.coins',350);$this->postJson('/api/v1/rewards/daily/claim',[],$this->headers($u))->assertConflict();$this->travel(3)->days();$this->postJson('/api/v1/rewards/daily/claim',[],$this->headers($u))->assertOk()->assertJsonPath('wallet.coins',425);}
     public function test_village_landmark_requires_puzzle_completion_then_explicit_restoration(): void {
         $dark=(string)Str::uuid();$bright=(string)Str::uuid();
