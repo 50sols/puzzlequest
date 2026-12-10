@@ -53,7 +53,12 @@ void main() {
         expect(download,findsOneWidget);
         // The locked download remains tappable and shows the verified 35-ad goal.
         expect(find.text('0/35'),findsOneWidget);
+        expect(find.text(arabic?'تحميل العالم':'Download world'),findsOneWidget);
+        expect(find.text(arabic?'شاهد إعلانات':'Watch ads'),findsNothing);
         expect(tester.widget<InkWell>(download).onTap,isNotNull);
+        // The download artwork and Play are a single balanced-height row.
+        expect((tester.getSize(download).height-tester.getSize(play).height).abs(),
+          lessThan(0.5));
         expect(tester.getTopLeft(download).dy,
           lessThanOrEqualTo(tester.getBottomLeft(play).dy+2));
         expect(tester.getBottomLeft(download).dy,
@@ -65,7 +70,13 @@ void main() {
           expect(tester.getTopLeft(download).dx,
             greaterThan(tester.getTopLeft(play).dx));
         }
-        expect(find.byKey(const ValueKey('game-footer')),findsOneWidget);
+        final footer=find.byKey(const ValueKey('game-footer'));
+        expect(footer,findsOneWidget);
+        // No second home shortcuts bar: each destination has one label.
+        expect(find.text(arabic?'المحفظة':'Wallet'),findsOneWidget);
+        expect(find.text(arabic?'المتجر':'Shop'),findsOneWidget);
+        expect(find.descendant(of:footer,
+          matching:find.text(arabic?'الترتيب':'Rank')),findsOneWidget);
         expect(tester.getBottomLeft(strip).dy,
           lessThanOrEqualTo(tester.getTopLeft(find.byKey(const ValueKey('game-footer'))).dy+2));
         await tester.pumpWidget(const SizedBox());
