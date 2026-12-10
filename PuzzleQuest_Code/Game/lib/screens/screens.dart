@@ -710,6 +710,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       final preparing=_offlineAdPreparing.contains(id);
       final progress=task?.verified??0;
       final interactive=!complete && !busy && !state.running;
+      final compact=(visualHeight??76*scale)<54;
       final label=preparing
         ?s.tr('جارٍ تجهيز الإعلان','Preparing rewarded ad')
         :state.running
@@ -774,17 +775,17 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                       Icon(complete?Icons.check_circle_rounded
                         :unlocked?Icons.file_download_done_rounded
                         :Icons.cloud_download_rounded,
-                        color:PQColors.gold,size:21*scale),
+                        color:PQColors.gold,size:(compact?13:21)*scale),
                       Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
                         textAlign:TextAlign.center,
-                        style:TextStyle(fontSize:math.max(10,13*scale),
+                        style:TextStyle(fontSize:compact?10*scale:math.max(10,13*scale),
                           fontWeight:FontWeight.w800,color:PQColors.white,
                           shadows:const [Shadow(color:Colors.black,blurRadius:4)])),
                       if(!complete)
                         Text(unlocked?s.tr('مفتوح','Unlocked'):'$progress/35',
                           textDirection:unlocked?null:TextDirection.ltr,
                           maxLines:1,textAlign:TextAlign.center,
-                          style:TextStyle(fontSize:math.max(10,12*scale),
+                          style:TextStyle(fontSize:compact?9*scale:math.max(10,12*scale),
                             fontWeight:FontWeight.bold,color:PQColors.gold)),
                     ],
                   ]),

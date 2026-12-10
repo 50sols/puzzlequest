@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/services.dart';
 
 Map<String, dynamic> obj(dynamic input) => input is Map
@@ -79,8 +80,10 @@ class LevelSpec {
     id:'${data['level_id']}',code:'${data['display_code']}',worldId:'${data['world_id']}',
     assetFolder:'${data['level_folder']}',pieceCount:number(data['selected_piece_count']),
     limit:PuzzleGameplayPolicy.durationSeconds(number(data['selected_piece_count'])),
-    three:number(obj(data['rating_time_thresholds_seconds'])['three_stars']),
-    two:number(obj(data['rating_time_thresholds_seconds'])['two_stars']),
+    three: math.min(number(obj(data['rating_time_thresholds_seconds'])['three_stars']),
+      (PuzzleGameplayPolicy.durationSeconds(number(data['selected_piece_count']))*.6).floor()),
+    two: math.min(number(obj(data['rating_time_thresholds_seconds'])['two_stars']),
+      (PuzzleGameplayPolicy.durationSeconds(number(data['selected_piece_count']))*.8).floor()),
     published:data['published_at_launch']==true,
     unlocked:number(data['world_level_number'])==1,
     title:{'en':'Level ${data['display_code']}','ar':'المرحلة ${data['display_code']}'},
