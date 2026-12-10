@@ -241,8 +241,7 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
           }),
           if(ready&&!s.offline&&s.authenticated)...[
             _title(s.tr('مقتنياتي وإنجازاتي','My collection & achievements')),
-            if(badges.contains('crown_10_coins') ||
-                PuzzleGameplayPolicy.hasCoinCrown(number(wallet['coins'])))
+            if(badges.contains('crown_10_coins'))
               Padding(padding:const EdgeInsets.only(bottom:8),
                 child:_panel(Row(children:[
                   const Icon(Icons.workspace_premium_rounded,

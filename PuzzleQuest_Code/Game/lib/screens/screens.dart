@@ -931,8 +931,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             errorBuilder:(context,error,stack)=>Image.asset(
               'assets/design/art/characters/hero_avatar.png',
               width:52*scale,height:52*scale,fit:BoxFit.cover)))),
-          if(s.authenticated && (PuzzleGameplayPolicy.hasCoinCrown(s.coins) ||
-              arr(s.cached('collections')['achievements']).contains('crown_10_coins')))
+          if(s.authenticated &&
+              arr(s.cached('collections')['achievements']).contains('crown_10_coins'))
             Positioned(top:-8,right:-6,child:Icon(Icons.workspace_premium_rounded,
               size:24*scale,color:PQColors.gold,
               shadows:const [Shadow(color:Colors.black87,blurRadius:4)])),

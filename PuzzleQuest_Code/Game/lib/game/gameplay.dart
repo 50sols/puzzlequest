@@ -190,7 +190,13 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             await prefs.remove('pq.attempt_snapshot.$storedId');
             await prefs.remove('pq.attempt_creation_op.${widget.level.id}');
           }
-          if(found['state']=='playing'||found['state']=='paused') attempt=found;
+          if(found['state']=='playing'||found['state']=='paused')attempt=found;
+          if(found['state']=='timed_out' && found['offline']!=true) {
+            // The derived timeout is not a final server state: freeze the
+            // expired clock and restore the player's earned-ad choices.
+            attempt=await widget.session.api.post('attempts/$storedId/clock',
+              {'action':'pause'});
+          }
         }catch(_){ /* The old journal remains untouched for recovery. */ }
       }
       if(attempt==null && storedId!=null && widget.offlineTicket){
@@ -241,7 +247,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _localComplete = (_offlineTicket || _practice) && manifest.pieces.every((piece) => journal.placed.contains(piece.id));
         _syncPending = _localComplete && !_practice;
       });
-      if(activeAttempt['state']=='paused' && activeAttempt['offline']!=true && !_practice) {
+      if(activeAttempt['state']=='paused' && activeAttempt['offline']!=true &&
+          !_practice && _remaining>0) {
         try{await widget.session.api.post('attempts/$id/clock',{'action':'resume'});}catch(_){}
       }
       if (_localComplete) {
@@ -252,6 +259,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _stopwatch.start();
       if (_pendingSave) unawaited(_retryPendingSave());
       unawaited(_restorePreviewIfNeeded());
+      if(_remaining==0)unawaited(_expireTime());
       _ticker=Timer.periodic(const Duration(milliseconds:300),(_){
         if(!mounted||_paused||_finished||_localComplete)return;
         if(_remaining==0){unawaited(_expireTime());}else {setState((){});}

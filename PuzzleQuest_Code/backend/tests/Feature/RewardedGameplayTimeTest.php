@@ -122,7 +122,10 @@ final class RewardedGameplayTimeTest extends TestCase {
             'device_id'=>(string)Str::uuid(),
         ]);
         $uid=$guest['player']['id'];
-        app(Wallet::class)->change($uid,'qa:crown-spend',['coins'=>-300]);
+        $this->assertFalse(DB::table('claims')->where('user_id',$uid)
+            ->where('type','achievement')->where('reference','crown_10_coins')->exists());
+        app(Wallet::class)->change($uid,'qa:crown-earn',['coins'=>10]);
+        app(Wallet::class)->change($uid,'qa:crown-spend',['coins'=>-310]);
         $this->assertTrue(DB::table('claims')->where('user_id',$uid)
             ->where('type','achievement')->where('reference','crown_10_coins')->exists());
         $this->getJson('/api/v1/wallet/overview',[

@@ -75,7 +75,7 @@ final class GameController extends Controller {
         $wallet=app(\App\Services\Wallet::class)->balance($uid);
         // Backfill eligibility for players who earned the 10-coin threshold
         // before this collectible was introduced.
-        if(($wallet['coins']??0)>=10)
+        if(app(\App\Services\Wallet::class)->earnedCoins($uid)>=10)
             DB::table('claims')->insertOrIgnore([
                 'user_id'=>$uid,'type'=>'achievement','reference'=>'crown_10_coins',
                 'created_at'=>now()]);
