@@ -1,6 +1,6 @@
 {
-  "from_version": "1.0.30",
-  "version": "1.0.31",
+  "from_version": "1.0.31",
+  "version": "1.0.32",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
@@ -8,15 +8,12 @@
     "app/Http/Controllers/GameController.php",
     "app/Services/Ads.php",
     "app/Services/Game.php",
-    "app/Services/Wallet.php",
-    "config/puzzlequest.php",
-    "composer.lock",
-    "composer.json"
+    "config/puzzlequest.php"
   ],
-  "notes": "Includes Laravel 13.46.0 security fixes (12 published advisories), patched Guzzle 8.6.5 / PSR-7 3.6.1, generated Composer metadata and authoritative SSV gameplay. In-place v1.0.30 upgrade with no terminal.",
+  "notes": "One free per-attempt shuffle, further shuffles with individual Google SSV-verified rewarded ads; clear HTTP 422 mismatch diagnostics; unchanged Composer dependencies, no migrations.",
   "supported_from_versions": [
-    "1.0.30"
+    "1.0.31"
   ],
   "migrations": [],
-  "include_production_vendor": true
+  "include_production_vendor": false
 }
