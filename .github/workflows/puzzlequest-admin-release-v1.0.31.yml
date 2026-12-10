@@ -93,6 +93,7 @@ jobs:
                   assert m['deployment_layout']=='cpanel_fixed_subdomain_v1' and m['migrations']==[]
                   assert m['dependencies']['composer']=='bundled_affected_vendor'
                   assert 'vendor/composer/installed.php' in m['files']
+                   assert 'vendor/laravel/framework/composer.json' in m['files']
                   assert len(m['files'])>100
                   assert {'app/Services/Ads.php','app/Services/Game.php','app/Services/Wallet.php','app/Http/Controllers/GameController.php','config/puzzlequest.php'} <= set(m['files'])
                   for name,sha in m['files'].items():
