@@ -37,6 +37,29 @@ class RewardedErrorMessages {
         case 'skip_already_completed':
           return arabic?'اكتملت بالفعل مشاهدات تخطي المرحلة.'
             :'All stage-skip ads have already been verified.';
+        case 'shuffle_ad_required':
+          return arabic?'انتهت الخلطة المجانية. شاهد إعلان مكافأة معتمد للخلط مرة أخرى.'
+            :'Free shuffle used. Watch a verified rewarded ad for another shuffle.';
+        case 'shuffle_free_first':
+          return arabic?'أول خلطة في المحاولة مجانية، لا تحتاج إعلانًا.'
+            :'The first shuffle is free; no ad needed.';
+        case 'shuffle_credit_available':
+          return arabic?'عندك خلطة بإعلان معتمد لم تستخدمها.'
+            :'A verified shuffle credit is ready to use.';
+      }
+      if(error.status==422){
+        final fields=objJson(error.payload['errors']);
+        if(fields.containsKey('type')){
+          return arabic
+            ?'سيرفر اللعبة مش محدث لدعم نوع إعلان المكافأة ده. ثبّت تحديث الباك إند من لوحة الإدارة قبل تجربة التخطي أو الوقت أو الخلط بإعلان.'
+            :'Game server does not support this rewarded ad type yet. Install the backend Admin update.';
+        }
+        if(fields.containsKey('attempt_id')){
+          return arabic?'السيرفر رفض رقم محاولة اللعبة؛ افتح المرحلة مرة أخرى بعد تحديث السيرفر.'
+            :'Server rejected this game attempt. Reopen the level after updating the backend.';
+        }
+        return arabic?'السيرفر رفض بيانات طلب الإعلان (422). راجع إصدار الباك إند وإعدادات الإعلانات.'
+          :'Reward request rejected (422). Check deployed backend version and ad settings.';
       }
       if(error.status==429)return arabic?'طلبات كتير في وقت قصير. حاول بعد شوية.'
         :'Too many requests. Please try again shortly.';

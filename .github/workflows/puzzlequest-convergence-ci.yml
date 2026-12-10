@@ -66,16 +66,16 @@ jobs:
           php -l routes/api.php
           php artisan test
 
-      - name: Confirm v1.0.31 rewarded-gameplay update contract
+      - name: Confirm v1.0.32 rewarded-gameplay update contract
         run: |
           python3 - <<'PY'
           import json
           from pathlib import Path
           spec=json.loads(Path('release/update-files.json').read_text())
-          assert spec['from_version']=='1.0.30'
-          assert spec['version']=='1.0.31'
+          assert spec['from_version']=='1.0.31'
+          assert spec['version']=='1.0.32'
           assert not spec['include_bundled_art']
-          assert spec['include_production_vendor']
+          assert not spec['include_production_vendor']
           lock=json.loads(Path('composer.lock').read_text())
           installed={p['name']:p['version'] for p in lock['packages']}
           assert installed['laravel/framework']=='v13.46.0'
@@ -83,11 +83,11 @@ jobs:
           assert installed['guzzlehttp/psr7']=='3.6.1'
           policy=json.loads(Path('composer.json').read_text())['config']['policy']['advisories']['ignore-id']
           assert set(policy)=={'PKSA-4hy6-m98j-dz9f','PKSA-8qx3-n5y5-vvnd'}
-          assert spec['files']==['app/Http/Controllers/GameController.php','app/Services/Ads.php','app/Services/Game.php','app/Services/Wallet.php','config/puzzlequest.php','composer.lock','composer.json']
+          assert spec['files']==['app/Http/Controllers/GameController.php','app/Services/Ads.php','app/Services/Game.php','config/puzzlequest.php']
           assert spec['migrations']==[]
           assert not any(f.startswith(('storage/','.env')) for f in spec['files'])
-          assert Path('VERSION').read_text().strip()=='1.0.31'
-          assert "'version' => '1.0.31'" in Path('config/puzzlequest.php').read_text()
+          assert Path('VERSION').read_text().strip()=='1.0.32'
+          assert "'version' => '1.0.32'" in Path('config/puzzlequest.php').read_text()
           PY
 
       - name: Validate signed Update ZIP format using ephemeral key
@@ -98,24 +98,23 @@ jobs:
           import base64,hashlib,json,os,pathlib,subprocess,sys,tempfile,zipfile
           from nacl.signing import SigningKey
           key=SigningKey.generate()
-          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.31-ci-') as d:
+          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.32-ci-') as d:
               env=os.environ.copy()
               env['PUZZLEQUEST_UPDATE_SIGNING_KEY_B64']=base64.b64encode(bytes(key)).decode()
               env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']=base64.b64encode(bytes(key.verify_key)).decode()
               subprocess.run([sys.executable,'tools_build_cpanel_update.py','--out',d],check=True,env=env)
-              p=pathlib.Path(d)/'PuzzleQuest-Update-v1.0.31.zip'
+              p=pathlib.Path(d)/'PuzzleQuest-Update-v1.0.32.zip'
               spec_migrations=[]
               with zipfile.ZipFile(p) as z:
                   assert z.testzip() is None
                   payload=z.read('release.json')
                   key.verify_key.verify(payload,base64.b64decode(z.read('release.sig').strip(),validate=True))
                   m=json.loads(payload)
-                  assert m['from_version']=='1.0.30' and m['version']=='1.0.31'
+                  assert m['from_version']=='1.0.31' and m['version']=='1.0.32'
                   assert m['git_sha']==env['GITHUB_SHA']
-                  assert len(m['files'])>100 and m['migrations']==spec_migrations
-                  assert m['dependencies']['composer']=='bundled_affected_vendor'
-                  assert 'vendor/composer/installed.php' in m['files']
-                  assert 'vendor/laravel/framework/composer.json' in m['files']
+                  assert len(m['files'])==4 and m['migrations']==spec_migrations
+                  assert m['dependencies']['composer']=='unchanged'
+                  assert set(m['files'])==set(json.loads(pathlib.Path('release/update-files.json').read_text())['files'])
                   for f,digest in m['files'].items():
                       assert hashlib.sha256(z.read('payload/'+f)).hexdigest()==digest
               subprocess.run(['sha256sum','-c','SHA256SUMS.txt'],cwd=d,check=True)
@@ -123,7 +122,7 @@ jobs:
           PY
 
   flutter:
-    name: Flutter 1.2.12+20 download tile, layout and game assets
+    name: Flutter 1.2.15+23 rewarded shuffle, ads and gameplay
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -159,7 +158,7 @@ jobs:
         run: |
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
-          grep -q '^version: 1.2.12+20$' pubspec.yaml
+          grep -q '^version: 1.2.15+23$' pubspec.yaml
           grep -q 'pub-3218037275900725' android/app/build.gradle.kts
 
       - name: Flutter analysis

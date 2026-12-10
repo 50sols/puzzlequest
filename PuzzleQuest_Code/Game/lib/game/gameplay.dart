@@ -73,7 +73,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   final Stopwatch _stopwatch=Stopwatch();
   Timer? _ticker;
   String? _selected,_hintPieceId;
-  int _extraTimeAds=0,_skipAdsVerified=0;
+  int _extraTimeAds=0,_skipAdsVerified=0,_shufflesUsed=0,_shuffleAdsVerified=0;
   bool _expiredPromptOpen=false,_rewardActionBusy=false;
   String? _inlinePreviewEntitlement;
   int _inlinePreviewMs=0;
@@ -241,6 +241,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _loading=false;_loadProgress=1;_elapsed=math.max(number(activeAttempt['elapsed_ms']),journal.elapsedMs);
         _extraTimeAds=number(activeAttempt['extra_time_ads']);
         _skipAdsVerified=number(activeAttempt['skip_ads_verified']);
+        _shufflesUsed=number(activeAttempt['shuffles_used']);
+        _shuffleAdsVerified=number(activeAttempt['shuffle_ads_verified']);
         _offlineTicket=activeAttempt['offline']==true;
         _practice=widget.practice;
         _pendingSave=journal.events.isNotEmpty && activeAttempt['offline']!=true && !_practice;
@@ -394,6 +396,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     setState((){
       _extraTimeAds=number(result['extra_time_ads']);
       _skipAdsVerified=number(result['skip_ads_verified']);
+      _shufflesUsed=number(result['shuffles_used']);
+      _shuffleAdsVerified=number(result['shuffle_ads_verified']);
       _elapsed=number(result['elapsed_ms']);
     });
     _stopwatch.reset();
@@ -451,11 +455,72 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _rewardActionBusy=false;
     }
   }
-  Future<void> _shuffleFromTray() async {
-    if(_paused||_finished||_terminal)return;
-    await _pause(fromLifecycle:true);
-    try{await _shuffle();}
-    finally{if(mounted&&!_finished&&_remaining>0)await _resume();}
+  Future<void> _shuffleFromTray({bool fromPauseMenu=false}) async {
+    if(_finished||_terminal||_watchingAd||_rewardActionBusy||
+        (_paused&&!fromPauseMenu)||_remainingPieces.length<2)return;
+    _rewardActionBusy=true;
+    final resumeAfter=!_paused||fromPauseMenu;
+    try {
+      if(!_paused)await _pause(fromLifecycle:true);
+      if(!mounted||_attemptId==null)return;
+      if(_practice||_offlineTicket){
+        if(_shufflesUsed>0){
+          _showError(widget.session.tr(
+            'أي خلطة إضافية تحتاج إعلان مكافأة واتصالًا بالإنترنت.',
+            'Each extra shuffle requires an online rewarded ad.'));
+          return;
+        }
+        final remaining=_remainingPieces.map((p)=>p.id).toList()..shuffle();
+        setState((){_trayOrder=remaining;_selected=null;_shufflesUsed=1;});
+        _showSuccess(widget.session.tr('تم الخلط مجانًا.','First shuffle is free.'));
+        return;
+      }
+      // The server is authoritative, including after switching devices,
+      // background recovery, or an earlier signed grant awaiting consumption.
+      final attempt=await widget.session.api.get('attempts/$_attemptId');
+      if(!mounted||attempt['state']=='completed')return;
+      _shufflesUsed=number(attempt['shuffles_used']);
+      _shuffleAdsVerified=number(attempt['shuffle_ads_verified']);
+      final free=_shufflesUsed==0;
+      final available=_shuffleAdsVerified>=_shufflesUsed;
+      if(!free&&!available){
+        final accepted=await showDialog<bool>(context:context,builder:(ctx)=>PuzzleDialog(
+          title:Text(widget.session.tr('الخلط بإعلان','Rewarded Shuffle')),
+          content:Text(widget.session.tr(
+            'الخلطة المجانية اتستخدمت. كل خلطة جديدة مقابل إعلان مكافأة واحد، ولا يتم الخلط إلا بعد تأكيد Google.',
+            'The free shuffle was used. Each new shuffle requires one verified rewarded ad.')),
+          actions:[
+            TextButton(onPressed:()=>Navigator.pop(ctx,false),
+              child:Text(widget.session.tr('إلغاء','Cancel'))),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,true),
+              child:Text(widget.session.tr('شاهد إعلان','Watch Ad'))),
+          ]));
+        if(accepted!=true||!mounted)return;
+        final granted=await _verifiedReward('shuffle');
+        if(granted==null)return;
+      }
+      if(!mounted)return;
+      // If the SSV grant arrives but the following mutation fails, that
+      // credit stays on the server and retries never demand another ad.
+      final shuffled=await widget.session.mutate(
+        'attempts/$_attemptId/assistance',
+        {'type':'shuffle','confirm_purchase':false});
+      if(!mounted)return;
+      setState((){
+        _selected=null;
+        _trayOrder=arr(shuffled['tray_order']).map((x)=>'$x').toList();
+        _shufflesUsed=number(shuffled['shuffles_used']);
+        _shuffleAdsVerified=number(shuffled['shuffle_ads_verified']);
+      });
+      _showSuccess(free
+        ?widget.session.tr('تم الخلط مجانًا.','First shuffle is free.')
+        :widget.session.tr('تم الخلط بمكافأة إعلان مؤكدة.',
+            'Shuffle awarded after a verified ad.'));
+    }catch(e){_showError(e);}
+    finally{
+      _rewardActionBusy=false;
+      if(resumeAfter&&mounted&&_paused&&!_finished&&_remaining>0)await _resume();
+    }
   }
   void _showSuccess(String message){
     if(!mounted)return;
@@ -616,8 +681,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           PuzzlePopupButton(onPressed:()=>Navigator.pop(modal),child:Text(widget.session.tr('استئناف','Resume'))),
           const SizedBox(height:8),
           ListTile(leading:const Icon(Icons.shuffle),title:Text(widget.session.tr('خلط القطع','Shuffle')),
-            subtitle:Text('${widget.session.tr('المخزن','Stored')}: ${widget.session.shuffles} — 150 Coins'),
-            onTap:_practice?null:()async{Navigator.pop(modal);await _shuffle();}),
+            subtitle:Text(_shufflesUsed==0
+              ?widget.session.tr('أول خلطة مجانية لكل محاولة','First shuffle free per attempt')
+              :widget.session.tr('كل خلطة أخرى مقابل إعلان مكافأة','Each later shuffle needs a rewarded ad')),
+            onTap:()async{Navigator.pop(modal);await _shuffleFromTray(fromPauseMenu:true);}),
           ListTile(leading:const Icon(Icons.restart_alt),title:Text(widget.session.tr('إعادة المحاولة','Restart')),
             onTap:()async{
               final confirmed=await showDialog<bool>(context:modal,builder:(ctx)=>PuzzleDialog(
@@ -632,7 +699,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             onTap:(){_exiting=true;Navigator.pop(modal);widget.onExit();}),
         ],
       ))));
-    if(mounted&&!_finished&&!_exiting&&_paused)await _resume();
+    if(mounted&&!_finished&&!_exiting&&_paused&&!_rewardActionBusy)await _resume();
   }
   Future<void> restartPractice() async { if(_practice)await _restart(); }
   Future<void> _restart() async {
@@ -646,29 +713,13 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     setState((){
       _loading=true;_loadProgress=0;_loadStage='Preparing puzzle';_error=null;_board=null;_journal=null;_attemptId=null;
       _master=null;_manifest=null;_pieceImages={};_guideContours={};_selected=null;_hintPieceId=null;
-    _extraTimeAds=0;_skipAdsVerified=0;_inlinePreviewEntitlement=null;_practiceImageVisible=false;
+    _extraTimeAds=0;_skipAdsVerified=0;_shufflesUsed=0;_shuffleAdsVerified=0;_inlinePreviewEntitlement=null;_practiceImageVisible=false;
       _boardFlashTimer?.cancel();_boardFlash=null;
       _trayOrder=[];_elapsed=0;
       _finished=false;_paused=false;_exiting=false;_localComplete=false;_syncPending=false;_pendingSave=false;
       _practice=false;
     });
     await _initialize();
-  }
-  Future<void> _shuffle() async {
-    if(_remainingPieces.length<2)return;
-    final buy=widget.session.shuffles==0;
-    if(buy){
-      final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>PuzzleDialog(
-        title:Text(widget.session.tr('شراء خلط','Buy Shuffle')),
-        content:Text(widget.session.tr('خصم 150 عملة عند نجاح الخلط فقط.','150 Coins charged only on successful shuffle.')),
-        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:Text(widget.session.tr('إلغاء','Cancel'))),
-          FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:Text(widget.session.tr('تأكيد','Confirm')))],
-      ));if(confirmed!=true)return;
-    }
-    try{final shuffled=await widget.session.mutate('attempts/$_attemptId/assistance',{
-      'type':'shuffle','confirm_purchase':buy,
-    });setState((){_selected=null;_trayOrder=arr(shuffled['tray_order']).map((x)=>'$x').toList();});}
-    catch(e){_showError(e);}
   }
   Future<void> _hint() async {
     if(_terminal||_attemptId==null||_manifest==null || _watchingAd)return;
@@ -1123,7 +1174,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         Expanded(child:_gameTool(label:s.tr('خلط','Shuffle'),
           key:const ValueKey('game-tool-shuffle'),
           asset:'assets/design/art/rewards/puzzle_piece.png',
-          overlay:Icons.shuffle_rounded,onTap:_shuffleFromTray)),
+          overlay:_shufflesUsed==0?Icons.shuffle_rounded:Icons.ondemand_video_rounded,
+          badge:_shufflesUsed==0?s.tr('مجاني','FREE'):s.tr('إعلان','AD'),
+          onTap:()=>_shuffleFromTray())),
         const SizedBox(width:4),
         Expanded(child:_gameTool(label:s.tr('تخطي','Skip'),
           key:const ValueKey('game-tool-skip'),
