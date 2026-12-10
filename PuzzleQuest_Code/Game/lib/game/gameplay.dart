@@ -21,7 +21,7 @@ import 'piece_tray_order.dart';
 import '../widgets/puzzle_board_guides.dart';
 import '../widgets/component_library.dart';
 import 'timed_preview.dart';
-import '../widgets/game_art_button.dart';
+import '../core/reward_error_messages.dart';
 
 class PuzzleGameplay extends StatefulWidget {
   const PuzzleGameplay({super.key, required this.level, required this.session,
@@ -899,8 +899,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   }
   void _showError(Object error) {
     if (!mounted) return;
-    final message = error is String ? error : widget.session.tr(
-      'تعذّر إتمام العملية. حاول مرة تانية.', 'Couldn’t complete the action. Please try again.');
+    final message = RewardedErrorMessages.explain(error,arabic:widget.session.arabic);
     unawaited(showPuzzleMessage(context, message, warning: true));
   }
   @override
@@ -974,7 +973,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           label: s.tr('الوقت المتبقي', 'Time remaining')),
       ])),
       Expanded(child:LayoutBuilder(builder:(ctx,constraints){
-        final width = math.max(1.0, math.min(constraints.maxWidth - 24, constraints.maxHeight - 12));
+        final width = math.max(1.0, math.min(constraints.maxWidth - 8, constraints.maxHeight - 4));
         return Center(child:SizedBox(width:width,height:width,child:LayoutBuilder(builder:(boardContext,box){
           return DragTarget<String>(
             key: _boardDropKey,
@@ -1054,7 +1053,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           );
         })));
       })),
-      SizedBox(height: 168, child: Directionality(textDirection: TextDirection.ltr, child: Row(children: [
+      SizedBox(height: 152, child: Directionality(textDirection: TextDirection.ltr, child: Row(children: [
         IconButton(tooltip: s.tr('القطع السابقة', 'Previous pieces'),
           onPressed: () => _moveTray(-1), icon: const Icon(Icons.chevron_left_rounded, size: 32)),
         Expanded(child: GridView.builder(
@@ -1101,36 +1100,38 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         IconButton(tooltip: s.tr('القطع التالية', 'Next pieces'),
           onPressed: () => _moveTray(1), icon: const Icon(Icons.chevron_right_rounded, size: 32)),
       ]))),
-      Padding(padding:const EdgeInsets.symmetric(horizontal:16),
-        child:Row(mainAxisAlignment:MainAxisAlignment.end,children:[
-          TextButton.icon(
-            key:const ValueKey('shuffle-under-tray-arrows'),
-            onPressed:_paused||_terminal||_watchingAd?null:_shuffleFromTray,
-            icon:const Icon(Icons.shuffle_rounded,size:18),
-            label:Text(s.tr('خلط القطع','Shuffle')),
-          ),
-        ])),
       if(_pendingSave && !_offlineTicket)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
         label:widget.session.tr('إعادة محاولة حفظ القطع','Retry Piece Sync'),onPressed:_retryPendingSave)),
       if(_syncPending)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
         label:widget.session.tr('إعادة محاولة مزامنة النتيجة','Retry Result Sync'),onPressed:retryCompletion)),
-      if(!_practice&&!_offlineTicket)Padding(
-        padding:const EdgeInsets.symmetric(horizontal:12),
-        child:TextButton.icon(
-          key:const ValueKey('rewarded-skip-stage'),
-          onPressed:_watchingAd||_rewardActionBusy||_finished?null:_showSkipStageChoice,
-          icon:const Icon(Icons.ondemand_video_rounded,color:Color(0xFF81EDA3),size:18),
-          label:Text(s.tr('تخطي بإعلانات $_skipAdsVerified/$_skipTarget',
-            'Skip with ads $_skipAdsVerified/$_skipTarget')),
-        )),
-      Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 6), child: Row(children: [
-        Expanded(child: _gameTool(s.tr('تلميح', 'Hint'), 'art/rewards/hint_bulb.png',
-          _practice?()=>_showError(widget.session.tr('التلميحات تتطلب اتصالًا','Hints require an online connection')):_hint, badge: s.hints)),
-        const SizedBox(width: 8),
-        Expanded(child: _gameTool(s.tr('الصورة كاملة', 'Full image'), 'ui/icons/video.png',
-          _practice?_showPracticeImage:_showFullImage, highlighted: true)),
-        const SizedBox(width: 8),
-        Expanded(child: _gameTool(s.tr('إيقاف', 'Pause'), 'ui/icons/pause.png', () => _pause())),
+      Padding(padding:const EdgeInsets.fromLTRB(8,4,8,5),child:Row(children:[
+        Expanded(child:_gameTool(label:s.tr('تلميح','Hint'),
+          key:const ValueKey('game-tool-hint'),
+          asset:'assets/design/art/rewards/hint_bulb.png',
+          onTap:_practice?()=>_showError(s.tr('التلميحات تتطلب اتصالًا','Hints require an online connection')):_hint,
+          badge:s.hints>0?'${s.hints}':null)),
+        const SizedBox(width:4),
+        Expanded(child:_gameTool(label:s.tr('الصورة','Image'),
+          key:const ValueKey('game-tool-full-image'),
+          asset:'assets/design/ui/icons/video.png',
+          onTap:_practice?_showPracticeImage:_showFullImage)),
+        const SizedBox(width:4),
+        Expanded(child:_gameTool(label:s.tr('إيقاف','Pause'),
+          key:const ValueKey('game-tool-pause'),
+          asset:'assets/design/ui/icons/pause.png',onTap:()=>_pause())),
+        const SizedBox(width:4),
+        Expanded(child:_gameTool(label:s.tr('خلط','Shuffle'),
+          key:const ValueKey('game-tool-shuffle'),
+          asset:'assets/design/art/rewards/puzzle_piece.png',
+          overlay:Icons.shuffle_rounded,onTap:_shuffleFromTray)),
+        const SizedBox(width:4),
+        Expanded(child:_gameTool(label:s.tr('تخطي','Skip'),
+          key:const ValueKey('game-tool-skip'),
+          asset:'assets/design/art/rewards/stars_three.png',
+          overlay:Icons.ondemand_video_rounded,
+          badge:_practice||_offlineTicket?null:'$_skipAdsVerified/$_skipTarget',
+          onTap:_practice||_offlineTicket?null:_showSkipStageChoice,
+          allowWhenExpired:true)),
       ])),
     ])),
       if(_watchingAd)Positioned.fill(child:ColoredBox(
@@ -1160,16 +1161,51 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
 
-  Widget _gameTool(String label, String art, VoidCallback onTap,
-      {bool highlighted = false, int badge = 0}) {
-    final name = art.contains('hint') ? 'hint' : art.contains('pause') ? 'pause' : 'full_image';
-    final crop = switch(name) {
-      'pause' => const Rect.fromLTRB(.16,.26,.84,.74),
-      'hint' => const Rect.fromLTRB(.06,.15,.94,.85),
-      _ => const Rect.fromLTRB(.01,.29,.99,.72),
-    };
-    return GameArtButton(asset:'assets/ui/buttons/${name}_art.png',label:label,
-      crop:crop,badge:badge,onPressed:_paused||_terminal||_watchingAd?null:onTap);
+  /// Compact, image-backed and accessible controls keep the puzzle larger.
+  Widget _gameTool({required String label,required String asset,
+      required VoidCallback? onTap,required Key key,String? badge,
+      IconData? overlay,bool allowWhenExpired=false}) {
+    final active=onTap!=null&&!_finished&&!_watchingAd&&!_rewardActionBusy &&
+      (allowWhenExpired||(!_paused&&!_terminal));
+    return Semantics(button:true,enabled:active,label:label,
+      child:Tooltip(message:label,child:Material(color:Colors.transparent,
+        child:InkWell(key:key,onTap:active?onTap:null,
+          borderRadius:BorderRadius.circular(12),
+          child:Opacity(opacity:active?1:.46,
+            child:Container(height:64,
+              decoration:BoxDecoration(
+                gradient:const LinearGradient(
+                  begin:Alignment.topCenter,end:Alignment.bottomCenter,
+                  colors:[Color(0xFF63328F),Color(0xFF221247)]),
+                border:Border.all(color:const Color(0xFFECC46F),width:1.2),
+                borderRadius:BorderRadius.circular(12)),
+              child:Stack(clipBehavior:Clip.none,children:[
+                Column(mainAxisAlignment:MainAxisAlignment.center,children:[
+                  SizedBox(height:38,child:Center(child:Stack(
+                    alignment:Alignment.center,children:[
+                      Image.asset(asset,width:42,height:36,fit:BoxFit.contain,
+                        errorBuilder:(_,__,___)=>const Icon(
+                          Icons.extension_rounded,color:Color(0xFFECC46F))),
+                      if(overlay!=null)Icon(overlay,size:23,
+                        color:const Color(0xFFFFD779),
+                        shadows:const [Shadow(blurRadius:5,color:Colors.black)]),
+                    ]))),
+                  Padding(padding:const EdgeInsets.symmetric(horizontal:1),
+                    child:Text(label,textAlign:TextAlign.center,
+                      maxLines:1,overflow:TextOverflow.ellipsis,
+                      style:const TextStyle(color:Colors.white,
+                        fontWeight:FontWeight.w700,fontSize:10))),
+                ]),
+                if(badge!=null && badge.isNotEmpty)
+                  PositionedDirectional(end:1,top:1,child:Container(
+                    padding:const EdgeInsets.symmetric(horizontal:3,vertical:1),
+                    decoration:BoxDecoration(
+                      color:const Color(0xFF105C52),
+                      borderRadius:BorderRadius.circular(7)),
+                    child:Text(badge,maxLines:1,
+                      style:const TextStyle(fontSize:8,color:Colors.white,
+                        fontWeight:FontWeight.bold)))),
+              ])))))));
   }
 
 }

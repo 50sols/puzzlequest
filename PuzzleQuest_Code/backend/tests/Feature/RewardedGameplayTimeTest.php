@@ -116,6 +116,29 @@ final class RewardedGameplayTimeTest extends TestCase {
             ->assertJsonPath('wallet.coins',800);
     }
 
+    public function test_each_new_skip_or_extension_ad_has_its_own_ssv_id(): void {
+        $guest=app(Identity::class)->guest([
+            'device_name'=>'SSV id QA','platform'=>'android',
+            'device_id'=>(string)Str::uuid(),
+        ]);
+        $attempt=$this->postJson('/api/v1/attempts',[
+            'level_id'=>'green_valley_house_001',
+        ],['Authorization'=>'Bearer '.$guest['access_token'],
+           'Idempotency-Key'=>(string)Str::uuid()])->assertCreated()->json();
+        foreach(['skip_level','extra_time'] as $kind){
+            $ids=[];
+            for($i=0;$i<2;$i++){
+                $response=$this->postJson('/api/v1/ads/requests',[
+                    'attempt_id'=>$attempt['id'],'type'=>$kind,'platform'=>'android',
+                ],['Authorization'=>'Bearer '.$guest['access_token'],
+                   'Idempotency-Key'=>(string)Str::uuid()])->assertCreated()->json();
+                $this->assertFalse($response['reused']);
+                $ids[]=$response['reward_request_id'];
+            }
+            $this->assertNotSame($ids[0],$ids[1]);
+        }
+    }
+
     public function test_coin_crown_is_permanent_after_spending(): void {
         $guest=app(Identity::class)->guest([
             'device_name'=>'Wallet QA','platform'=>'android',

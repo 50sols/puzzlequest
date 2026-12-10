@@ -66,44 +66,48 @@ jobs:
           php -l routes/api.php
           php artisan test
 
-      - name: Confirm v1.0.30 SSV callback compatibility hotfix
+      - name: Confirm v1.0.31 rewarded-gameplay update contract
         run: |
           python3 - <<'PY'
           import json
           from pathlib import Path
           spec=json.loads(Path('release/update-files.json').read_text())
-          assert spec['from_version']=='1.0.29'
-          assert spec['version']=='1.0.30'
+          assert spec['from_version']=='1.0.30'
+          assert spec['version']=='1.0.31'
           assert not spec['include_bundled_art']
-          assert spec['files']==['app/Services/Ads.php','config/puzzlequest.php']
+          assert spec['include_production_vendor']
+          assert spec['files']==['app/Http/Controllers/GameController.php','app/Services/Ads.php','app/Services/Game.php','app/Services/Wallet.php','config/puzzlequest.php','composer.lock']
           assert spec['migrations']==[]
           assert not any(f.startswith(('storage/','.env')) for f in spec['files'])
-          assert Path('VERSION').read_text().strip()=='1.0.30'
-          assert "'version' => '1.0.30'" in Path('config/puzzlequest.php').read_text()
+          assert Path('VERSION').read_text().strip()=='1.0.31'
+          assert "'version' => '1.0.31'" in Path('config/puzzlequest.php').read_text()
           PY
 
       - name: Validate signed Update ZIP format using ephemeral key
         run: |
+          composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
           python3 -m pip install --disable-pip-version-check pynacl==1.5.0
           python3 - <<'PY'
           import base64,hashlib,json,os,pathlib,subprocess,sys,tempfile,zipfile
           from nacl.signing import SigningKey
           key=SigningKey.generate()
-          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.30-ci-') as d:
+          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.31-ci-') as d:
               env=os.environ.copy()
               env['PUZZLEQUEST_UPDATE_SIGNING_KEY_B64']=base64.b64encode(bytes(key)).decode()
               env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']=base64.b64encode(bytes(key.verify_key)).decode()
               subprocess.run([sys.executable,'tools_build_cpanel_update.py','--out',d],check=True,env=env)
-              p=pathlib.Path(d)/'PuzzleQuest-Update-v1.0.30.zip'
+              p=pathlib.Path(d)/'PuzzleQuest-Update-v1.0.31.zip'
               spec_migrations=[]
               with zipfile.ZipFile(p) as z:
                   assert z.testzip() is None
                   payload=z.read('release.json')
                   key.verify_key.verify(payload,base64.b64decode(z.read('release.sig').strip(),validate=True))
                   m=json.loads(payload)
-                  assert m['from_version']=='1.0.29' and m['version']=='1.0.30'
+                  assert m['from_version']=='1.0.30' and m['version']=='1.0.31'
                   assert m['git_sha']==env['GITHUB_SHA']
-                  assert len(m['files'])==2 and m['migrations']==spec_migrations
+                  assert len(m['files'])>100 and m['migrations']==spec_migrations
+                  assert m['dependencies']['composer']=='bundled_affected_vendor'
+                  assert 'vendor/composer/installed.php' in m['files']
                   for f,digest in m['files'].items():
                       assert hashlib.sha256(z.read('payload/'+f)).hexdigest()==digest
               subprocess.run(['sha256sum','-c','SHA256SUMS.txt'],cwd=d,check=True)

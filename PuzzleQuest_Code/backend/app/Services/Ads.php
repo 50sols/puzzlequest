@@ -47,9 +47,9 @@ final class Ads {
         // callbacks remain valid; no reward is ever granted without Google SSV.
         // Idempotent middleware locks this user's row for the full transaction,
         // preventing concurrent duplicate requests across devices.
-        // Every deliberately watched hint/offline ad has its OWN signed ID.
+        // Every deliberately watched hint/offline/extra-time/skip ad has its OWN signed ID.
         // Reusing an old request would prevent counting a new real impression.
-        $pending=in_array($type,['hint','offline_download'],true)?null:
+        $pending=in_array($type,['hint','offline_download','extra_time','skip_level'],true)?null:
             DB::table('reward_requests')->where('user_id',$uid)
             ->where('attempt_id',$attempt)->where('type',$type)
             ->where('state','pending')->where('expires_at','>',now())

@@ -1,0 +1,231 @@
+name: PuzzleQuest | v1.0.31 Signed Dashboard Update
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: puzzlequest-v1.0.31-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate v1.0.31 source, tests and ZIP contract
+    if: "${{ github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'release(puzzlequest): signed v1.0.31 dashboard update') }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: PuzzleQuest_Code/backend
+    steps:
+      - name: Checkout exact release SHA
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Hydrate original Git LFS test fixture
+        working-directory: .
+        run: |
+          git lfs install --local
+          git lfs pull --include="PuzzleQuest_Code/backend/public/content/green_valley_house_001/14b7da7ba829cffc58b2/**" --exclude=""
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('PuzzleQuest_Code/backend/public/content/green_valley_house_001/14b7da7ba829cffc58b2/master.png')
+          assert p.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n', 'Real PNG fixture required'
+          PY
+
+      - name: PHP 8.3 and Laravel extensions
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          coverage: none
+          extensions: mbstring, curl, dom, fileinfo, openssl, pdo_mysql, pdo_sqlite, sqlite3, sodium, gd, zip
+
+      - name: Install dev dependencies and audit production lockfile
+        run: |
+          composer validate --no-check-publish
+          composer install --prefer-dist --no-interaction --no-progress
+          composer audit --locked --no-interaction
+
+      - name: Lint release PHP files
+        run: |
+          php -l app/Services/AppAdsTxt.php
+          php -l app/Services/Ads.php
+          php -l app/Http/Controllers/OfflineDownloadController.php
+          php -l database/migrations/2026_12_09_000001_create_offline_download_challenges.php
+          php -l routes/api.php
+          php -l app/Http/Controllers/AdminController.php
+          php -l routes/web.php
+          php -l config/puzzlequest.php
+
+      - name: Laravel regression suite
+        run: php artisan test
+
+      - name: Prepare production vendor for signed-package validation
+        run: composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
+
+      - name: Generate and test throwaway-key signed ZIP (never published)
+        run: |
+          python3 -m pip install --disable-pip-version-check pynacl==1.5.0
+          python3 - <<'PY'
+          import base64,hashlib,json,os,pathlib,subprocess,sys,tempfile,zipfile
+          from nacl.signing import SigningKey
+          key=SigningKey.generate()
+          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.31-validation-') as tmp:
+              env=os.environ.copy()
+              env['PUZZLEQUEST_UPDATE_SIGNING_KEY_B64']=base64.b64encode(bytes(key)).decode()
+              env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']=base64.b64encode(bytes(key.verify_key)).decode()
+              subprocess.run([sys.executable,'tools_build_cpanel_update.py','--out',tmp],check=True,env=env)
+              path=pathlib.Path(tmp)/'PuzzleQuest-Update-v1.0.31.zip'
+              assert path.is_file()
+              with zipfile.ZipFile(path) as z:
+                  assert z.testzip() is None
+                  m=json.loads(z.read('release.json'))
+                  key.verify_key.verify(z.read('release.json'),base64.b64decode(z.read('release.sig').strip(),validate=True))
+                  assert m['version']=='1.0.31' and m['from_version']=='1.0.30'
+                  assert m['git_sha']==os.environ['GITHUB_SHA']
+                  assert m['deployment_layout']=='cpanel_fixed_subdomain_v1' and m['migrations']==[]
+                  assert m['dependencies']['composer']=='bundled_affected_vendor'
+                  assert 'vendor/composer/installed.php' in m['files']
+                  assert len(m['files'])>100
+                  assert {'app/Services/Ads.php','app/Services/Game.php','app/Services/Wallet.php','app/Http/Controllers/GameController.php','config/puzzlequest.php'} <= set(m['files'])
+                  for name,sha in m['files'].items():
+                      assert hashlib.sha256(z.read('payload/'+name)).hexdigest()==sha
+                      assert not any(v in name.lower() for v in ['.env','storage/','install.key'])
+              subprocess.run(['sha256sum','-c','SHA256SUMS.txt'],cwd=tmp,check=True)
+              print('Exact-source Ed25519 + SHA256 + source-version contract: PASS')
+          PY
+
+  sign-and-package:
+    name: Produce trusted signed Update and complete Setup ZIP
+    if: "${{ github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'release(puzzlequest): signed v1.0.31 dashboard update') }}"
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: release-signing
+    defaults:
+      run:
+        working-directory: PuzzleQuest_Code/backend
+    env:
+      PUZZLEQUEST_UPDATE_SIGNING_KEY_B64: ${{ secrets.PUZZLEQUEST_UPDATE_SIGNING_KEY_B64 }}
+      PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64: ${{ secrets.PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64 }}
+    steps:
+      - name: Checkout same SHA as validation
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          lfs: true
+
+      - name: Confirm real bundled artwork (not LFS pointers)
+        working-directory: .
+        run: |
+          git lfs install --local
+          git lfs pull --include="PuzzleQuest_Code/Game/assets/**" --exclude=""
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('PuzzleQuest_Code/Game/assets')
+          images=list(p.rglob('*.png'))
+          assert len(images)>50 and all(f.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n' for f in images)
+          print('Original game artwork verified:',len(images))
+          PY
+
+      - name: Require trusted private/public signing configuration
+        run: |
+          test -n "$PUZZLEQUEST_UPDATE_SIGNING_KEY_B64"
+          test -n "$PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64"
+
+      - name: PHP 8.3 and production Composer
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          coverage: none
+          extensions: mbstring, curl, dom, fileinfo, openssl, pdo_mysql, sodium, gd, zip
+
+      - name: Package real production dependencies
+        run: composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
+
+      - name: Build signed v1.0.30-to-v1.0.31 Update ZIP
+        run: |
+          python3 -m pip install --disable-pip-version-check pynacl==1.5.0
+          python3 tools_build_cpanel_update.py --out dist
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Build same-SHA complete Setup ZIP
+        run: |
+          python3 tools_build_cpanel_setup.py --output dist/PuzzleQuest-Setup-v1.0.31.zip
+
+      - name: Verify both ZIPs, signatures, data protection, provenance and Setup layout
+        run: |
+          python3 - <<'PY'
+          import base64,hashlib,json,os,pathlib,zipfile
+          from nacl.signing import VerifyKey
+          folder=pathlib.Path('dist')
+          update=folder/'PuzzleQuest-Update-v1.0.31.zip'
+          setup=folder/'PuzzleQuest-Setup-v1.0.31.zip'
+          key=VerifyKey(base64.b64decode(os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64'].strip(),validate=True))
+          with zipfile.ZipFile(update) as z:
+              assert z.testzip() is None
+              body=z.read('release.json')
+              key.verify(body,base64.b64decode(z.read('release.sig').strip(),validate=True))
+              m=json.loads(body)
+              assert m['git_sha']==os.environ['GITHUB_SHA']
+              assert m['from_version']=='1.0.30' and m['version']=='1.0.31'
+              assert m['migrations']==[] and len(m['files'])>100
+              for file,digest in m['files'].items():
+                  assert hashlib.sha256(z.read('payload/'+file)).hexdigest()==digest,file
+                  assert file.startswith(('app/','config/','resources/','routes/','database/migrations/','vendor/','composer.lock'))
+                  assert all(not piece.startswith('.') for piece in file.split('/'))
+              assert 'payload/app/Services/Ads.php' in z.namelist()
+          with zipfile.ZipFile(setup) as z:
+              assert z.testzip() is None
+              entries=set(z.namelist())
+              for required in ('puzzlequest_app/vendor/autoload.php',
+                               'public_html/puzzlequest.50sols.com/index.php',
+                               'public_html/puzzlequest.50sols.com/install/index.php',
+                               'puzzlequest_app/resources/css/admin.css',
+                               'puzzlequest_app/app/Services/AppAdsTxt.php'):
+                  assert required in entries,required
+              assert z.read('puzzlequest_app/VERSION').strip()==b'1.0.31'
+              sm=json.loads(z.read('puzzlequest_app/SETUP_MANIFEST.json'))
+              assert sm['git_sha']==os.environ['GITHUB_SHA']
+              for name in entries:
+                  assert not name.startswith('/') and '..' not in pathlib.PurePosixPath(name).parts
+                  assert not name.endswith('/.env') and not name.endswith('/install.key')
+          with (folder/'SHA256SUMS.txt').open('a',encoding='utf-8') as f:
+              f.write(hashlib.sha256(setup.read_bytes()).hexdigest()+'  '+setup.name+'\n')
+          print('Both release ZIPs verified from exact commit')
+          PY
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Publish signed Dashboard Update ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: PuzzleQuest-Update-v1.0.31-SIGNED
+          path: |
+            PuzzleQuest_Code/backend/dist/PuzzleQuest-Update-v1.0.31.zip
+            PuzzleQuest_Code/backend/dist/RELEASE_NOTES.md
+            PuzzleQuest_Code/backend/dist/BUILD_INFO.json
+            PuzzleQuest_Code/backend/dist/SHA256SUMS.txt
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish one-ZIP fresh Setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: PuzzleQuest-Setup-v1.0.31
+          path: PuzzleQuest_Code/backend/dist/PuzzleQuest-Setup-v1.0.31.zip
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Record scope
+        run: |
+          echo 'Source SHA: ${{ github.sha }}' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Signed v1.0.30 -> v1.0.31 package and Setup ZIP created from the same tested source.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'NOT YET certified as deployed or staging-upgraded; requires backup verification and a real cPanel upgrade test.' >> "$GITHUB_STEP_SUMMARY"
