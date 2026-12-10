@@ -1,16 +1,19 @@
 {
-  "from_version": "1.0.29",
-  "version": "1.0.30",
+  "from_version": "1.0.30",
+  "version": "1.0.31",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
   "files": [
+    "app/Http/Controllers/GameController.php",
     "app/Services/Ads.php",
+    "app/Services/Game.php",
+    "app/Services/Wallet.php",
     "config/puzzlequest.php"
   ],
-  "notes": "Accept AdMob console URL verification probes without granting rewards; require Google ECDSA plus bound user and request IDs for real SSV. No schema changes.",
+  "notes": "SSV verified extra-time and stage skip, unique reward IDs and earned coin crown. No schema changes; requires v1.0.30.",
   "supported_from_versions": [
-    "1.0.29"
+    "1.0.30"
   ],
   "migrations": []
 }
