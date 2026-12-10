@@ -241,6 +241,21 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
           }),
           if(ready&&!s.offline&&s.authenticated)...[
             _title(s.tr('مقتنياتي وإنجازاتي','My collection & achievements')),
+            if(badges.contains('crown_10_coins'))
+              Padding(padding:const EdgeInsets.only(bottom:8),
+                child:_panel(Row(children:[
+                  const Text('👑',style:TextStyle(fontSize:35)),
+                  const SizedBox(width:12),
+                  Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+                    children:[
+                      Text(s.tr('تاج العملات','Coin Collector Crown'),
+                        style:const TextStyle(fontWeight:FontWeight.bold)),
+                      Text(s.tr('مقتنى دائم عند جمع 10 عملات',
+                        'Permanent collectible for reaching 10 coins'),
+                        style:const TextStyle(color:PQColors.muted,fontSize:12)),
+                    ])),
+                  const Icon(Icons.verified_rounded,color:Color(0xFF61DB78)),
+                ]))),
             Row(children:[
               Expanded(child:_stat(s.tr('الصور','Pictures'),
                 number(data['pictures_collected']))),
@@ -268,8 +283,10 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
               'لم تحصل على شارات حتى الآن.','No earned badges yet.')))
             else Wrap(spacing:8,runSpacing:8,children:[
               for(final badge in badges)Chip(
-                avatar:const Icon(Icons.workspace_premium_rounded,
-                  color:PQColors.gold,size:18),
+                avatar:badge=='crown_10_coins'
+                  ?const Text('👑',style:TextStyle(fontSize:18))
+                  :const Icon(Icons.workspace_premium_rounded,
+                    color:PQColors.gold,size:18),
                 label:Text(badge.replaceAll('_',' ')),
                 side:const BorderSide(color:PQColors.gold),
                 backgroundColor:PQColors.surface),

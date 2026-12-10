@@ -9,9 +9,9 @@ void main() {
     final levels=await LocalCatalog.load();
     expect(levels.length,5);
     expect(levels.map((e)=>e.pieceCount).toList(),[16,16,36,64,100]);
-    expect(levels.map((e)=>e.limit).toList(),[360,360,600,1080,1800]);
-    expect(levels.map((e)=>e.three).toList(),[150,150,270,480,900]);
-    expect(levels.map((e)=>e.two).toList(),[270,270,450,840,1440]);
+    expect(levels.map((e)=>e.limit).toList(),[120,120,240,240,240]);
+    expect(levels.map((e)=>e.three).toList(),[72,72,144,144,144]);
+    expect(levels.map((e)=>e.two).toList(),[96,96,192,192,192]);
     for (final level in levels) {
       expect(level.published,isTrue);
       expect(level.worldId,'green_valley');

@@ -80,6 +80,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   final Map<String,OfflineDownloadTask> _offlineTasks={};
   final Set<String> _offlineTaskLoading={};
   final Set<String> _offlineTaskBusy={};
+  final Set<String> _offlineAdPreparing={};
   Timer? _offlineTaskTimer;
   bool _preparingNavigation=false;
   bool _completionPending = false;
@@ -124,9 +125,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           _pendingBonusRewardId=null;
           _pendingBonusAttemptId=null;
         });
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-          content:Text(s.tr('تمت إضافة 500 عملة تلقائيًا بعد تحقق Google.',
-            '500 coins credited automatically after Google verification.'))));
+        _successNotice(s.tr('تمت إضافة 500 عملة تلقائيًا بعد تحقق Google.',
+          '500 coins credited automatically after Google verification.'));
       }else if(status['ad_not_completed']==true){
         setState((){
           _pendingBonusRewardId=null;
@@ -638,8 +638,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
               child:Text(s.tr('شاهد إعلانًا واحدًا (+1)','Watch one ad (+1)'))),
           ]));
       if(yes!=true||!mounted)return;
+      setState(()=>_offlineAdPreparing.add(worldId));
       final reward=await RewardedAdsService(s).showRewarded(
         attemptId:task.id,kind:'offline_download');
+      _offlineAdPreparing.remove(worldId);
+      if(mounted)setState((){});
       if(reward['test_ad']==true){
         throw StateError('Test advertisements cannot unlock download.');
       }
@@ -678,6 +681,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           'Could not complete or verify now. Confirmed progress remains on the server.'))));
     }finally{
       _offlineTaskBusy.remove(worldId);
+      _offlineAdPreparing.remove(worldId);
       if(mounted)setState((){});
     }
   }
@@ -695,7 +699,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
 
   /// The entire illustrated tile is tappable, including when locked. Its
   /// verified 0/35 progress is read only from the server-backed challenge.
-  Widget _worldDownloadCta(String id,double scale)=>AnimatedBuilder(
+  Widget _worldDownloadCta(String id,double scale,{double? visualHeight})=>AnimatedBuilder(
     animation:s.worldDownloads,
     builder:(context,_) {
       final state=s.worldDownloads.stateFor(id);
@@ -703,9 +707,13 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       final complete=state.finished;
       final unlocked=task?.ready==true;
       final busy=_offlineTaskBusy.contains(id);
+      final preparing=_offlineAdPreparing.contains(id);
       final progress=task?.verified??0;
       final interactive=!complete && !busy && !state.running;
-      final label=state.running
+      final compact=(visualHeight??76*scale)<54;
+      final label=preparing
+        ?s.tr('جارٍ تجهيز الإعلان','Preparing rewarded ad')
+        :state.running
         ?s.tr('جارٍ التحميل','Downloading')
         :complete?s.tr('تم التحميل','Downloaded')
         :s.tr('تحميل العالم','Download world');
@@ -732,7 +740,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
               }
             }:null,
             child:Container(
-              height:76*scale,width:double.infinity,
+              height:visualHeight??76*scale,width:double.infinity,
               clipBehavior:Clip.antiAlias,
               decoration:BoxDecoration(
                 borderRadius:BorderRadius.circular(17*scale),
@@ -749,7 +757,13 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                 Padding(
                   padding:EdgeInsets.symmetric(horizontal:3*scale),
                   child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
-                    if(state.running)...[
+                    if(preparing)...[
+                      SizedBox(width:19*scale,height:19*scale,
+                        child:const CircularProgressIndicator(strokeWidth:2.4,color:PQColors.gold)),
+                      Text(s.tr('الإعلان بيتجهز…','Ad is loading…'),
+                        textAlign:TextAlign.center,maxLines:1,
+                        style:TextStyle(fontSize:11*scale,color:PQColors.white)),
+                    ]else if(state.running)...[
                       SizedBox(width:22*scale,height:22*scale,
                         child:CircularProgressIndicator(
                           value:state.total>0?state.done/state.total:null,
@@ -761,17 +775,17 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                       Icon(complete?Icons.check_circle_rounded
                         :unlocked?Icons.file_download_done_rounded
                         :Icons.cloud_download_rounded,
-                        color:PQColors.gold,size:21*scale),
+                        color:PQColors.gold,size:(compact?13:21)*scale),
                       Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
                         textAlign:TextAlign.center,
-                        style:TextStyle(fontSize:math.max(10,13*scale),
+                        style:TextStyle(fontSize:compact?10*scale:math.max(10,13*scale),
                           fontWeight:FontWeight.w800,color:PQColors.white,
                           shadows:const [Shadow(color:Colors.black,blurRadius:4)])),
                       if(!complete)
                         Text(unlocked?s.tr('مفتوح','Unlocked'):'$progress/35',
                           textDirection:unlocked?null:TextDirection.ltr,
                           maxLines:1,textAlign:TextAlign.center,
-                          style:TextStyle(fontSize:math.max(10,12*scale),
+                          style:TextStyle(fontSize:compact?9*scale:math.max(10,12*scale),
                             fontWeight:FontWeight.bold,color:PQColors.gold)),
                     ],
                   ]),
@@ -861,16 +875,21 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         // Play and the illustrated offline-download tile share one height.
         SizedBox(height:76*scale,child:Padding(
           padding:EdgeInsets.symmetric(horizontal:12*scale),
-          child:Row(children:[
+          child:LayoutBuilder(builder:(context,buttonBounds){
+            final playWidth=(buttonBounds.maxWidth-8*scale)*.6;
+            // Match the *visible cropped artwork*, not just the outer row box.
+            final visualHeight=math.min(76*scale,playWidth/(3*.94/.76));
+            return Row(children:[
             Expanded(flex:6,child:_HomePlayShine(
               enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
               child:GameArtButton(asset:'assets/ui/buttons/play_art.png',
                 label:s.tr('العب','Play'),crop:const Rect.fromLTRB(.03,.12,.97,.88),
-                sourceAspectRatio:3,height:76*scale,
+                sourceAspectRatio:3,height:visualHeight,
                 onPressed:()=>_openHomeWorldLevels(active)))),
             SizedBox(width:8*scale),
-            Expanded(flex:4,child:_worldDownloadCta(active,scale)),
-          ]))),
+            Expanded(flex:4,child:Center(
+              child:_worldDownloadCta(active,scale,visualHeight:visualHeight))),
+          ]);}))),
         _homeWorldStrip(ids,data,scale),
         if(s.offline)Padding(padding:EdgeInsets.only(bottom:2*scale),
           child:Text(s.tr('اللعب المحلي متاح — المكافآت تتطلب الاتصال',
@@ -900,7 +919,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     return SizedBox(height:64*scale,child:Directionality(textDirection:TextDirection.ltr,child:Row(children:[
       Semantics(button:true,label:s.tr('حسابي','My account'),child:InkWell(
         onTap:()=>_navigate(26),borderRadius:BorderRadius.circular(32),
-        child:Container(
+        child:Stack(clipBehavior:Clip.none,children:[
+          Container(
           padding:const EdgeInsets.all(3),
           decoration:BoxDecoration(shape:BoxShape.circle,
             border:Border.all(width:3,color:(s.offline||s.offlineGuest||s.serverReachable==false)
@@ -911,6 +931,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             errorBuilder:(context,error,stack)=>Image.asset(
               'assets/design/art/characters/hero_avatar.png',
               width:52*scale,height:52*scale,fit:BoxFit.cover)))),
+          if(s.authenticated &&
+              arr(s.cached('collections')['achievements']).contains('crown_10_coins'))
+            Positioned(top:-9,right:-6,child:Text('👑',
+              style:TextStyle(fontSize:24*scale,
+                shadows:const [Shadow(color:Colors.black87,blurRadius:4)]))),
+        ]),
       )),
       SizedBox(width:10*scale),Expanded(child:Text(s.displayName,maxLines:2,
         overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight:FontWeight.w700))),
@@ -1464,11 +1490,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                 // artwork is assigned, the SHA-pinned puzzle master is shown.
                 _verifiedStudioArtwork(imageId,fallback:master,fit:BoxFit.cover),
                 ColoredBox(color:Colors.black.withValues(
-                  alpha:playable ? 0.25 : 0.64)),
+                  alpha:completed ? 0 : playable ? 0.25 : 0.64)),
                 DecoratedBox(decoration:BoxDecoration(gradient:LinearGradient(
                   begin:Alignment.topCenter,end:Alignment.bottomCenter,
                   colors:[Colors.transparent,
-                    Colors.black.withValues(alpha:.78)]))),
+                    Colors.black.withValues(alpha:completed ? .08 : .78)]))),
                 Positioned(top:4,left:6,child:Text('$position',
                   style:TextStyle(color:Colors.white,fontSize:19,
                     fontWeight:FontWeight.w800,
@@ -1658,7 +1684,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     return Stack(fit: StackFit.expand, children: [
       Image.asset('assets/images/celebrate.png', fit: BoxFit.cover, excludeFromSemantics: true),
       Column(children: [
-        Expanded(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        // Scale the entire result card to the available viewport. No vertical
+        // scrolling or clipped controls on compact Android phones.
+        Expanded(child: FittedBox(fit:BoxFit.scaleDown,
+        child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
         child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 358),
           child: Column(children: [
             if (rating == 3)
@@ -1774,14 +1803,14 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                         _pendingBonusRewardId=null;
                         _pendingBonusAttemptId=null;
                       });
-                      _notice(s.tr('تم اعتماد المكافأة بعد تحقق Google.',
+                      _successNotice(s.tr('تم اعتماد المكافأة بعد تحقق Google.',
                                    'Bonus confirmed by Google SSV.'));
                     }),
                   )),
             ],
           ]),
         )),
-        )),
+        ))),
         if (!pending) Center(child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 390),
           child: Padding(padding: const EdgeInsets.fromLTRB(32, 8, 32, 12), child: Column(
@@ -3143,6 +3172,17 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
   void _notice(String text) {
     if (mounted) unawaited(showPuzzleMessage(context, text));
+  }
+  void _successNotice(String message) {
+    if(!mounted)return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      backgroundColor:const Color(0xFF187A38),
+      content:Row(children:[
+        const Icon(Icons.check_circle_rounded,color:Colors.white),
+        const SizedBox(width:8),
+        Expanded(child:Text(message,style:const TextStyle(color:Colors.white))),
+      ]),
+    ));
   }
 }
 
