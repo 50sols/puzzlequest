@@ -41,7 +41,7 @@ concurrency:
 
 jobs:
   signed-aab:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'build(puzzlequest): signed play aab v1.2.14 code22')) }}
+    if: "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'build(puzzlequest): signed play aab v1.2.14 code22')) }}"
     name: Exact-SHA QA and signed original-package AAB
     runs-on: ubuntu-latest
     timeout-minutes: 65
