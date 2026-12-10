@@ -152,7 +152,8 @@ final class RewardedGameplayTimeTest extends TestCase {
         ];
         $attempt=$this->postJson('/api/v1/attempts',[
             'level_id'=>'green_valley_house_001',
-        ],$headers())->assertCreated()->assertJsonPath('shuffle_free_available',true)->json();
+        ],$headers())->assertCreated()->assertJsonPath('shuffle_free_available',true)
+            ->assertJsonPath('shuffle_ads_available',0)->json();
         $id=$attempt['id'];
         $coins=$attempt['wallet']['coins'];
 
