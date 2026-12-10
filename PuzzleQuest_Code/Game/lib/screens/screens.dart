@@ -69,6 +69,16 @@ const _screenTitles=<int, List<String>>{
   41:['محفظتي','My Wallet'],
 };
 
+/// Ordered CMS levels only: never skip a locked or unpublished stage.
+@visibleForTesting
+LevelSpec? nextPlayableStageInWorld(List<LevelSpec> levels,LevelSpec completed) {
+  final sameWorld=levels.where((level)=>level.worldId==completed.worldId).toList();
+  final index=sameWorld.indexWhere((level)=>level.id==completed.id);
+  if(index<0||index+1>=sameWorld.length)return null;
+  final next=sameWorld[index+1];
+  return next.unlocked&&next.published?next:null;
+}
+
 class ScreenPage extends StatefulWidget {
   const ScreenPage({super.key,required this.session,required this.id,this.extra=const {}});
   final PuzzleSession session;final int id;final Map<String,dynamic> extra;
@@ -345,7 +355,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         else if (id != 18 && id != 6) Padding(
           padding: const EdgeInsets.symmetric(horizontal: 15),
           child: Row(children: [
-            BackButton(onPressed: () => Navigator.maybePop(context)),
+            if (id==7) _completedHeaderArrow()
+            else BackButton(onPressed: () => Navigator.maybePop(context)),
             Expanded(child: PQTopBar(session: s, title: _title())),
           ]),
         ),
@@ -373,11 +384,19 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       width: 72, height: 40, fit: BoxFit.contain, excludeFromSemantics: true),
   );
 
+  Widget _completedHeaderArrow() => IconButton(
+    key:const ValueKey('completed-header-next-stage'),
+    tooltip:s.tr('المرحلة التالية','Next Level'),
+    onPressed:_handlingAction?null:()=>_perform(_openNextStage),
+    icon:const Icon(Icons.arrow_forward_rounded),
+  );
+
   Widget _villageHeader() => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 8),
     child: Row(children: [
       Expanded(child: Row(children: [
-        BackButton(onPressed: () => Navigator.maybePop(context)),
+        if(id==7) _completedHeaderArrow()
+        else BackButton(onPressed: () => Navigator.maybePop(context)),
         Expanded(child: Text(_title(), maxLines: 2, overflow: TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.titleSmall)),
       ])),
@@ -1677,6 +1696,34 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     ]);
   }
 
+  /// Completion header and result CTA share the same forward navigation.
+  /// Only published, server-unlocked levels may be entered.
+  Future<void> _openNextStage() async {
+    final level=_currentLevel;
+    if(level==null)return;
+    final result=obj(widget.extra['result']);
+    final attemptId='${result['id']??''}';
+    if(attemptId.isNotEmpty&&!s.practiceMode){
+      await RewardedAdsService.showBetweenLevels(s,attemptId);
+    }
+    if(s.authenticated&&!s.offline){
+      try{await s.refreshCatalog().timeout(const Duration(seconds:18));}
+      catch(_){/* Reuse last authorized catalog when temporarily offline. */}
+    }
+    if(!mounted)return;
+    final next=nextPlayableStageInWorld(s.levels,level);
+    if(next!=null){
+      Navigator.of(context).pushReplacement(MaterialPageRoute(builder:(_)=>
+        ScreenPage(session:s,id:6,extra:{'level':next.id})));
+      return;
+    }
+    // World finished or next stage locked: show the same world's levels.
+    await s.chooseWorld(level.worldId);
+    if(!mounted)return;
+    Navigator.of(context).pushReplacement(MaterialPageRoute(builder:(_)=>
+      ScreenPage(session:s,id:4,extra:{'world':level.worldId})));
+  }
+
   Widget _complete() => _completionView(_currentLevel, obj(widget.extra['result']));
 
   Widget _completionView(LevelSpec? level, Map<String, dynamic> result, {bool pending = false, bool practice=false}) {
@@ -1816,22 +1863,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           child: Padding(padding: const EdgeInsets.fromLTRB(32, 8, 32, 12), child: Column(
                 mainAxisSize: MainAxisSize.min, children: [
                 PQAction(label: s.tr('المرحلة التالية', 'Next Level'), icon: Icons.play_arrow,
-                  onPressed: () async {
-                    final attemptId='${result['id']??''}';
-                    if(level!=null && attemptId.isNotEmpty &&
-                        !pending && !s.practiceMode) {
-                      await RewardedAdsService.showBetweenLevels(s,attemptId);
-                    }
-                    try { await s.refreshCatalog(); } catch (_) {}
-                    if (!mounted || level == null) return;
-                    final levels = s.levels.where((item) => item.worldId == level.worldId).toList();
-                    final index = levels.indexWhere((item) => item.id == level.id);
-                    final next = index >= 0 && index + 1 < levels.length ? levels[index + 1] : null;
-                    final canPlay = next?.unlocked == true;
-                    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) =>
-                      ScreenPage(session: s, id: canPlay ? 5 : 4,
-                        extra: canPlay ? {'level': next!.id} : {'world': level.worldId})));
-                  }),
+                  onPressed: () => _perform(_openNextStage)),
                 const SizedBox(height: 10),
                 PQCTA(label: s.tr('إعادة اللعب', 'Replay'), icon: Icons.replay,
                   onPressed: level == null ? null : () async {
