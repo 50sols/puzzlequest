@@ -13,11 +13,14 @@ import '../core/theme.dart';
 /// authoritative; app background sends pause, resume re-activates entitlement.
 class TimedPreview extends StatefulWidget {
   const TimedPreview({super.key,required this.session,required this.attemptId,
-    required this.entitlementId,required this.image,required this.remainingMs});
+    required this.entitlementId,required this.image,required this.remainingMs,
+    this.inline=false,this.onClosed});
   final PuzzleSession session;
   final String attemptId,entitlementId;
   final Uint8List image;
   final int remainingMs;
+  final bool inline;
+  final VoidCallback? onClosed;
   @override State<TimedPreview> createState()=>_TimedPreviewState();
 }
 class _TimedPreviewState extends State<TimedPreview> with WidgetsBindingObserver {
@@ -117,12 +120,35 @@ class _TimedPreviewState extends State<TimedPreview> with WidgetsBindingObserver
       });
       _closed=true;
       await (await SharedPreferences.getInstance()).remove(_key);
-      if(mounted)Navigator.of(context).pop();
+      if(mounted){if(widget.inline)widget.onClosed?.call();else Navigator.of(context).pop();}
     }catch(e){_error='$e';_paused=true;}
     finally{_saving=false;if(mounted)setState((){});}
   }
   @override Widget build(BuildContext context){
     final label=widget.session.tr;
+    if(widget.inline)return Material(
+      color:PQColors.surface,
+      child:Padding(padding:const EdgeInsets.all(6),child:Column(children:[
+        Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
+          Text(label('معاينة الصورة','Image Preview'),
+            style:const TextStyle(fontSize:13,fontWeight:FontWeight.bold)),
+          Text('${(_left/1000).ceil()} s',
+            style:const TextStyle(color:PQColors.gold,fontWeight:FontWeight.bold)),
+        ]),
+        Expanded(child:Stack(fit:StackFit.expand,children:[
+          Image.memory(widget.image,fit:BoxFit.contain),
+          if(_paused)ColoredBox(color:PQColors.surface,
+            child:Center(child:Text(label('بانتظار تأكيد الخادم','Awaiting server confirmation'),
+              textAlign:TextAlign.center))),
+        ])),
+        if(_paused)TextButton(onPressed:_saving?null:_foreground,
+          child:Text(label('إعادة الاستئناف','Retry resume'))),
+        if(_error!=null)Text(_error!,maxLines:1,overflow:TextOverflow.ellipsis),
+        SizedBox(height:38,child:FilledButton.icon(
+          onPressed:_saving?null:_finish,
+          icon:const Icon(Icons.close_rounded,size:17),
+          label:Text(label('إغلاق المعاينة','Close preview')))),
+      ])));
     return PopScope(canPop:false,child:PuzzleDialog(showHeader:false,
       content:Padding(padding:const EdgeInsets.all(14),child:Column(mainAxisSize:MainAxisSize.min,children:[
         Text(label('معاينة الصورة','Image Preview'),style:Theme.of(context).textTheme.titleLarge),
