@@ -7,7 +7,7 @@
 - Distinct signed reward-request ID for each deliberate extra-time or skip ad to prevent reusing an unearned pending request.
 - Permanent crown achievement after ten legitimately earned coins, preserved after spending.
 - Patch two public Guzzle advisories by upgrading production `guzzlehttp/guzzle` 8.6.0 → **8.6.5** and `guzzlehttp/psr7` 3.6.0 → **3.6.1**.
-- Package the complete *production* `vendor/` and `composer.lock` with the signed update (no runtime dependency downloads).
+- Package the full **affected** Guzzle + PSR-7 production package trees, generated Composer autoload metadata, and `composer.lock` with the signed update (no runtime dependency downloads). Unchanged vendor libraries remain in place.
 - No schema migrations; preserves live .env, database, uploads and storage.
 
 ## Installation and verification

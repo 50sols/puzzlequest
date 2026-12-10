@@ -106,7 +106,7 @@ jobs:
                   assert m['from_version']=='1.0.30' and m['version']=='1.0.31'
                   assert m['git_sha']==env['GITHUB_SHA']
                   assert len(m['files'])>100 and m['migrations']==spec_migrations
-                  assert m['dependencies']['composer']=='bundled_production_vendor'
+                  assert m['dependencies']['composer']=='bundled_affected_vendor'
                   assert 'vendor/composer/installed.php' in m['files']
                   for f,digest in m['files'].items():
                       assert hashlib.sha256(z.read('payload/'+f)).hexdigest()==digest

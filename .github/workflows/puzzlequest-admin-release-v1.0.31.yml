@@ -91,7 +91,7 @@ jobs:
                   assert m['version']=='1.0.31' and m['from_version']=='1.0.30'
                   assert m['git_sha']==os.environ['GITHUB_SHA']
                   assert m['deployment_layout']=='cpanel_fixed_subdomain_v1' and m['migrations']==[]
-                  assert m['dependencies']['composer']=='bundled_production_vendor'
+                  assert m['dependencies']['composer']=='bundled_affected_vendor'
                   assert 'vendor/composer/installed.php' in m['files']
                   assert len(m['files'])>100
                   assert {'app/Services/Ads.php','app/Services/Game.php','app/Services/Wallet.php','app/Http/Controllers/GameController.php','config/puzzlequest.php'} <= set(m['files'])

@@ -100,27 +100,49 @@ def build(output: Path, from_version: str | None = None) -> Path:
         names["payload/" + name] = content
         checksums[name] = hashlib.sha256(content).hexdigest()
 
-    # Lockfile security updates must ship production vendor along with PHP.
-    # Never rely on Composer/SSH on a shared-hosting production deployment.
+    # Ship COMPLETE changed production packages and generated Composer autoload
+    # metadata, not unrelated libraries. The installed 1.0.30 update verifier
+    # rejects any path component named "Storage": a full Symfony vendor copy
+    # would be incompatible and would weaken the security gate if allowed.
+    # Production never runs Composer; the signed 1.0.31 ZIP is self-contained.
     if spec.get("include_production_vendor", False):
         vendor_dir = ROOT / "vendor"
         if not (vendor_dir / "composer" / "installed.php").is_file():
             raise ValueError("Production vendor not installed; run Composer during CI build")
+        updated_packages = (
+            "vendor/guzzlehttp/guzzle/",
+            "vendor/guzzlehttp/psr7/",
+            "vendor/composer/",
+        )
+        selected = []
         for artifact in sorted(vendor_dir.rglob("*")):
-            if artifact.is_symlink():
-                raise ValueError(f"Vendor symlink cannot be shipped: {artifact}")
             if not artifact.is_file():
                 continue
             relative = artifact.relative_to(ROOT).as_posix()
-            # Hidden Composer metadata is not needed at runtime and the
-            # signed update verifier deliberately rejects dot-segment payloads.
+            if relative != "vendor/autoload.php" and not relative.startswith(updated_packages):
+                continue
             if any(part.startswith(".") for part in PurePosixPath(relative).parts):
                 continue
+            if artifact.is_symlink():
+                raise ValueError(f"Updated vendor path is a symlink: {artifact}")
             body = safe_file(relative).read_bytes()
             if len(body) > 20 * 1024 * 1024:
                 raise ValueError(f"Vendor file too large: {relative}")
             names["payload/" + relative] = body
             checksums[relative] = hashlib.sha256(body).hexdigest()
+            selected.append(relative)
+        for required in (
+            "vendor/autoload.php",
+            "vendor/guzzlehttp/guzzle/composer.json",
+            "vendor/guzzlehttp/psr7/composer.json",
+            "vendor/composer/installed.php",
+            "vendor/composer/installed.json",
+        ):
+            if required not in selected:
+                raise ValueError(f"Updated dependency missing in signed ZIP: {required}")
+        installed_versions = (vendor_dir / "composer" / "installed.php").read_text(encoding="utf-8")
+        if ("'8.6.5'" not in installed_versions or "'3.6.1'" not in installed_versions):
+            raise ValueError("Composer vendor versions do not match reviewed security patches")
 
     # Source images are tracked via Git LFS only under Game/assets. Build
     # signed public payloads from the same checked-out commit, without copying
@@ -154,7 +176,7 @@ def build(output: Path, from_version: str | None = None) -> Path:
         "min_supported_version": old,
         "php_min": spec["php_min"],
         "git_sha": git_sha,
-        "dependencies": {"composer": "bundled_production_vendor" if spec.get("include_production_vendor", False) else "unchanged", "frontend_assets": "updated" if include_bundled_art else "unchanged",
+        "dependencies": {"composer": "bundled_affected_vendor" if spec.get("include_production_vendor", False) else "unchanged", "frontend_assets": "updated" if include_bundled_art else "unchanged",
                          "flutter_bundled_art": max(0, len(art_files)-1)},
         "migrations": spec.get("migrations", []),
         "release_notes": notes,
