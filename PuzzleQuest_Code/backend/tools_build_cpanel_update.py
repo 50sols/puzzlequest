@@ -32,7 +32,7 @@ PROTECTED = re.compile(r"(^|/)(?:\.env(?:\..*)?|storage|install\.key)(?:/|$)", r
 
 
 def safe_file(relative: str) -> Path:
-    if not relative or "\\" in relative or not re.fullmatch(r"[A-Za-z0-9_./-]+", relative):
+    if not relative or "\\" in relative or not re.fullmatch(r"[A-Za-z0-9_./@+-]+", relative):
         raise ValueError(f"Unsafe payload name: {relative!r}")
     posix = PurePosixPath(relative)
     if (posix.is_absolute() or any(part in ("", ".", "..") for part in relative.split("/"))
