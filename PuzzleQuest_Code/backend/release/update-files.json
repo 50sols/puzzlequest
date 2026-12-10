@@ -10,9 +10,10 @@
     "app/Services/Game.php",
     "app/Services/Wallet.php",
     "config/puzzlequest.php",
-    "composer.lock"
+    "composer.lock",
+    "composer.json"
   ],
-  "notes": "Ship changed Guzzle 8.6.5 and PSR-7 3.6.1 complete package trees plus Composer autoload metadata and lockfile; preserve unrelated vendor and data. Requires v1.0.30. Signed extra-time/skip SSV.",
+  "notes": "Includes Laravel 13.46.0 security fixes (12 published advisories), patched Guzzle 8.6.5 / PSR-7 3.6.1, generated Composer metadata and authoritative SSV gameplay. In-place v1.0.30 upgrade with no terminal.",
   "supported_from_versions": [
     "1.0.30"
   ],

@@ -3,7 +3,10 @@
     "name": "laravel/laravel",
     "type": "project",
     "description": "The skeleton application for the Laravel framework.",
-    "keywords": ["laravel", "framework"],
+    "keywords": [
+        "laravel",
+        "framework"
+    ],
     "license": "MIT",
     "require": {
         "php": "^8.3",
@@ -80,6 +83,14 @@
         "allow-plugins": {
             "pestphp/pest-plugin": true,
             "php-http/discovery": true
+        },
+        "policy": {
+            "advisories": {
+                "ignore-id": {
+                    "PKSA-4hy6-m98j-dz9f": "Upstream malformed OR version range incorrectly flags Laravel 13.46.0; patched since v13.27.0 per GHSA-5wcm-3v2w-8362. Only valid with pinned Laravel >=13.46.0.",
+                    "PKSA-8qx3-n5y5-vvnd": "Upstream malformed OR version range incorrectly flags Laravel 13.46.0; GHSA-78fx-h6xr-vch4 affects only Laravel <11.44.1 or 12.0.0-12.1.0."
+                }
+            }
         }
     },
     "minimum-stability": "stable",

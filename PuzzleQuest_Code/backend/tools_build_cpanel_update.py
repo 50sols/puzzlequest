@@ -100,10 +100,10 @@ def build(output: Path, from_version: str | None = None) -> Path:
         names["payload/" + name] = content
         checksums[name] = hashlib.sha256(content).hexdigest()
 
-    # Ship COMPLETE changed production packages and generated Composer autoload
+    # Ship all changed Guzzle, PSR-7 and Laravel package files plus Composer autoload
     # metadata, not unrelated libraries. The installed 1.0.30 update verifier
     # rejects any path component named "Storage": a full Symfony vendor copy
-    # would be incompatible and would weaken the security gate if allowed.
+    # would be incompatible. Laravel's v13.46.0 tree has no such directory.
     # Production never runs Composer; the signed 1.0.31 ZIP is self-contained.
     if spec.get("include_production_vendor", False):
         vendor_dir = ROOT / "vendor"
@@ -112,6 +112,7 @@ def build(output: Path, from_version: str | None = None) -> Path:
         updated_packages = (
             "vendor/guzzlehttp/guzzle/",
             "vendor/guzzlehttp/psr7/",
+            "vendor/laravel/framework/",
             "vendor/composer/",
         )
         selected = []
@@ -135,14 +136,22 @@ def build(output: Path, from_version: str | None = None) -> Path:
             "vendor/autoload.php",
             "vendor/guzzlehttp/guzzle/composer.json",
             "vendor/guzzlehttp/psr7/composer.json",
+            "vendor/laravel/framework/composer.json",
             "vendor/composer/installed.php",
             "vendor/composer/installed.json",
         ):
             if required not in selected:
                 raise ValueError(f"Updated dependency missing in signed ZIP: {required}")
-        installed_versions = (vendor_dir / "composer" / "installed.php").read_text(encoding="utf-8")
-        if ("'8.6.5'" not in installed_versions or "'3.6.1'" not in installed_versions):
-            raise ValueError("Composer vendor versions do not match reviewed security patches")
+        installed = json.loads((vendor_dir / "composer" / "installed.json").read_text(encoding="utf-8"))
+        installed_list = installed["packages"] if isinstance(installed, dict) else installed
+        versions = {package["name"]: package["version"] for package in installed_list}
+        for package, accepted in (
+            ("guzzlehttp/guzzle", {"8.6.5", "v8.6.5"}),
+            ("guzzlehttp/psr7", {"3.6.1", "v3.6.1"}),
+            ("laravel/framework", {"13.46.0", "v13.46.0"}),
+        ):
+            if versions.get(package) not in accepted:
+                raise ValueError(f"Production vendor version mismatch: {package}")
 
     # Source images are tracked via Git LFS only under Game/assets. Build
     # signed public payloads from the same checked-out commit, without copying
