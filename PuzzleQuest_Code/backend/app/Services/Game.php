@@ -118,13 +118,15 @@ final class Game {
             ->where('type','extra_time')->where('state','granted')->count();
         $skipAds=DB::table('reward_requests')->where('attempt_id',$id)
             ->where('type','skip_level')->where('state','granted')->count();
+        $shuffleAds=DB::table('reward_requests')->where('attempt_id',$id)
+            ->where('type','shuffle')->where('state','granted')->count();
         $limitMs=$this->effectiveLimitMs($a,$v);
         if($a->state==='completed'){
             $first=DB::table('ledger')->where('user_id',$uid)->where('reference','first:'.$a->level_id)->first();
             $coins=$first&&(Json::read($first->metadata)['attempt_id']??null)===$id?500:0;
             $bonusClaimed=DB::table('reward_requests')->where('attempt_id',$id)->where('type','bonus_coins')->where('state','granted')->exists();
         }
-        return ['id'=>$a->id,'level_id'=>$a->level_id,'revision_id'=>$a->revision_id,'state'=>($a->state==='playing'&&$elapsed>=$limitMs)?'timed_out':$a->state,'offline'=>(bool)$a->offline,'placed_piece_ids'=>Json::read($a->placed),'elapsed_ms'=>$elapsed,'remaining_ms'=>max(0,$limitMs-$elapsed),'time_limit_ms'=>$limitMs,'extra_time_ads'=>$extensionAds,'skip_ads_verified'=>$skipAds,'skip_ads_required'=>self::skipAdTarget((int)$v['piece_count']),'hints_used'=>$a->hints_used,'shuffles_used'=>$a->shuffles_used,'full_image_uses'=>$a->full_images_used,'rating'=>$a->rating,'score'=>$a->score,'coins_awarded'=>$coins,'bonus_coins_claimed'=>$bonusClaimed,'rank_verified'=>(bool)$a->rank_verified,'ticket_expires_at'=>$a->ticket_expires_at,'wallet'=>$this->wallet->balance($uid)];
+        return ['id'=>$a->id,'level_id'=>$a->level_id,'revision_id'=>$a->revision_id,'state'=>($a->state==='playing'&&$elapsed>=$limitMs)?'timed_out':$a->state,'offline'=>(bool)$a->offline,'placed_piece_ids'=>Json::read($a->placed),'elapsed_ms'=>$elapsed,'remaining_ms'=>max(0,$limitMs-$elapsed),'time_limit_ms'=>$limitMs,'extra_time_ads'=>$extensionAds,'skip_ads_verified'=>$skipAds,'skip_ads_required'=>self::skipAdTarget((int)$v['piece_count']),'shuffle_ads_verified'=>$shuffleAds,'shuffle_free_available'=>(int)$a->shuffles_used===0,'shuffle_ads_available'=>max(0,$shuffleAds-(int)$a->shuffles_used+1),'hints_used'=>$a->hints_used,'shuffles_used'=>$a->shuffles_used,'full_image_uses'=>$a->full_images_used,'rating'=>$a->rating,'score'=>$a->score,'coins_awarded'=>$coins,'bonus_coins_claimed'=>$bonusClaimed,'rank_verified'=>(bool)$a->rank_verified,'ticket_expires_at'=>$a->ticket_expires_at,'wallet'=>$this->wallet->balance($uid)];
     }
     public function clock(int $uid,string $id,string $action): array {
         $a=$this->owned($uid,$id);if($a->offline||!in_array($a->state,['playing','paused','ad_playing'],true))Json::fail('invalid_attempt_state',409);
@@ -183,9 +185,22 @@ final class Game {
             Json::fail('hint_piece_must_be_selected_and_unplaced',422);
         if($type==='shuffle'){
             if($a->state!=='paused')Json::fail('shuffle_requires_pause',409);
-            $price=(int)collect(config('puzzlequest.rules.store.offers'))->firstWhere('id','shuffle_pack')['price_coins'];
-            $balance=$this->wallet->balance($uid);if($balance['shuffle_uses']>0)$this->wallet->change($uid,'shuffle:'.$operation,['shuffle_uses'=>-1]);elseif($buy)$this->wallet->change($uid,'shuffle-buy:'.$operation,['coins'=>-$price]);else Json::fail('shuffle_confirmation_required',409,['price_coins'=>$price]);
-            shuffle($remaining);DB::table('attempts')->where('id',$id)->increment('shuffles_used');return ['tray_order'=>$remaining,'wallet'=>$this->wallet->balance($uid)];
+            // The first user-triggered mix is free for this attempt. Each
+            // subsequent mix consumes a unique Google-signed rewarded grant.
+            // The attempt row is locked by owned() inside the transaction.
+            $used=(int)$a->shuffles_used;
+            $verified=DB::table('reward_requests')->where('attempt_id',$id)
+                ->where('user_id',$uid)->where('type','shuffle')
+                ->where('state','granted')->count();
+            if($used>0 && $verified<$used)Json::fail('shuffle_ad_required',409,[
+                'shuffles_used'=>$used,'shuffle_ads_verified'=>$verified]);
+            shuffle($remaining);
+            DB::table('attempts')->where('id',$id)->increment('shuffles_used');
+            return ['tray_order'=>$remaining,'shuffles_used'=>$used+1,
+                'shuffle_ads_verified'=>$verified,
+                'shuffle_free_available'=>false,
+                'shuffle_ads_available'=>max(0,$verified-$used),
+                'wallet'=>$this->wallet->balance($uid)];
         }
         if($type==='hint'){$this->wallet->change($uid,'hint:'.$operation,['hints'=>-1]);DB::table('attempts')->where('id',$id)->increment('hints_used');$piece=collect($v['manifest']['pieces'])->firstWhere('id',$pieceId);return ['piece_id'=>$piece['id'],'target_anchor'=>$piece['snap_anchor_px'],'wallet'=>$this->wallet->balance($uid)];}
         Json::fail('unsupported_assistance');
