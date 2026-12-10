@@ -134,7 +134,12 @@ final class Ads {
                 // The grant is marked first to make the count atomic.
                 DB::table('reward_requests')->where('id',$r->id)->update([
                     'state'=>'granted','provider_transaction_id'=>$query['transaction_id'],'updated_at'=>now()]);
-                $this->game->finishWithSkipAds($r->user_id,$r->attempt_id);
+                $attempt=DB::table('attempts')->where('id',$r->attempt_id)->first();
+                $snapshot=Json::read($attempt->snapshot);
+                $views=DB::table('reward_requests')->where('attempt_id',$r->attempt_id)
+                    ->where('type','skip_level')->where('state','granted')->count();
+                if($views>=Game::skipAdTarget((int)$snapshot['piece_count']))
+                    $this->game->finishWithSkipAds($r->user_id,$r->attempt_id);
                 return ['accepted'=>true];
             }elseif($r->type==='bonus_coins'){
                 $attempt=DB::table('attempts')->where('id',$r->attempt_id)->where('user_id',$r->user_id)->first();
