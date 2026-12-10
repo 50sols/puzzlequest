@@ -747,7 +747,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                   colors:[PQColors.background.withValues(alpha:.12),
                     PQColors.background.withValues(alpha:.83)]))),
                 Padding(
-                  padding:EdgeInsets.symmetric(horizontal:3*scale,vertical:2*scale),
+                  padding:EdgeInsets.symmetric(horizontal:3*scale),
                   child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
                     if(state.running)...[
                       SizedBox(width:22*scale,height:22*scale,
@@ -761,7 +761,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                       Icon(complete?Icons.check_circle_rounded
                         :unlocked?Icons.file_download_done_rounded
                         :Icons.cloud_download_rounded,
-                        color:PQColors.gold,size:24*scale),
+                        color:PQColors.gold,size:21*scale),
                       Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
                         textAlign:TextAlign.center,
                         style:TextStyle(fontSize:math.max(10,13*scale),
