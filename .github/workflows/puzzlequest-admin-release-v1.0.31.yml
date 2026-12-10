@@ -91,8 +91,8 @@ jobs:
                   assert m['version']=='1.0.31' and m['from_version']=='1.0.30'
                   assert m['git_sha']==os.environ['GITHUB_SHA']
                   assert m['deployment_layout']=='cpanel_fixed_subdomain_v1' and m['migrations']==[]
-                   assert m['dependencies']['composer']=='bundled_production_vendor'
-                   assert 'vendor/composer/installed.php' in m['files']
+                  assert m['dependencies']['composer']=='bundled_production_vendor'
+                  assert 'vendor/composer/installed.php' in m['files']
                   assert len(m['files'])>100
                   assert {'app/Services/Ads.php','app/Services/Game.php','app/Services/Wallet.php','app/Http/Controllers/GameController.php','config/puzzlequest.php'} <= set(m['files'])
                   for name,sha in m['files'].items():
@@ -180,7 +180,7 @@ jobs:
               assert m['migrations']==[] and len(m['files'])>100
               for file,digest in m['files'].items():
                   assert hashlib.sha256(z.read('payload/'+file)).hexdigest()==digest,file
-                  assert file.startswith(('app/','config/','resources/','routes/','database/migrations/','vendor/'))
+                  assert file.startswith(('app/','config/','resources/','routes/','database/migrations/','vendor/','composer.lock'))
                   assert all(not piece.startswith('.') for piece in file.split('/'))
               assert 'payload/app/Services/Ads.php' in z.namelist()
           with zipfile.ZipFile(setup) as z:

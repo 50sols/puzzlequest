@@ -76,7 +76,7 @@ jobs:
           assert spec['version']=='1.0.31'
           assert not spec['include_bundled_art']
           assert spec['include_production_vendor']
-          assert spec['files']==['app/Http/Controllers/GameController.php','app/Services/Ads.php','app/Services/Game.php','app/Services/Wallet.php','config/puzzlequest.php']
+          assert spec['files']==['app/Http/Controllers/GameController.php','app/Services/Ads.php','app/Services/Game.php','app/Services/Wallet.php','config/puzzlequest.php','composer.lock']
           assert spec['migrations']==[]
           assert not any(f.startswith(('storage/','.env')) for f in spec['files'])
           assert Path('VERSION').read_text().strip()=='1.0.31'
@@ -106,8 +106,8 @@ jobs:
                   assert m['from_version']=='1.0.30' and m['version']=='1.0.31'
                   assert m['git_sha']==env['GITHUB_SHA']
                   assert len(m['files'])>100 and m['migrations']==spec_migrations
-                   assert m['dependencies']['composer']=='bundled_production_vendor'
-                   assert 'vendor/composer/installed.php' in m['files']
+                  assert m['dependencies']['composer']=='bundled_production_vendor'
+                  assert 'vendor/composer/installed.php' in m['files']
                   for f,digest in m['files'].items():
                       assert hashlib.sha256(z.read('payload/'+f)).hexdigest()==digest
               subprocess.run(['sha256sum','-c','SHA256SUMS.txt'],cwd=d,check=True)

@@ -9,7 +9,8 @@
     "app/Services/Ads.php",
     "app/Services/Game.php",
     "app/Services/Wallet.php",
-    "config/puzzlequest.php"
+    "config/puzzlequest.php",
+    "composer.lock"
   ],
   "notes": "Bundled production vendor with patched Guzzle 8.6.5 and PSR-7 3.6.1; signed SSV gameplay extensions and skips; supports v1.0.30 only.",
   "supported_from_versions": [

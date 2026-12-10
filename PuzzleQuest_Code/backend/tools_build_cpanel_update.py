@@ -112,6 +112,10 @@ def build(output: Path, from_version: str | None = None) -> Path:
             if not artifact.is_file():
                 continue
             relative = artifact.relative_to(ROOT).as_posix()
+            # Hidden Composer metadata is not needed at runtime and the
+            # signed update verifier deliberately rejects dot-segment payloads.
+            if any(part.startswith(".") for part in PurePosixPath(relative).parts):
+                continue
             body = safe_file(relative).read_bytes()
             if len(body) > 20 * 1024 * 1024:
                 raise ValueError(f"Vendor file too large: {relative}")
