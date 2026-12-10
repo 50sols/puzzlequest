@@ -1,7 +1,10 @@
 name: PuzzleQuest | Play Store Signed AAB
 
-# Explicit manual publisher build; no push/PR or automatic Play upload.
+# Manual dispatch remains supported. One guarded main push builds v1.2.14/code22
+# as a signed, reviewable artifact ONLY; no automatic Google Play publishing.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -38,10 +41,17 @@ concurrency:
 
 jobs:
   signed-aab:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'build(puzzlequest): signed play aab v1.2.14 code22')) }}
     name: Exact-SHA QA and signed original-package AAB
     runs-on: ubuntu-latest
     timeout-minutes: 65
     environment: play-production
+    env:
+      PLAY_EXPECTED_SHA: ${{ github.event_name == 'push' && github.sha || inputs.expected_sha }}
+      PLAY_VERSION_NAME: ${{ github.event_name == 'push' && '1.2.14' || inputs.version_name }}
+      PLAY_VERSION_CODE: ${{ github.event_name == 'push' && '22' || inputs.version_code }}
+      PLAY_PUSH_CONFIGURED: ${{ github.event_name == 'push' && 'false' || inputs.enable_push }}
+      PLAY_LIVE_ADS: ${{ github.event_name == 'push' || inputs.enable_paid_ads }}
     defaults:
       run:
         working-directory: PuzzleQuest_Code/Game
@@ -53,9 +63,9 @@ jobs:
 
       - name: Guard source SHA and version
         env:
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
-          VERSION_NAME: ${{ inputs.version_name }}
-          VERSION_CODE: ${{ inputs.version_code }}
+          EXPECTED_SHA: ${{ env.PLAY_EXPECTED_SHA }}
+          VERSION_NAME: ${{ env.PLAY_VERSION_NAME }}
+          VERSION_CODE: ${{ env.PLAY_VERSION_CODE }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -105,7 +115,7 @@ jobs:
       - name: Restore optional Firebase configuration only on the ephemeral runner
         env:
           FIREBASE_JSON_BASE64: ${{ secrets.PUZZLEQUEST_GOOGLE_SERVICES_JSON_BASE64 }}
-          PUSH_CONFIGURED: ${{ inputs.enable_push }}
+          PUSH_CONFIGURED: ${{ env.PLAY_PUSH_CONFIGURED }}
         run: |
           set -euo pipefail
           if [ "$PUSH_CONFIGURED" = true ] && [ -z "$FIREBASE_JSON_BASE64" ]; then
@@ -120,7 +130,7 @@ jobs:
 
       - name: Verify code and production Firebase
         env:
-          PUSH_CONFIGURED: ${{ inputs.enable_push }}
+          PUSH_CONFIGURED: ${{ env.PLAY_PUSH_CONFIGURED }}
         run: |
           set -euo pipefail
           python3 tool/check_source_integrity.py
@@ -201,10 +211,10 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          VERSION_NAME: ${{ inputs.version_name }}
-          VERSION_CODE: ${{ inputs.version_code }}
-          PUSH_CONFIGURED: ${{ inputs.enable_push }}
-          LIVE_ADS: ${{ inputs.enable_paid_ads }}
+          VERSION_NAME: ${{ env.PLAY_VERSION_NAME }}
+          VERSION_CODE: ${{ env.PLAY_VERSION_CODE }}
+          PUSH_CONFIGURED: ${{ env.PLAY_PUSH_CONFIGURED }}
+          LIVE_ADS: ${{ env.PLAY_LIVE_ADS }}
         run: |
           set -euo pipefail
           echo "playStoreRelease=true" >> android/gradle.properties
@@ -218,10 +228,10 @@ jobs:
         env:
           META_APP_ID: ${{ secrets.META_APP_ID }}
           META_CLIENT_TOKEN: ${{ secrets.META_CLIENT_TOKEN }}
-          VERSION_NAME: ${{ inputs.version_name }}
-          VERSION_CODE: ${{ inputs.version_code }}
-          PUSH_CONFIGURED: ${{ inputs.enable_push }}
-          LIVE_ADS: ${{ inputs.enable_paid_ads }}
+          VERSION_NAME: ${{ env.PLAY_VERSION_NAME }}
+          VERSION_CODE: ${{ env.PLAY_VERSION_CODE }}
+          PUSH_CONFIGURED: ${{ env.PLAY_PUSH_CONFIGURED }}
+          LIVE_ADS: ${{ env.PLAY_LIVE_ADS }}
         run: |
           set -euo pipefail
           BUNDLE="build/app/outputs/bundle/release/app-release.aab"
