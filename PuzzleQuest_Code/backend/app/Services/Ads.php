@@ -14,7 +14,7 @@ final class Ads {
         },3);
     }
     public function request(int $uid,string $attempt,string $type,string $platform='android'): array {
-        if(!in_array($type,['hint','full_image','bonus_coins','offline_download','extra_time','skip_level'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);if(!$settings['production_live'])Json::fail('paid_ads_not_approved',503);$configured=$this->adConfig->unit($platform,'rewarded');if(!$configured)Json::fail('admob_not_configured',503);$units=[$configured];
+        if(!in_array($type,['hint','full_image','bonus_coins','offline_download','extra_time','skip_level','shuffle'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);if(!$settings['production_live'])Json::fail('paid_ads_not_approved',503);$configured=$this->adConfig->unit($platform,'rewarded');if(!$configured)Json::fail('admob_not_configured',503);$units=[$configured];
         if($type==='offline_download'){
             $challenge=DB::table('offline_download_challenges')->where('id',$attempt)
                 ->where('user_id',$uid)->first();
@@ -28,6 +28,17 @@ final class Ads {
         }else{
             $a=$this->game->owned($uid,$attempt);
             if($a->offline||($type==='bonus_coins'?$a->state!=='completed':!in_array($a->state,['playing','paused'],true)))Json::fail('attempt_not_eligible',409);
+            if($type==='shuffle'){
+                $used=(int)$a->shuffles_used;
+                $verified=DB::table('reward_requests')->where('attempt_id',$attempt)
+                    ->where('user_id',$uid)->where('type','shuffle')
+                    ->where('state','granted')->count();
+                if($used===0)Json::fail('shuffle_free_first',409);
+                if($verified>=$used)Json::fail('shuffle_credit_available',409);
+                $snapshot=Json::read($a->snapshot);
+                if($this->game->elapsed($a)>=$this->game->effectiveLimitMs($a,$snapshot))
+                    Json::fail('attempt_timed_out',409);
+            }
             if($type==='skip_level'){
                 $snapshot=Json::read($a->snapshot);
                 $count=DB::table('reward_requests')->where('attempt_id',$attempt)
@@ -49,7 +60,7 @@ final class Ads {
         // preventing concurrent duplicate requests across devices.
         // Every deliberately watched hint/offline/extra-time/skip ad has its OWN signed ID.
         // Reusing an old request would prevent counting a new real impression.
-        $pending=in_array($type,['hint','offline_download','extra_time','skip_level'],true)?null:
+        $pending=in_array($type,['hint','offline_download','extra_time','skip_level','shuffle'],true)?null:
             DB::table('reward_requests')->where('user_id',$uid)
             ->where('attempt_id',$attempt)->where('type',$type)
             ->where('state','pending')->where('expires_at','>',now())
@@ -129,6 +140,9 @@ final class Ads {
             }elseif($r->type==='extra_time'){
                 // The verified request itself is the durable +30s entitlement.
                 // No local timer callback can extend the server clock.
+            }elseif($r->type==='shuffle'){
+                // One distinct Google-signed credit. Game::assist consumes
+                // credits in order, never granting from SDK or app state.
             }elseif($r->type==='skip_level'){
                 // Finish only after the FINAL independently signed AdMob SSV.
                 // The grant is marked first to make the count atomic.
