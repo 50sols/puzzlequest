@@ -18,3 +18,8 @@
 5. If installation fails, leave maintenance enabled and use the verified pre-update recovery backup. Never assume database migrations are reversible.
 
 The Setup ZIP is for fresh sites, not an installed live site. GitHub CI validates ZIP integrity but **does not prove** a real production deployment or device ad verification.
+
+## Two upstream advisory range false positives
+Composer's live security feed currently advertises `PKSA-4hy6-m98j-dz9f` and `PKSA-8qx3-n5y5-vvnd` using a malformed `|` OR range which mistakenly flags Laravel 13.46.0. The authoritative vendor notices say these are patched in Laravel >=13.27.0 and Laravel >=12.1.1 respectively (the latter does not affect Laravel 13). The exact two IDs are documented in `composer.json` as scoped exceptions. All other advisories remain blocking, and CI enforces the pinned Laravel >=13.46.0 version. Vendor advisories:
+- https://github.com/laravel/framework/security/advisories/GHSA-5wcm-3v2w-8362
+- https://github.com/laravel/framework/security/advisories/GHSA-78fx-h6xr-vch4
