@@ -14,7 +14,7 @@ final class Ads {
         },3);
     }
     public function request(int $uid,string $attempt,string $type,string $platform='android'): array {
-        if(!in_array($type,['hint','full_image','bonus_coins','offline_download'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);if(!$settings['production_live'])Json::fail('paid_ads_not_approved',503);$configured=$this->adConfig->unit($platform,'rewarded');if(!$configured)Json::fail('admob_not_configured',503);$units=[$configured];
+        if(!in_array($type,['hint','full_image','bonus_coins','offline_download','extra_time','skip_level'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);if(!$settings['production_live'])Json::fail('paid_ads_not_approved',503);$configured=$this->adConfig->unit($platform,'rewarded');if(!$configured)Json::fail('admob_not_configured',503);$units=[$configured];
         if($type==='offline_download'){
             $challenge=DB::table('offline_download_challenges')->where('id',$attempt)
                 ->where('user_id',$uid)->first();
@@ -28,6 +28,13 @@ final class Ads {
         }else{
             $a=$this->game->owned($uid,$attempt);
             if($a->offline||($type==='bonus_coins'?$a->state!=='completed':!in_array($a->state,['playing','paused'],true)))Json::fail('attempt_not_eligible',409);
+            if($type==='skip_level'){
+                $snapshot=Json::read($a->snapshot);
+                $count=DB::table('reward_requests')->where('attempt_id',$attempt)
+                    ->where('type','skip_level')->where('state','granted')->count();
+                if($count>=Game::skipAdTarget((int)$snapshot['piece_count']))
+                    Json::fail('skip_already_completed',409);
+            }
         }
         if($type==='bonus_coins'){
             $original=DB::table('ledger')->where('user_id',$uid)->where('reference','first:'.$a->level_id)->first();
@@ -119,6 +126,16 @@ final class Ads {
                         ->update(['progress'=>$progress,
                             'state'=>$progress===35?'ready':'collecting','updated_at'=>now()]);
                 }
+            }elseif($r->type==='extra_time'){
+                // The verified request itself is the durable +30s entitlement.
+                // No local timer callback can extend the server clock.
+            }elseif($r->type==='skip_level'){
+                // Finish only after the FINAL independently signed AdMob SSV.
+                // The grant is marked first to make the count atomic.
+                DB::table('reward_requests')->where('id',$r->id)->update([
+                    'state'=>'granted','provider_transaction_id'=>$query['transaction_id'],'updated_at'=>now()]);
+                $this->game->finishWithSkipAds($r->user_id,$r->attempt_id);
+                return ['accepted'=>true];
             }elseif($r->type==='bonus_coins'){
                 $attempt=DB::table('attempts')->where('id',$r->attempt_id)->where('user_id',$r->user_id)->first();
                 $first=$attempt?DB::table('ledger')->where('user_id',$r->user_id)->where('reference','first:'.$attempt->level_id)->first():null;
