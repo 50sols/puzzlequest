@@ -73,6 +73,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   final Stopwatch _stopwatch=Stopwatch();
   Timer? _ticker;
   String? _selected,_hintPieceId;
+  int _extraTimeAds=0,_skipAdsVerified=0;
+  bool _expiredPromptOpen=false,_rewardActionBusy=false;
+  String? _inlinePreviewEntitlement;
+  int _inlinePreviewMs=0;
+  bool _practiceImageVisible=false;
+  String _adLoadingMessage='جارٍ تجهيز الإعلان…';
   Color? _boardFlash;
   Timer? _boardFlashTimer;
   List<String> _trayOrder=[];
@@ -112,7 +118,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     super.dispose();
   }
   int get _activeMs=>_elapsed+_stopwatch.elapsedMilliseconds;
-  int get _remaining=>math.max(0,widget.level.limit*1000-_activeMs);
+  int get _remaining=>math.max(0,
+    (PuzzleGameplayPolicy.durationSeconds(widget.level.pieceCount)+30*_extraTimeAds)*1000-_activeMs);
+  int get _skipTarget=>PuzzleGameplayPolicy.skipAdsRequired(widget.level.pieceCount);
   bool get _terminal=>_finished||_remaining<=0||_localComplete;
   List<PuzzlePieceSpec> get _remainingPieces {
     final list=_manifest?.pieces.where((p)=>!(_journal?.placed.contains(p.id)??false)).toList()??[];
@@ -225,6 +233,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           manifest.pieces.map((piece)=>piece.id).toList(),id);
         if(!widget.practice)widget.session.registerGameplayAttempt(id);
         _loading=false;_loadProgress=1;_elapsed=math.max(number(activeAttempt['elapsed_ms']),journal.elapsedMs);
+        _extraTimeAds=number(activeAttempt['extra_time_ads']);
+        _skipAdsVerified=number(activeAttempt['skip_ads_verified']);
         _offlineTicket=activeAttempt['offline']==true;
         _practice=widget.practice;
         _pendingSave=journal.events.isNotEmpty && activeAttempt['offline']!=true && !_practice;
@@ -244,7 +254,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       unawaited(_restorePreviewIfNeeded());
       _ticker=Timer.periodic(const Duration(milliseconds:300),(_){
         if(!mounted||_paused||_finished||_localComplete)return;
-        if(_remaining==0){_fail();}else {setState((){});}
+        if(_remaining==0){unawaited(_expireTime());}else {setState((){});}
       });
     }catch(e){if(mounted)setState((){_loading=false;_error='$e';});}
   }
@@ -302,6 +312,140 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     } catch (_) {
       // Keep the entitlement until its server-confirmed status is known.
     } finally {_restoringPreview=false;}
+  }
+  Future<void> _expireTime() async {
+    if(_finished||_paused||_expiredPromptOpen||!mounted)return;
+    _expiredPromptOpen=true;
+    await _pause(fromLifecycle:true);
+    if(!mounted){_expiredPromptOpen=false;return;}
+    final choice=await showDialog<String>(context:context,barrierDismissible:false,
+      builder:(ctx)=>PuzzleDialog(
+        title:Text(widget.session.tr('انتهى الوقت','Time is up')),
+        content:Text(widget.session.tr(
+          'تقدر تكمل اللعب بـ30 ثانية إضافية مقابل إعلان مكافأة، أو تجمع إعلانات لتخطي المرحلة. كل مشاهدة تحتاج تأكيد Google.',
+          'Watch a rewarded ad for 30 extra seconds, or earn a stage skip through verified ads.')),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(ctx,'exit'),
+            child:Text(widget.session.tr('الخروج','Exit'))),
+          TextButton(onPressed:()=>Navigator.pop(ctx,'skip'),
+            child:Text(widget.session.tr('تخطي بإعلانات ($_skipAdsVerified/$_skipTarget)',
+              'Skip with ads ($_skipAdsVerified/$_skipTarget)'))),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,'extend'),
+            child:Text(widget.session.tr('إعلان = +30 ثانية','Watch ad +30s'))),
+        ]));
+    _expiredPromptOpen=false;
+    if(!mounted)return;
+    if(choice=='extend')await _watchExtraTime();
+    else if(choice=='skip')await _showSkipStageChoice();
+    else widget.onExit();
+  }
+
+  Future<Map<String,dynamic>?> _verifiedReward(String kind) async {
+    if(_attemptId==null||_watchingAd||!mounted||_practice||_offlineTicket)return null;
+    setState((){
+      _watchingAd=true;
+      _adLoadingMessage=widget.session.tr('جارٍ تجهيز إعلان المكافأة…',
+        'Preparing rewarded ad…');
+    });
+    try{
+      final ads=RewardedAdsService(widget.session);
+      final reward=await ads.showRewarded(attemptId:_attemptId!,kind:kind);
+      if(reward['test_ad']==true||reward['ad_not_completed']==true){
+        _showError(widget.session.tr('الإعلان غير معتمد، ولم تُحتسب مشاهدة.',
+          'Ad not verified. No view was counted.'));
+        return null;
+      }
+      if(reward['confirmed']==true)return reward;
+      if(reward['verification_pending']==true){
+        if(mounted)setState(()=>_adLoadingMessage=widget.session.tr(
+          'بانتظار تأكيد Google للمكافأة…','Waiting for Google reward verification…'));
+        final result=await ads.waitForGrant(attemptId:_attemptId!,kind:kind,
+          requestId:'${reward['reward_request_id']}',
+          isActive:()=>mounted && _attemptId!=null && !_finished);
+        if(result['confirmed']==true)return result;
+      }
+      _showError(widget.session.tr(
+        'تأكيد الإعلان لم يصل بعد. لن تُضاف المكافأة حتى يتحقق السيرفر.',
+        'Ad confirmation is pending. No reward until server verification.'));
+      return null;
+    }catch(e){_showError(e);return null;}
+    finally{if(mounted)setState(()=>_watchingAd=false);}
+  }
+
+  Future<void> _refreshAdAttempt() async {
+    if(_attemptId==null||!mounted)return;
+    final result=await widget.session.api.get('attempts/$_attemptId');
+    if(!mounted)return;
+    if(result['state']=='completed'){
+      _finished=true;_stopwatch.stop();widget.onCompleted(result);return;
+    }
+    _stopwatch.stop();
+    setState((){
+      _extraTimeAds=number(result['extra_time_ads']);
+      _skipAdsVerified=number(result['skip_ads_verified']);
+      _elapsed=number(result['elapsed_ms']);
+    });
+    _stopwatch.reset();
+  }
+  Future<void> _watchExtraTime() async {
+    if(_rewardActionBusy||_finished||_practice||_offlineTicket)return;
+    _rewardActionBusy=true;
+    try{
+      if(!_paused)await _pause(fromLifecycle:true);
+      final earned=await _verifiedReward('extra_time');
+      if(earned==null)return;
+      await _refreshAdAttempt();
+      if(mounted&&!_finished&&_remaining>0) {
+        await _resume();
+        _showSuccess(widget.session.tr('تمت إضافة 30 ثانية.',
+          '30 seconds added successfully.'));
+      }
+    }catch(e){_showError(e);}
+    finally{_rewardActionBusy=false;}
+  }
+  Future<void> _showSkipStageChoice() async {
+    if(_finished||_rewardActionBusy||!mounted||_practice||_offlineTicket)return;
+    if(!_paused)await _pause(fromLifecycle:true);
+    await _refreshAdAttempt();
+    if(!mounted||_finished)return;
+    final accepted=await showDialog<bool>(context:context,builder:(ctx)=>PuzzleDialog(
+      title:Text(widget.session.tr('تخطي المرحلة بإعلانات','Skip level with ads')),
+      content:Text(widget.session.tr(
+        'تم اعتماد $_skipAdsVerified من $_skipTarget إعلان. شاهد إعلانًا واحدًا في كل مرة؛ لن يتم تخطي المرحلة إلا بعد اكتمال العدد بتأكيد Google.',
+        '$_skipAdsVerified of $_skipTarget ads verified. Watch one at a time; the stage is skipped only after Google verifies all views.')),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx,false),
+          child:Text(widget.session.tr('رجوع','Back'))),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),
+          child:Text(widget.session.tr('شاهد إعلان (+1)','Watch one ad (+1)'))),
+      ]));
+    if(accepted!=true||!mounted)return;
+    _rewardActionBusy=true;
+    try{
+      final earned=await _verifiedReward('skip_level');
+      if(earned==null)return;
+      await _refreshAdAttempt();
+      if(mounted&&!_finished)_showSuccess(widget.session.tr(
+        'إعلانات التخطي المعتمدة: $_skipAdsVerified/$_skipTarget',
+        'Verified skip ads: $_skipAdsVerified/$_skipTarget'));
+    }catch(e){_showError(e);}
+    finally{_rewardActionBusy=false;}
+  }
+  Future<void> _shuffleFromTray() async {
+    if(_paused||_finished||_terminal)return;
+    await _pause(fromLifecycle:true);
+    try{await _shuffle();}
+    finally{if(mounted&&!_finished&&_remaining>0)await _resume();}
+  }
+  void _showSuccess(String message){
+    if(!mounted)return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      backgroundColor:const Color(0xFF187A38),
+      content:Row(children:[
+        const Icon(Icons.check_circle_rounded,color:Colors.white),
+        const SizedBox(width:8),
+        Expanded(child:Text(message,style:const TextStyle(color:Colors.white))),
+      ])));
   }
   Future<void> _fail() async {
     if(_finished)return;
@@ -482,6 +626,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     setState((){
       _loading=true;_loadProgress=0;_loadStage='Preparing puzzle';_error=null;_board=null;_journal=null;_attemptId=null;
       _master=null;_manifest=null;_pieceImages={};_guideContours={};_selected=null;_hintPieceId=null;
+    _extraTimeAds=0;_skipAdsVerified=0;_inlinePreviewEntitlement=null;_practiceImageVisible=false;
       _boardFlashTimer?.cancel();_boardFlash=null;
       _trayOrder=[];_elapsed=0;
       _finished=false;_paused=false;_exiting=false;_localComplete=false;_syncPending=false;_pendingSave=false;
@@ -563,7 +708,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           'Google did not confirm completion. You can retry.'));
       }else if(answer['confirmed']==true){
         if(mounted)setState((){});
-        _showError(widget.session.tr(
+        _showSuccess(widget.session.tr(
           'تم إضافة تلميح واحد لرصيدك. اختَر استخدامه متى تحب.',
           'One hint added to your balance. Choose when to use it.'));
       }
@@ -582,7 +727,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(!mounted || _attemptId!=attemptId)return;
     if(result['confirmed']==true && widget.session.hints>0){
       setState((){});
-      _showError(widget.session.tr(
+      _showSuccess(widget.session.tr(
         'التلميح الجديد اتضاف لرصيدك. اضغط زر التلميح لاستخدامه.',
         'New hint credited. Tap Hint when you want to spend it.'));
     }
@@ -719,19 +864,18 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   }
   Future<void> _preview(int remainingMs,String entitlementId) async {
     if(_master==null||!mounted||_attemptId==null)return;
-    await showDialog<void>(context:context,barrierDismissible:false,builder:(ctx)=>TimedPreview(
-      session:widget.session,attemptId:_attemptId!,entitlementId:entitlementId,
-      image:_master!,remainingMs:remainingMs,
-    ));
+    setState((){
+      _practiceImageVisible=false;
+      _inlinePreviewEntitlement=entitlementId;
+      _inlinePreviewMs=remainingMs;
+    });
   }
   Future<void> _showPracticeImage() async {
     if(!mounted || _master==null)return;
-    await showDialog<void>(context:context,builder:(ctx)=>PuzzleDialog(
-      title:Text(widget.session.tr('الصورة الأصلية','Original Picture')),
-      content:Image.memory(_master!,width:270,height:270,fit:BoxFit.contain),
-      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),
-        child:Text(widget.session.tr('إغلاق','Close')))],
-    ));
+    setState((){
+      _inlinePreviewEntitlement=null;
+      _practiceImageVisible=true;
+    });
   }
   void _showError(Object error) {
     if (!mounted) return;
@@ -796,7 +940,13 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold))),
         Semantics(label: s.tr('القطع المثبتة', 'Placed pieces'),
           child: Text('${_journal!.placed.length}/${manifest.pieces.length}')),
-        const SizedBox(width: 10),
+        const SizedBox(width: 6),
+        if(!_practice&&!_offlineTicket)IconButton(
+          key:const ValueKey('rewarded-extra-time'),
+          visualDensity:VisualDensity.compact,
+          tooltip:s.tr('شاهد إعلانًا لإضافة 30 ثانية','Watch ad for 30 seconds'),
+          onPressed:_rewardActionBusy||_watchingAd||_finished?null:_watchExtraTime,
+          icon:const Icon(Icons.add_alarm_rounded,color:Color(0xFF70EC8A),size:23)),
         PQHUDTimer(remaining: Duration(milliseconds: _remaining),
           state: _remaining == 0 ? PQTimerState.expired
             : _lifecyclePaused ? PQTimerState.background
@@ -833,6 +983,23 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
                      contours:_guideContours),
                   child:const SizedBox.expand())),
                 GameWidget(game:board),
+                if(_inlinePreviewEntitlement!=null && _master!=null)
+                  Positioned.fill(child:TimedPreview(
+                    key:ValueKey(_inlinePreviewEntitlement),
+                    inline:true,session:s,attemptId:_attemptId!,
+                    entitlementId:_inlinePreviewEntitlement!,
+                    image:_master!,remainingMs:_inlinePreviewMs,
+                    onClosed:(){if(mounted)setState(()=>_inlinePreviewEntitlement=null);},
+                  )),
+                if(_practiceImageVisible && _master!=null)
+                  Positioned.fill(child:ColoredBox(color:PQColors.surface,
+                    child:Column(children:[
+                      Expanded(child:Image.memory(_master!,fit:BoxFit.contain)),
+                      FilledButton.icon(
+                        onPressed:()=>setState(()=>_practiceImageVisible=false),
+                        icon:const Icon(Icons.close_rounded),
+                        label:Text(s.tr('إغلاق المعاينة','Close preview'))),
+                    ]))),
                 if(_boardFlash!=null)
                   Positioned.fill(child:IgnorePointer(child:AnimatedContainer(
                     key:const ValueKey('puzzle-board-result-flash'),
@@ -914,12 +1081,29 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         IconButton(tooltip: s.tr('القطع التالية', 'Next pieces'),
           onPressed: () => _moveTray(1), icon: const Icon(Icons.chevron_right_rounded, size: 32)),
       ]))),
+      Padding(padding:const EdgeInsets.symmetric(horizontal:16),
+        child:Row(mainAxisAlignment:MainAxisAlignment.end,children:[
+          TextButton.icon(
+            key:const ValueKey('shuffle-under-tray-arrows'),
+            onPressed:_paused||_terminal||_watchingAd?null:_shuffleFromTray,
+            icon:const Icon(Icons.shuffle_rounded,size:18),
+            label:Text(s.tr('خلط القطع','Shuffle')),
+          ),
+        ])),
       if(_pendingSave && !_offlineTicket)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
         label:widget.session.tr('إعادة محاولة حفظ القطع','Retry Piece Sync'),onPressed:_retryPendingSave)),
       if(_syncPending)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
         label:widget.session.tr('إعادة محاولة مزامنة النتيجة','Retry Result Sync'),onPressed:retryCompletion)),
-      const SizedBox(height:10),
-      Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 12), child: Row(children: [
+      if(!_practice&&!_offlineTicket)Padding(
+        padding:const EdgeInsets.symmetric(horizontal:12),
+        child:TextButton.icon(
+          key:const ValueKey('rewarded-skip-stage'),
+          onPressed:_watchingAd||_rewardActionBusy||_finished?null:_showSkipStageChoice,
+          icon:const Icon(Icons.ondemand_video_rounded,color:Color(0xFF81EDA3),size:18),
+          label:Text(s.tr('تخطي بإعلانات $_skipAdsVerified/$_skipTarget',
+            'Skip with ads $_skipAdsVerified/$_skipTarget')),
+        )),
+      Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 6), child: Row(children: [
         Expanded(child: _gameTool(s.tr('تلميح', 'Hint'), 'art/rewards/hint_bulb.png',
           _practice?()=>_showError(widget.session.tr('التلميحات تتطلب اتصالًا','Hints require an online connection')):_hint, badge: s.hints)),
         const SizedBox(width: 8),
@@ -935,8 +1119,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           const CircularProgressIndicator(),
           const SizedBox(height:16),
           Padding(padding:const EdgeInsets.symmetric(horizontal:24),
-            child:Text(s.tr('جارٍ عرض الإعلان والتحقق من المكافأة…',
-              'Showing ad and verifying reward…'),
+            child:Text(_adLoadingMessage,
               textAlign:TextAlign.center,
               style:const TextStyle(color:Colors.white))),
         ])),
