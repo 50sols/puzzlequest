@@ -75,6 +75,7 @@ jobs:
           assert spec['from_version']=='1.0.30'
           assert spec['version']=='1.0.31'
           assert not spec['include_bundled_art']
+          assert spec['include_production_vendor']
           assert spec['files']==['app/Http/Controllers/GameController.php','app/Services/Ads.php','app/Services/Game.php','app/Services/Wallet.php','config/puzzlequest.php']
           assert spec['migrations']==[]
           assert not any(f.startswith(('storage/','.env')) for f in spec['files'])
@@ -84,6 +85,7 @@ jobs:
 
       - name: Validate signed Update ZIP format using ephemeral key
         run: |
+          composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
           python3 -m pip install --disable-pip-version-check pynacl==1.5.0
           python3 - <<'PY'
           import base64,hashlib,json,os,pathlib,subprocess,sys,tempfile,zipfile
@@ -103,7 +105,9 @@ jobs:
                   m=json.loads(payload)
                   assert m['from_version']=='1.0.30' and m['version']=='1.0.31'
                   assert m['git_sha']==env['GITHUB_SHA']
-                  assert len(m['files'])==5 and m['migrations']==spec_migrations
+                  assert len(m['files'])>100 and m['migrations']==spec_migrations
+                   assert m['dependencies']['composer']=='bundled_production_vendor'
+                   assert 'vendor/composer/installed.php' in m['files']
                   for f,digest in m['files'].items():
                       assert hashlib.sha256(z.read('payload/'+f)).hexdigest()==digest
               subprocess.run(['sha256sum','-c','SHA256SUMS.txt'],cwd=d,check=True)

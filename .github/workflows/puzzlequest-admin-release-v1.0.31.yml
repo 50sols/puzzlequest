@@ -67,6 +67,9 @@ jobs:
       - name: Laravel regression suite
         run: php artisan test
 
+      - name: Prepare production vendor for signed-package validation
+        run: composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
+
       - name: Generate and test throwaway-key signed ZIP (never published)
         run: |
           python3 -m pip install --disable-pip-version-check pynacl==1.5.0
@@ -88,7 +91,9 @@ jobs:
                   assert m['version']=='1.0.31' and m['from_version']=='1.0.30'
                   assert m['git_sha']==os.environ['GITHUB_SHA']
                   assert m['deployment_layout']=='cpanel_fixed_subdomain_v1' and m['migrations']==[]
-                  assert len(m['files'])==5
+                   assert m['dependencies']['composer']=='bundled_production_vendor'
+                   assert 'vendor/composer/installed.php' in m['files']
+                  assert len(m['files'])>100
                   assert {'app/Services/Ads.php','app/Services/Game.php','app/Services/Wallet.php','app/Http/Controllers/GameController.php','config/puzzlequest.php'} <= set(m['files'])
                   for name,sha in m['files'].items():
                       assert hashlib.sha256(z.read('payload/'+name)).hexdigest()==sha
@@ -172,10 +177,10 @@ jobs:
               m=json.loads(body)
               assert m['git_sha']==os.environ['GITHUB_SHA']
               assert m['from_version']=='1.0.30' and m['version']=='1.0.31'
-              assert m['migrations']==[] and len(m['files'])==5
+              assert m['migrations']==[] and len(m['files'])>100
               for file,digest in m['files'].items():
                   assert hashlib.sha256(z.read('payload/'+file)).hexdigest()==digest,file
-                  assert file.startswith(('app/','config/','resources/','routes/','database/migrations/'))
+                  assert file.startswith(('app/','config/','resources/','routes/','database/migrations/','vendor/'))
                   assert all(not piece.startswith('.') for piece in file.split('/'))
               assert 'payload/app/Services/Ads.php' in z.namelist()
           with zipfile.ZipFile(setup) as z:

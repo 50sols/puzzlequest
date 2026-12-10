@@ -100,6 +100,24 @@ def build(output: Path, from_version: str | None = None) -> Path:
         names["payload/" + name] = content
         checksums[name] = hashlib.sha256(content).hexdigest()
 
+    # Lockfile security updates must ship production vendor along with PHP.
+    # Never rely on Composer/SSH on a shared-hosting production deployment.
+    if spec.get("include_production_vendor", False):
+        vendor_dir = ROOT / "vendor"
+        if not (vendor_dir / "composer" / "installed.php").is_file():
+            raise ValueError("Production vendor not installed; run Composer during CI build")
+        for artifact in sorted(vendor_dir.rglob("*")):
+            if artifact.is_symlink():
+                raise ValueError(f"Vendor symlink cannot be shipped: {artifact}")
+            if not artifact.is_file():
+                continue
+            relative = artifact.relative_to(ROOT).as_posix()
+            body = safe_file(relative).read_bytes()
+            if len(body) > 20 * 1024 * 1024:
+                raise ValueError(f"Vendor file too large: {relative}")
+            names["payload/" + relative] = body
+            checksums[relative] = hashlib.sha256(body).hexdigest()
+
     # Source images are tracked via Git LFS only under Game/assets. Build
     # signed public payloads from the same checked-out commit, without copying
     # 349 binary duplicates into the repository.
@@ -132,7 +150,7 @@ def build(output: Path, from_version: str | None = None) -> Path:
         "min_supported_version": old,
         "php_min": spec["php_min"],
         "git_sha": git_sha,
-        "dependencies": {"composer": "unchanged", "frontend_assets": "updated" if include_bundled_art else "unchanged",
+        "dependencies": {"composer": "bundled_production_vendor" if spec.get("include_production_vendor", False) else "unchanged", "frontend_assets": "updated" if include_bundled_art else "unchanged",
                          "flutter_bundled_art": max(0, len(art_files)-1)},
         "migrations": spec.get("migrations", []),
         "release_notes": notes,
