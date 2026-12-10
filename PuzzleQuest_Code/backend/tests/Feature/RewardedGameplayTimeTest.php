@@ -139,6 +139,97 @@ final class RewardedGameplayTimeTest extends TestCase {
         }
     }
 
+
+    public function test_first_shuffle_is_free_and_later_shuffles_consume_distinct_signed_ads(): void {
+        $guest=app(Identity::class)->guest([
+            'device_name'=>'Shuffle SSV QA','platform'=>'android',
+            'device_id'=>(string)Str::uuid(),
+        ]);
+        $uid=$guest['player']['id'];
+        $headers=fn()=>[
+            'Authorization'=>'Bearer '.$guest['access_token'],
+            'Idempotency-Key'=>(string)Str::uuid(),
+        ];
+        $attempt=$this->postJson('/api/v1/attempts',[
+            'level_id'=>'green_valley_house_001',
+        ],$headers())->assertCreated()->assertJsonPath('shuffle_free_available',true)->json();
+        $id=$attempt['id'];
+        $coins=$attempt['wallet']['coins'];
+
+        // Unnecessary ad must be rejected before the free attempt-level shuffle.
+        $this->postJson('/api/v1/ads/requests',[
+            'attempt_id'=>$id,'type'=>'shuffle','platform'=>'android',
+        ],$headers())->assertStatus(409)->assertJsonPath('error','shuffle_free_first');
+        $this->postJson("/api/v1/attempts/$id/clock",[
+            'action'=>'pause',
+        ],$headers())->assertOk();
+        $first=$this->postJson("/api/v1/attempts/$id/assistance",[
+            'type'=>'shuffle',
+        ],$headers())->assertOk()->assertJsonPath('shuffles_used',1)
+          ->assertJsonPath('shuffle_ads_verified',0)->json();
+        $this->assertSame($coins,$first['wallet']['coins']);
+        $this->postJson("/api/v1/attempts/$id/assistance",[
+            'type'=>'shuffle',
+        ],$headers())->assertStatus(409)
+          ->assertJsonPath('error','shuffle_ad_required');
+
+        $key=openssl_pkey_new([
+            'config'=>__DIR__.'/../Fixtures/openssl.cnf',
+            'private_key_type'=>OPENSSL_KEYTYPE_EC,'curve_name'=>'prime256v1',
+        ]);
+        $this->assertNotFalse($key);
+        Cache::put('admob:ssv:keys',[[
+            'keyId'=>19,'pem'=>openssl_pkey_get_details($key)['key'],
+        ]],3600);
+        $sign=function(array $reward,string $transaction)use($uid,$key): string {
+            $query=http_build_query([
+                'ad_network'=>'1','ad_unit'=>$reward['ad_unit'],
+                'custom_data'=>$reward['reward_request_id'],
+                'reward_amount'=>'1','reward_item'=>'shuffle',
+                'timestamp'=>(string)(now()->timestamp*1000),
+                'transaction_id'=>$transaction,'user_id'=>(string)$uid,
+            ],'','&',PHP_QUERY_RFC3986);
+            openssl_sign($query,$signature,$key,OPENSSL_ALGO_SHA256);
+            return '/api/v1/ads/ssv?'.$query.'&signature='.
+                rtrim(strtr(base64_encode($signature),'+/','-_'),'=').'&key_id=19';
+        };
+        $one=$this->postJson('/api/v1/ads/requests',[
+            'attempt_id'=>$id,'type'=>'shuffle','platform'=>'android',
+        ],$headers())->assertCreated()->json();
+        $twoPending=$this->postJson('/api/v1/ads/requests',[
+            'attempt_id'=>$id,'type'=>'shuffle','platform'=>'android',
+        ],$headers())->assertCreated()->json();
+        $this->assertNotSame($one['reward_request_id'],$twoPending['reward_request_id']);
+        $this->getJson($sign($one,'shuffle-signed-001'))->assertOk();
+        $this->getJson("/api/v1/attempts/$id",$headers())
+            ->assertJsonPath('shuffle_ads_verified',1)
+            ->assertJsonPath('shuffle_ads_available',1);
+        $this->postJson('/api/v1/ads/requests',[
+            'attempt_id'=>$id,'type'=>'shuffle','platform'=>'android',
+        ],$headers())->assertStatus(409)
+          ->assertJsonPath('error','shuffle_credit_available');
+        $second=$this->postJson("/api/v1/attempts/$id/assistance",[
+            'type'=>'shuffle',
+        ],$headers())->assertOk()->assertJsonPath('shuffles_used',2)
+          ->assertJsonPath('shuffle_ads_available',0)->json();
+        $this->assertSame($coins,$second['wallet']['coins']);
+        $this->postJson("/api/v1/attempts/$id/assistance",[
+            'type'=>'shuffle',
+        ],$headers())->assertStatus(409)
+          ->assertJsonPath('error','shuffle_ad_required');
+
+        // The second independently signed ad can be redeemed exactly once.
+        $this->getJson($sign($twoPending,'shuffle-signed-002'))->assertOk();
+        $this->postJson("/api/v1/attempts/$id/assistance",[
+            'type'=>'shuffle',
+        ],$headers())->assertOk()->assertJsonPath('shuffles_used',3);
+        $this->postJson("/api/v1/attempts/$id/assistance",[
+            'type'=>'shuffle',
+        ],$headers())->assertStatus(409)
+          ->assertJsonPath('error','shuffle_ad_required');
+        $this->assertSame($coins,DB::table('wallets')->where('user_id',$uid)->value('coins'));
+    }
+
     public function test_coin_crown_is_permanent_after_spending(): void {
         $guest=app(Identity::class)->guest([
             'device_name'=>'Wallet QA','platform'=>'android',
