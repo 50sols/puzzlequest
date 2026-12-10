@@ -244,8 +244,7 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
             if(badges.contains('crown_10_coins'))
               Padding(padding:const EdgeInsets.only(bottom:8),
                 child:_panel(Row(children:[
-                  const Icon(Icons.workspace_premium_rounded,
-                    color:PQColors.gold,size:38),
+                  const Text('👑',style:TextStyle(fontSize:35)),
                   const SizedBox(width:12),
                   Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
                     children:[
@@ -284,9 +283,10 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
               'لم تحصل على شارات حتى الآن.','No earned badges yet.')))
             else Wrap(spacing:8,runSpacing:8,children:[
               for(final badge in badges)Chip(
-                avatar:Icon(badge=='crown_10_coins'
-                    ?Icons.emoji_events_rounded:Icons.workspace_premium_rounded,
-                  color:PQColors.gold,size:18),
+                avatar:badge=='crown_10_coins'
+                  ?const Text('👑',style:TextStyle(fontSize:18))
+                  :const Icon(Icons.workspace_premium_rounded,
+                    color:PQColors.gold,size:18),
                 label:Text(badge.replaceAll('_',' ')),
                 side:const BorderSide(color:PQColors.gold),
                 backgroundColor:PQColors.surface),

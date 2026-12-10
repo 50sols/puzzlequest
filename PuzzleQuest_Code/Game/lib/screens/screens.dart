@@ -125,9 +125,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           _pendingBonusRewardId=null;
           _pendingBonusAttemptId=null;
         });
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-          content:Text(s.tr('تمت إضافة 500 عملة تلقائيًا بعد تحقق Google.',
-            '500 coins credited automatically after Google verification.'))));
+        _successNotice(s.tr('تمت إضافة 500 عملة تلقائيًا بعد تحقق Google.',
+          '500 coins credited automatically after Google verification.'));
       }else if(status['ad_not_completed']==true){
         setState((){
           _pendingBonusRewardId=null;
@@ -933,9 +932,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
               width:52*scale,height:52*scale,fit:BoxFit.cover)))),
           if(s.authenticated &&
               arr(s.cached('collections')['achievements']).contains('crown_10_coins'))
-            Positioned(top:-8,right:-6,child:Icon(Icons.workspace_premium_rounded,
-              size:24*scale,color:PQColors.gold,
-              shadows:const [Shadow(color:Colors.black87,blurRadius:4)])),
+            Positioned(top:-9,right:-6,child:Text('👑',
+              style:TextStyle(fontSize:24*scale,
+                shadows:const [Shadow(color:Colors.black87,blurRadius:4)]))),
         ]),
       )),
       SizedBox(width:10*scale),Expanded(child:Text(s.displayName,maxLines:2,
@@ -1803,7 +1802,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                         _pendingBonusRewardId=null;
                         _pendingBonusAttemptId=null;
                       });
-                      _notice(s.tr('تم اعتماد المكافأة بعد تحقق Google.',
+                      _successNotice(s.tr('تم اعتماد المكافأة بعد تحقق Google.',
                                    'Bonus confirmed by Google SSV.'));
                     }),
                   )),
@@ -3172,6 +3171,17 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
   void _notice(String text) {
     if (mounted) unawaited(showPuzzleMessage(context, text));
+  }
+  void _successNotice(String message) {
+    if(!mounted)return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      backgroundColor:const Color(0xFF187A38),
+      content:Row(children:[
+        const Icon(Icons.check_circle_rounded,color:Colors.white),
+        const SizedBox(width:8),
+        Expanded(child:Text(message,style:const TextStyle(color:Colors.white))),
+      ]),
+    ));
   }
 }
 
