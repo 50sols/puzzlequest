@@ -115,7 +115,7 @@ jobs:
                   assert len(m['files'])>100 and m['migrations']==spec_migrations
                   assert m['dependencies']['composer']=='bundled_affected_vendor'
                   assert 'vendor/composer/installed.php' in m['files']
-                   assert 'vendor/laravel/framework/composer.json' in m['files']
+                  assert 'vendor/laravel/framework/composer.json' in m['files']
                   for f,digest in m['files'].items():
                       assert hashlib.sha256(z.read('payload/'+f)).hexdigest()==digest
               subprocess.run(['sha256sum','-c','SHA256SUMS.txt'],cwd=d,check=True)
