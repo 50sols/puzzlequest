@@ -90,6 +90,8 @@ final class FriendsArenaTest extends TestCase {
             ->assertOk()->json();
         $this->assertNotSame($one['id'],$two['id']);
         $this->assertSame($one['revision_id'],$two['revision_id']);
+        $this->assertSame($id,$one['challenge_id']);
+        $this->assertSame('live',$one['challenge_mode']);
         $this->postJson('/api/v1/ads/requests',[
             'attempt_id'=>$one['id'],'type'=>'hint','platform'=>'android'
         ],$this->h($a))->assertStatus(409);
