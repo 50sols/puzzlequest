@@ -293,7 +293,7 @@ final class FriendsArena {
             $attempt=app(Game::class)->start($u,$row->level_id,false,$row->revision_id);
             DB::table('friend_challenge_runs')->where('id',$run->id)->update([
                 'attempt_id'=>$attempt['id'],'state'=>'playing','updated_at'=>now()]);
-            return $attempt+['challenge_id'=>$id,'challenge_mode'=>$row->mode];
+            return array_merge($attempt,['challenge_id'=>$id,'challenge_mode'=>$row->mode]);
         },3);
     }
     public function completedAttempt(string $attemptId,int $uid,int $score,int $elapsed,int $rating): void {
