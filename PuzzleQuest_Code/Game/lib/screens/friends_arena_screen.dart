@@ -1,0 +1,292 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+import '../core/models.dart';
+import '../core/session.dart';
+import '../core/theme.dart';
+
+/// Challenge invitation is independent of the stage unlock state: the server
+/// verifies published content, the accepted friendship and the pinned revision.
+Future<bool> showFriendChallengePicker(BuildContext context,
+    PuzzleSession session,LevelSpec level) async {
+  if(!session.authenticated||session.guest||session.offline){
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(session.tr(
+      'سجل حسابًا مؤكدًا واتصل بالإنترنت لتحدي الأصدقاء.',
+      'Sign in to a verified account and connect to challenge friends.'))));
+    return false;
+  }
+  try {
+    final data=await session.api.get('social/friends');
+    if(!context.mounted)return false;
+    final friends=arr(data['friends']).map(obj).toList();
+    if(friends.isEmpty){
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
+        session.tr('أضف صديقًا أولًا من ساحة الأصدقاء.',
+          'Add a friend in Friends Arena first.'))));
+      return false;
+    }
+    int selected=number(friends.first['player_id']);
+    String mode='async';
+    final chosen=await showModalBottomSheet<Map<String,dynamic>>(
+      context:context,isScrollControlled:true,showDragHandle:true,
+      builder:(sheet)=>StatefulBuilder(builder:(sheet,update)=>SafeArea(
+        child:Padding(padding:const EdgeInsets.all(18),child:Column(
+          mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,
+          children:[
+            Text(session.tr('⚔️ تحدي صديق','⚔️ Challenge a friend'),
+              style:Theme.of(sheet).textTheme.titleLarge),
+            const SizedBox(height:10),
+            Text(session.tr('المرحلة: ${level.code}','Stage: ${level.code}')),
+            const SizedBox(height:12),
+            DropdownButtonFormField<int>(
+              initialValue:selected,isExpanded:true,
+              decoration:InputDecoration(labelText:session.tr('اختر صديقًا','Select friend')),
+              items:[for(final f in friends)DropdownMenuItem(
+                value:number(f['player_id']),
+                child:Text('${f['name']} ${f['online']==true?'🟢':'⚪'}',
+                  overflow:TextOverflow.ellipsis))],
+              onChanged:(v){if(v!=null)update(()=>selected=v);}),
+            const SizedBox(height:12),
+            Wrap(spacing:8,children:[
+              ChoiceChip(label:Text(session.tr('غير متزامن (48 ساعة)','Async (48 hours)')),
+                selected:mode=='async',onSelected:(_)=>update(()=>mode='async')),
+              ChoiceChip(label:Text(session.tr('مباشر (10 دقائق)','Live (10 minutes)')),
+                selected:mode=='live',onSelected:(_)=>update(()=>mode='live')),
+            ]),
+            const SizedBox(height:10),
+            Text(session.tr('نفس قطع البازل ونفس الوقت للطرفين. بدون مساعدات أو إعلانات أثناء المنافسة.',
+              'Same puzzle revision and clock for both. No boosters or rewarded ads during challenges.'),
+              style:Theme.of(sheet).textTheme.bodySmall),
+            const SizedBox(height:12),
+            FilledButton.icon(onPressed:()=>Navigator.pop(sheet,{
+              'friend_user_id':selected,'mode':mode,
+            }),icon:const Icon(Icons.sports_esports),
+              label:Text(session.tr('إرسال التحدي','Send challenge'))),
+          ],
+        )),
+      )));
+    if(chosen==null)return false;
+    final reply=await session.api.post('social/challenges',{
+      ...chosen,'level_id':level.id,
+    });
+    if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content:Text(reply['id']!=null?session.tr(
+        'تم إرسال التحدي؛ في انتظار قبول صديقك.',
+        'Challenge sent. Waiting for your friend to accept.'):
+        session.tr('تعذر إرسال التحدي','Could not send challenge'))));
+    return reply['id']!=null;
+  }catch(e){
+    if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content:Text('${session.tr('تعذر إرسال التحدي','Challenge failed')}: $e')));
+    return false;
+  }
+}
+
+class FriendsArenaScreen extends StatefulWidget {
+  const FriendsArenaScreen({super.key,required this.session,
+    required this.onPlay,required this.onSelectStage});
+  final PuzzleSession session;
+  final void Function(String challengeId,String levelId) onPlay;
+  final void Function(LevelSpec level) onSelectStage;
+  @override State<FriendsArenaScreen> createState()=>_FriendsArenaScreenState();
+}
+class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
+  Timer? _refreshTimer;
+  Map<String,dynamic> _me={},_friends={},_challenges={};
+  bool _loading=true,_acting=false;
+  String? _error;
+  final _id=TextEditingController();
+  PuzzleSession get s=>widget.session;
+  @override void initState(){
+    super.initState();
+    unawaited(_reload());
+    _refreshTimer=Timer.periodic(const Duration(seconds:20),(_){
+      if(mounted&&!_acting&&!_loading)unawaited(_reload(silent:true));
+    });
+  }
+  @override void dispose(){_refreshTimer?.cancel();_id.dispose();super.dispose();}
+  Future<void> _reload({bool silent=false}) async {
+    if(!silent)setState(()=>_loading=true);
+    try {
+      if(!s.authenticated||s.guest||s.offline){
+        if(mounted)setState((){_error=s.tr(
+          'تحتاج حسابًا مؤكدًا واتصال إنترنت لعرض الأصدقاء.',
+          'A verified account and internet connection are required.');_loading=false;});
+        return;
+      }
+      final responses=await Future.wait([
+        s.api.get('social/me'),s.api.get('social/friends'),s.api.get('social/challenges')]);
+      if(mounted)setState((){
+        _me=responses[0];_friends=responses[1];_challenges=responses[2];
+        _loading=false;_error=null;
+      });
+    }catch(e){if(mounted)setState(()=>{_loading=false,_error='$e'});}
+  }
+  Future<void> _act(Future<Map<String,dynamic>> Function() call) async {
+    if(_acting)return;
+    setState(()=>_acting=true);
+    try{await call();await _reload(silent:true);}
+    catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content:Text('${s.tr('تعذر تنفيذ الطلب','Action failed')}: $e')));}
+    finally{if(mounted)setState(()=>_acting=false);}
+  }
+  Widget _panel(String title,Widget child)=>Container(
+    margin:const EdgeInsets.only(bottom:12),
+    padding:const EdgeInsets.all(14),
+    decoration:BoxDecoration(
+      gradient:const LinearGradient(colors:[Color(0xFF4B236F),Color(0xFF24144C)]),
+      borderRadius:BorderRadius.circular(18),
+      border:Border.all(color:PQColors.gold.withValues(alpha:.6))),
+    child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Text(title,style:const TextStyle(color:PQColors.gold,
+        fontSize:18,fontWeight:FontWeight.w900)),
+      const SizedBox(height:10),child,
+    ]));
+  Widget _avatar(Map<String,dynamic> player)=>CircleAvatar(
+    backgroundColor:const Color(0xFF7746B4),
+    child:Text('${player['name']??'?'}'.isNotEmpty
+      ?'${player['name']}'.substring(0,1).toUpperCase():'?'));
+  Widget _tag(bool online)=>Text(online?s.tr('متصل','Online'):s.tr('غير متصل','Offline'),
+    style:TextStyle(fontSize:11,fontWeight:FontWeight.bold,
+      color:online?const Color(0xFF56E486):PQColors.muted));
+  Widget _friend(Map<String,dynamic> f)=>Card(
+    color:const Color(0xFF23123F),margin:const EdgeInsets.symmetric(vertical:4),
+    child:ListTile(
+      leading:_avatar(f),title:Text('${f['name']??''}'),
+      subtitle:Row(mainAxisSize:MainAxisSize.min,children:[
+        _tag(f['online']==true),const SizedBox(width:6),
+        Text('#${f['friend_id']??''}',style:const TextStyle(fontSize:10)),
+      ]),
+      trailing:PopupMenuButton<String>(tooltip:s.tr('خيارات الصديق','Friend options'),
+        onSelected:(action){
+          final id=number(f['player_id']);
+          if(action=='challenge'){
+            final levels=s.levels.where((v)=>v.published).toList();
+            if(levels.isEmpty)return;
+            widget.onSelectStage(levels.first);
+          }else if(action=='remove')_act(()=>s.api.post('social/friends/$id/remove'));
+          else if(action=='block')_act(()=>s.api.post('social/friends/$id/block'));
+        },
+        itemBuilder:(_)=>[
+          PopupMenuItem(value:'challenge',child:Text(s.tr('⚔️ تحدي','⚔️ Challenge'))),
+          PopupMenuItem(value:'remove',child:Text(s.tr('إلغاء الصداقة','Remove friend'))),
+          PopupMenuItem(value:'block',child:Text(s.tr('حظر','Block'))),
+        ]),
+    ));
+  Widget _request(Map<String,dynamic> req) {
+    final from=obj(req['from']);
+    return Card(color:const Color(0xFF241443),child:ListTile(
+      leading:_avatar(from),title:Text('${from['name']??''}'),
+      subtitle:Text('#${from['friend_id']??''}'),
+      trailing:Wrap(spacing:2,children:[
+        IconButton(icon:const Icon(Icons.check_circle,color:Color(0xFF5EE88A)),
+          tooltip:s.tr('قبول','Accept'),onPressed:_acting?null:
+            ()=>_act(()=>s.api.post('social/requests/${req['id']}/accept'))),
+        IconButton(icon:const Icon(Icons.cancel,color:Color(0xFFF58EA1)),
+          tooltip:s.tr('رفض','Decline'),onPressed:_acting?null:
+            ()=>_act(()=>s.api.post('social/requests/${req['id']}/decline'))),
+      ]),
+    ));
+  }
+  Widget _challenge(Map<String,dynamic> c){
+    final participants=arr(c['participants']).map(obj).toList();
+    final names=participants.map((p)=>'${obj(p['player'])['name']??'?'}').join(' VS ');
+    final state='${c['state']??''}',id='${c['id']??''}';
+    final me=number(s.player['id']);
+    final opponent=number(c['opponent_id']);
+    final pending=state=='pending';
+    final accepted=state=='accepted';
+    final scores=participants.map((p)=>'${obj(p['player'])['name']}: ${p['score']??'—'}').join(' | ');
+    return Card(color:const Color(0xFF211340),margin:const EdgeInsets.only(bottom:8),
+      child:Padding(padding:const EdgeInsets.all(10),child:Column(
+        crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Row(children:[const Icon(Icons.sports_esports,color:PQColors.gold),
+          const SizedBox(width:6),
+          Expanded(child:Text(names,overflow:TextOverflow.ellipsis,
+            style:const TextStyle(fontWeight:FontWeight.bold))),
+          Text(c['mode']=='live'?'LIVE':'ASYNC',style:const TextStyle(
+            color:PQColors.gold,fontSize:11,fontWeight:FontWeight.bold))]),
+        const SizedBox(height:4),
+        Text('${s.tr('المرحلة','Stage')}: ${c['level_id']} · $state',
+          style:const TextStyle(fontSize:12)),
+        if(state=='completed')Text(scores,style:const TextStyle(color:PQColors.gold)),
+        if(state=='completed')Text(
+          c['winner_id']==null?s.tr('تعادل','Draw'):
+          number(c['winner_id'])==me?s.tr('🏆 فزت!','🏆 You won!'):
+          s.tr('فاز المنافس','Opponent won')),
+        const SizedBox(height:5),
+        Wrap(spacing:8,children:[
+          if(pending&&me==opponent)TextButton.icon(
+            onPressed:_acting?null:()=>_act(()=>s.api.post('social/challenges/$id/accept')),
+            icon:const Icon(Icons.check),label:Text(s.tr('اقبل التحدي','Accept'))),
+          if(pending&&me==opponent)TextButton(
+            onPressed:_acting?null:()=>_act(()=>s.api.post('social/challenges/$id/decline')),
+            child:Text(s.tr('رفض','Decline'))),
+          if(pending&&me==number(c['creator_id']))TextButton(
+            onPressed:_acting?null:()=>_act(()=>s.api.post('social/challenges/$id/cancel')),
+            child:Text(s.tr('إلغاء','Cancel'))),
+          if(accepted)FilledButton.icon(
+            onPressed:_acting?null:()=>widget.onPlay(id,'${c['level_id']}'),
+            icon:const Icon(Icons.play_arrow),
+            label:Text(s.tr('العب التحدي','Play challenge'))),
+          if(accepted||state=='completed')TextButton.icon(
+            onPressed:_acting?null:()=>_act(()=>s.api.get('social/challenges/$id')),
+            icon:const Icon(Icons.refresh),label:Text(s.tr('تحديث','Refresh'))),
+        ]),
+      ])));
+  }
+  @override Widget build(BuildContext context) {
+    if(_loading&&_me.isEmpty)return const Center(child:CircularProgressIndicator(color:PQColors.gold));
+    if(_error!=null&&_me.isEmpty)return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Padding(padding:const EdgeInsets.all(18),child:Text(_error!,textAlign:TextAlign.center)),
+      FilledButton(onPressed:()=>_reload(),child:Text(s.tr('إعادة المحاولة','Retry')))]));
+    final friends=arr(_friends['friends']).map(obj).toList();
+    final requests=arr(_friends['requests']).map(obj).toList();
+    final challenges=arr(_challenges['challenges']).map(obj).toList();
+    final friendId='${_me['friend_id']??''}';
+    return RefreshIndicator(onRefresh:_reload,child:ListView(
+      padding:const EdgeInsets.all(12),children:[
+        _panel(s.tr('👥 ساحة الأصدقاء','👥 Friends Arena'),Column(
+          crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Text(s.tr('رقم صديقك الثابت','Your permanent Friend ID')),
+          SelectableText(friendId,style:const TextStyle(
+            fontSize:24,color:PQColors.gold,fontWeight:FontWeight.w900)),
+          Wrap(spacing:7,children:[
+            TextButton.icon(onPressed:()=>Clipboard.setData(ClipboardData(text:friendId)),
+              icon:const Icon(Icons.copy),label:Text(s.tr('نسخ ID','Copy ID'))),
+            TextButton.icon(onPressed:()async{
+              await SharePlus.instance.share(ShareParams(text:
+                'PuzzleQuest Friends Arena ⚔️\n${_me['share_url']??''}\nFriend ID: $friendId'));
+            },icon:const Icon(Icons.share),label:Text(s.tr('مشاركة الرابط','Share link'))),
+          ]),
+          SwitchListTile(contentPadding:EdgeInsets.zero,
+            title:Text(s.tr('الظهور أوفلاين','Appear offline')),
+            value:_me['invisible']==true,onChanged:_acting?null:(value)=>_act(()async{
+              final result=await s.api.post('social/presence',{'invisible':value});
+              setState(()=>_me={..._me,'invisible':value});return result;
+            })),
+          const SizedBox(height:8),
+          TextField(controller:_id,keyboardType:TextInputType.number,
+            maxLength:10,decoration:InputDecoration(
+              labelText:s.tr('أدخل Friend ID (10 أرقام)','Enter 10-digit Friend ID'),
+              prefixIcon:const Icon(Icons.person_add_alt_1))),
+          FilledButton.icon(onPressed:_acting?null:()=>_act(()=>
+            s.api.post('social/requests',{'friend_id':_id.text.trim()})),
+            icon:const Icon(Icons.person_add),
+            label:Text(s.tr('إرسال طلب صداقة','Send friend request'))),
+        ])),
+        if(requests.isNotEmpty)_panel(s.tr('طلبات الصداقة','Friend requests'),
+          Column(children:requests.map(_request).toList())),
+        _panel(s.tr('الأصدقاء (${friends.length})','Friends (${friends.length})'),
+          friends.isEmpty?Text(s.tr('لم تضف أصدقاء بعد. شارك رقمك أو رابطك.',
+            'No friends yet. Share your ID or link.')):
+          Column(children:friends.map(_friend).toList())),
+        _panel(s.tr('⚔️ التحديات (${challenges.length})',
+              '⚔️ Challenges (${challenges.length})'),
+          challenges.isEmpty?Text(s.tr('لا توجد تحديات بعد.',
+            'No challenges yet.')):
+          Column(children:challenges.map(_challenge).toList())),
+      ]));
+  }
+}
