@@ -99,9 +99,16 @@ final class Game {
         $bytes=Json::encode($catalog);$key=config('puzzlequest.catalog_signing_key');
         return ['catalog'=>$catalog,'canonical_base64'=>base64_encode($bytes),'sha256'=>hash('sha256',$bytes),'signature'=>$key?base64_encode(sodium_crypto_sign_detached($bytes,base64_decode($key))):null,'signature_algorithm'=>$key?'Ed25519':null,'public_key'=>$key?base64_encode(sodium_crypto_sign_publickey_from_secretkey(base64_decode($key))):null];
     }
-    public function start(object $user,string $levelId,bool $offline=false): array {
-        $this->identity->eligible($user);$l=DB::table('levels')->where('id',$levelId)->first();if(!$l||!$this->unlocked($user->id,$l))Json::fail('level_locked',403);
-        $rev=DB::table('content_revisions')->where('id',$l->active_revision_id)->first();$snapshot=Json::read($rev->payload);
+    public function start(object $user,string $levelId,bool $offline=false,?string $challengeRevisionId=null): array {
+        $this->identity->eligible($user);$l=DB::table('levels')->where('id',$levelId)->first();if(!$l||($challengeRevisionId===null&&!$this->unlocked($user->id,$l)))
+            Json::fail('level_locked',403);
+        if($challengeRevisionId!==null){
+            if($offline||!$l->published||!DB::table('worlds')->where('id',$l->world_id)
+                ->where('published',true)->exists())Json::fail('challenge_stage_unavailable',409);
+            $rev=DB::table('content_revisions')->where('id',$challengeRevisionId)
+                ->where('level_id',$l->id)->whereNotNull('published_at')->first();
+        }else $rev=DB::table('content_revisions')->where('id',$l->active_revision_id)->first();
+        if(!$rev)Json::fail('revision_not_available',409);$snapshot=Json::read($rev->payload);
         $snapshot['level_time_limit_seconds']=self::standardTimeLimit((int)$snapshot['piece_count']);
         $snapshot['three_star_seconds']=min((int)$snapshot['three_star_seconds'],(int)($snapshot['level_time_limit_seconds']*.6));
         $snapshot['two_star_seconds']=min((int)$snapshot['two_star_seconds'],(int)($snapshot['level_time_limit_seconds']*.8));
@@ -114,6 +121,7 @@ final class Game {
     public function view(int $uid,string $id): array {
         $a=$this->owned($uid,$id);$v=Json::read($a->snapshot);$elapsed=$this->elapsed($a);
         $coins=0;$bonusClaimed=false;
+        $arenaRun=DB::table('friend_challenge_runs')->where('attempt_id',$id)->first();
         $extensionAds=DB::table('reward_requests')->where('attempt_id',$id)
             ->where('type','extra_time')->where('state','granted')->count();
         $skipAds=DB::table('reward_requests')->where('attempt_id',$id)
@@ -126,10 +134,14 @@ final class Game {
             $coins=$first&&(Json::read($first->metadata)['attempt_id']??null)===$id?500:0;
             $bonusClaimed=DB::table('reward_requests')->where('attempt_id',$id)->where('type','bonus_coins')->where('state','granted')->exists();
         }
-        return ['id'=>$a->id,'level_id'=>$a->level_id,'revision_id'=>$a->revision_id,'state'=>($a->state==='playing'&&$elapsed>=$limitMs)?'timed_out':$a->state,'offline'=>(bool)$a->offline,'placed_piece_ids'=>Json::read($a->placed),'elapsed_ms'=>$elapsed,'remaining_ms'=>max(0,$limitMs-$elapsed),'time_limit_ms'=>$limitMs,'extra_time_ads'=>$extensionAds,'skip_ads_verified'=>$skipAds,'skip_ads_required'=>self::skipAdTarget((int)$v['piece_count']),'shuffle_ads_verified'=>$shuffleAds,'shuffle_free_available'=>(int)$a->shuffles_used===0,'shuffle_ads_available'=>(int)$a->shuffles_used===0?0:max(0,$shuffleAds-(int)$a->shuffles_used+1),'hints_used'=>$a->hints_used,'shuffles_used'=>$a->shuffles_used,'full_image_uses'=>$a->full_images_used,'rating'=>$a->rating,'score'=>$a->score,'coins_awarded'=>$coins,'bonus_coins_claimed'=>$bonusClaimed,'rank_verified'=>(bool)$a->rank_verified,'ticket_expires_at'=>$a->ticket_expires_at,'wallet'=>$this->wallet->balance($uid)];
+        return ['id'=>$a->id,'level_id'=>$a->level_id,'revision_id'=>$a->revision_id,'state'=>($a->state==='playing'&&$elapsed>=$limitMs)?'timed_out':$a->state,'offline'=>(bool)$a->offline,'placed_piece_ids'=>Json::read($a->placed),'elapsed_ms'=>$elapsed,'remaining_ms'=>max(0,$limitMs-$elapsed),'time_limit_ms'=>$limitMs,'extra_time_ads'=>$extensionAds,'skip_ads_verified'=>$skipAds,'skip_ads_required'=>self::skipAdTarget((int)$v['piece_count']),'shuffle_ads_verified'=>$shuffleAds,'shuffle_free_available'=>(int)$a->shuffles_used===0,'shuffle_ads_available'=>(int)$a->shuffles_used===0?0:max(0,$shuffleAds-(int)$a->shuffles_used+1),'hints_used'=>$a->hints_used,'shuffles_used'=>$a->shuffles_used,'full_image_uses'=>$a->full_images_used,'rating'=>$a->rating,'score'=>$a->score,'coins_awarded'=>$coins,'bonus_coins_claimed'=>$bonusClaimed,'rank_verified'=>(bool)$a->rank_verified,'ticket_expires_at'=>$a->ticket_expires_at,'wallet'=>$this->wallet->balance($uid),
+            'challenge_id'=>$arenaRun?->challenge_id,'challenge_mode'=>$arenaRun
+                ?DB::table('friend_challenges')->where('id',$arenaRun->challenge_id)->value('mode'):null];
     }
     public function clock(int $uid,string $id,string $action): array {
-        $a=$this->owned($uid,$id);if($a->offline||!in_array($a->state,['playing','paused','ad_playing'],true))Json::fail('invalid_attempt_state',409);
+        $a=$this->owned($uid,$id);
+        if($action==='ad-start'&&DB::table('friend_challenge_runs')->where('attempt_id',$id)->exists())Json::fail('challenge_ads_disabled',409);
+        if($a->offline||!in_array($a->state,['playing','paused','ad_playing'],true))Json::fail('invalid_attempt_state',409);
         $elapsed=$this->elapsed($a);$v=Json::read($a->snapshot);if($elapsed>=$this->effectiveLimitMs($a,$v) && $action==='resume')Json::fail('attempt_timed_out',409);
         if($action==='pause')$elapsed=min($elapsed,$this->effectiveLimitMs($a,$v));
         if($action==='resume'){if($a->state==='playing')return $this->view($uid,$id);$state='playing';$active=now();}
@@ -169,6 +181,11 @@ final class Game {
         $rating=$elapsed<=$v['three_star_seconds']*1000&&$helps===0?3:($elapsed<=$v['two_star_seconds']*1000&&$helps<=1?2:1);
         $score=(int)max(0,min(1500,1000+floor(500*max(0,1-$elapsed/$this->effectiveLimitMs($a,$v)))-100*$helps));
         DB::table('attempts')->where('id',$id)->update(['state'=>'completed','elapsed_ms'=>$elapsed,'active_since'=>null,'rating'=>$rating,'score'=>$score,'completed_at'=>now(),'rank_verified'=>$verified,'updated_at'=>now()]);
+        $arena=DB::table('friend_challenge_runs')->where('attempt_id',$id)->exists();
+        if($arena){
+            app(FriendsArena::class)->completedAttempt($id,$uid,$score,$elapsed,$rating);
+            return; // Challenges never unlock levels, increase rank or mint wallet rewards.
+        }
         DB::table('ad_sessions')->where('user_id',$uid)->increment('completions');
         $progress=DB::table('progress')->where('user_id',$uid)->where('level_id',$a->level_id)->lockForUpdate()->first();
         if($progress)DB::table('progress')->where('id',$progress->id)->update(['best_stars'=>max($progress->best_stars,$rating),'best_elapsed_ms'=>min($progress->best_elapsed_ms,$elapsed),'updated_at'=>now()]);
@@ -177,7 +194,9 @@ final class Game {
         $this->awardBadges($uid);
     }
     public function assist(int $uid,string $id,string $type,bool $buy,string $operation,?string $pieceId=null): array {
-        $a=$this->owned($uid,$id);$v=Json::read($a->snapshot);if($a->offline||!in_array($a->state,['playing','paused'],true)||$this->elapsed($a)>=$this->effectiveLimitMs($a,$v))Json::fail('attempt_not_eligible',409);
+        $a=$this->owned($uid,$id);
+        if(DB::table('friend_challenge_runs')->where('attempt_id',$id)->exists())Json::fail('challenge_assistance_disabled',409);
+        $v=Json::read($a->snapshot);if($a->offline||!in_array($a->state,['playing','paused'],true)||$this->elapsed($a)>=$this->effectiveLimitMs($a,$v))Json::fail('attempt_not_eligible',409);
         $remaining=array_values(array_diff(array_column($v['manifest']['pieces'],'id'),Json::read($a->placed)));
         if($type==='shuffle'&&count($remaining)<2)Json::fail('not_enough_unplaced_pieces',409);
         if($type==='hint'&&!$remaining)Json::fail('no_unplaced_piece',409);
@@ -226,7 +245,9 @@ final class Game {
         foreach(['first_steps'=>$n>0,'green_valley_explorer'=>$all,'perfect_solver'=>$threes>0,'star_collector'=>$stars>=10,'puzzle_master'=>$threes>=3]as$id=>$eligible)if($eligible)DB::table('claims')->insertOrIgnore(['user_id'=>$uid,'type'=>'achievement','reference'=>$id,'created_at'=>now()]);
     }
     public function leaderboard(int $uid): array {
-        $start=now()->startOfWeek(\Carbon\CarbonInterface::MONDAY);$users=DB::table('users')->where('is_guest',false)->whereNotNull('email_verified_at')->where('visibility','public')->where('status','active')->get()->keyBy('id');$groups=DB::table('attempts')->where('state','completed')->where('rank_verified',true)->where('completed_at','>=',$start)->whereIn('user_id',$users->keys())->get()->groupBy('user_id');$rows=[];
+        $start=now()->startOfWeek(\Carbon\CarbonInterface::MONDAY);$users=DB::table('users')->where('is_guest',false)->whereNotNull('email_verified_at')->where('visibility','public')->where('status','active')->get()->keyBy('id');$groups=DB::table('attempts')->where('state','completed')->where('rank_verified',true)->where('completed_at','>=',$start)->whereIn('user_id',$users->keys())
+            ->whereNotIn('id',DB::table('friend_challenge_runs')->whereNotNull('attempt_id')->select('attempt_id'))
+            ->get()->groupBy('user_id');$rows=[];
         foreach($groups as$playerId=>$attempts){$best=$attempts->groupBy('level_id')->map(fn($a)=>$a->sort(function($a,$b){return ($b->score<=>$a->score)?:($b->rating<=>$a->rating)?:($a->elapsed_ms<=>$b->elapsed_ms)?:strcmp($a->completed_at,$b->completed_at);})->first());$u=$users[$playerId];$rows[]=['player_id'=>$playerId,'name'=>$u->name,'avatar'=>$u->avatar,'score'=>$best->sum('score'),'stars'=>$best->sum('rating'),'elapsed_ms'=>$best->sum('elapsed_ms'),'reached_at'=>$best->max('completed_at')];}
         usort($rows,fn($a,$b)=>($b['score']<=>$a['score'])?:($b['stars']<=>$a['stars'])?:($a['elapsed_ms']<=>$b['elapsed_ms'])?:strcmp($a['reached_at'],$b['reached_at'])?:($a['player_id']<=>$b['player_id']));foreach($rows as$i=>&$row)$row['rank']=$i+1;unset($row);
         return ['period'=>'weekly_global','starts_at'=>$start->toIso8601String(),'ends_at'=>$start->copy()->addWeek()->toIso8601String(),'rows'=>array_slice($rows,0,100),'me'=>collect($rows)->firstWhere('player_id',$uid)];
