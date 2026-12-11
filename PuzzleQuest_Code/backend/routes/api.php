@@ -35,7 +35,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
         Route::get('social/challenges',[$social,'challenges']);
         Route::get('social/challenges/{id}',[$social,'detail'])->whereUuid('id');
         Route::get('inbox',[Account::class,'inbox']);Route::get('support/tickets',[Account::class,'tickets']);Route::get('support/tickets/{id}',[Account::class,'ticket']);Route::get('support/tickets/{id}/image',[Account::class,'ticketImage']);
-        Route::middleware('operation')->group(function(){
+        Route::middleware('operation')->group(function()use($social){
             Route::post('social/requests',[$social,'request'])->middleware('throttle:identity');
             Route::post('social/requests/{id}/accept',[$social,'accept'])->whereUuid('id');
             Route::post('social/requests/{id}/decline',[$social,'decline'])->whereUuid('id');
