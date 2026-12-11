@@ -467,7 +467,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     case 37:return _connection();case 38:return _adUnavailable();case 39:return _systemStates();
     case 40:return _consent();case 41:return PlayerWalletScreen(session:s);
     case 42:return FriendsArenaScreen(
-      session:s,
+      session:s,initialFriendCode:widget.extra['friend_code']?.toString(),
       onPlay:(challengeId,levelId)=>_navigate(6,{
         'level':levelId,'challenge':challengeId}),
       onSelectStage:(level)=>showFriendChallengePicker(context,s,level));
