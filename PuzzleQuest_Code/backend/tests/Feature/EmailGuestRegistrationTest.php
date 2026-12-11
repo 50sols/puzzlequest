@@ -70,4 +70,35 @@ final class EmailGuestRegistrationTest extends TestCase {
             ->assertJsonValidationErrors(['password']);
         $this->assertSame(1,DB::table('users')->count());
     }
+    public function test_numeric_only_six_digits_registers_and_logs_in_without_external_breach_dependency(): void {
+        // This is a deliberate product choice: numeric passwords are supported.
+        Http::fake(['api.pwnedpasswords.com/*'=>Http::response('',503)]);
+        $payload=$this->payload('numeric-only@example.test');
+        $payload['password']='482617';
+        $payload['password_confirmation']='482617';
+        $registered=$this->postJson('/api/v1/auth/register',$payload)->assertCreated()->json();
+        $this->assertFalse($registered['player']['is_guest']);
+        $this->assertTrue(\Illuminate\Support\Facades\Hash::check(
+            '482617', DB::table('users')->where('email',$payload['email'])->value('password')));
+        Http::assertNothingSent();
+        $this->postJson('/api/v1/auth/login',[
+            'email'=>$payload['email'],'password'=>'482617',
+            'device_name'=>'Numeric login','platform'=>'android',
+        ])->assertOk()->assertJsonPath('player.email',$payload['email']);
+    }
+
+    public function test_obvious_common_numeric_pin_stays_blocked_and_short_pin_is_invalid(): void {
+        $trivial=$this->payload('blocked-pin@example.test');
+        $trivial['password']='123456';
+        $trivial['password_confirmation']='123456';
+        $this->postJson('/api/v1/auth/register',$trivial)
+            ->assertUnprocessable()->assertJsonPath('error','weak_password');
+        $short=$this->payload('too-short@example.test');
+        $short['password']='48261';
+        $short['password_confirmation']='48261';
+        $this->postJson('/api/v1/auth/register',$short)
+            ->assertUnprocessable()->assertJsonValidationErrors(['password']);
+        $this->assertSame(0,DB::table('users')->count());
+    }
+
 }

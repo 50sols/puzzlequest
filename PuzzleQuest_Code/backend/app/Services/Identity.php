@@ -22,7 +22,20 @@ final class Identity {
         return DB::transaction(function()use($device){$uid=DB::table('users')->insertGetId(['name'=>'Guest','email'=>Str::uuid().'@guest.invalid','password'=>Hash::make(Str::random(64)),'is_guest'=>true,'preferences'=>Json::encode(['push'=>false,'sound'=>true,'music'=>true]),'created_at'=>now(),'updated_at'=>now()]);$this->wallet->initial($uid);return $this->token($uid,$device);});
     }
     public function validatePassword(string $password): void {
-        if(mb_strlen($password)<6||mb_strlen($password)>64||in_array(strtolower($password),['123456','12345678','password','qwerty','abc123','111111','000000','password123'],true))Json::fail('weak_password');
+        // Numeric-only passwords are valid: no mandatory letters or symbols.
+        // Keep the existing 6–64 character requirement.
+        if(mb_strlen($password)<6||mb_strlen($password)>64||
+            in_array(strtolower($password),[
+                '123456','1234567','12345678','123456789','1234567890',
+                '012345','0123456','01234567','000000','111111',
+                '222222','333333','444444','555555','666666','777777',
+                '888888','999999','654321','87654321',
+                'password','qwerty','abc123','password123',
+            ],true))Json::fail('weak_password');
+        // Product-supported numeric PINs should not depend on a third-party
+        // password list or its availability. Existing OTP, password hashing
+        // and login rate limits remain mandatory.
+        if(ctype_digit($password))return;
         $sha=strtoupper(sha1($password));
         try{$range=Http::timeout(6)->withHeaders(['Add-Padding'=>'true'])->get('https://api.pwnedpasswords.com/range/'.substr($sha,0,5))->throw()->body();}
         catch(\Throwable $e){Json::fail('password_safety_service_unavailable',503);}

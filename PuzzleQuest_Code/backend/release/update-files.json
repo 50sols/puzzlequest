@@ -1,28 +1,17 @@
 {
-  "from_version": "1.0.32",
-  "version": "1.0.33",
+  "from_version": "1.0.33",
+  "version": "1.0.34",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
   "files": [
-    "app/Http/Controllers/AdminController.php",
-    "app/Http/Controllers/FriendsArenaController.php",
-    "app/Services/FriendsArena.php",
-    "app/Services/Game.php",
-    "app/Services/Ads.php",
-    "routes/api.php",
-    "routes/web.php",
-    "database/migrations/2026_12_11_000001_create_friends_arena.php",
-    "resources/views/admin/module.blade.php",
-    "resources/views/friend-invite.blade.php",
+    "app/Services/Identity.php",
     "config/puzzlequest.php"
   ],
-  "notes": "Friends Arena v1: registered bilateral friendships, unique 10-digit codes, player presence, pinned-revision live/async 1v1 puzzles, server result settlement, moderation, signed upgrade. Forward-only additive migration, no Composer dependency changes.",
+  "notes": "Password policy UX: permits 6–64 character numeric-only passwords in registration and password reset, while rejecting explicit trivial PINs. No mandatory letters/symbols; normal existing hashing, OTP, login rate limits remain. No migrations or production dependency changes.",
   "supported_from_versions": [
-    "1.0.32"
+    "1.0.33"
   ],
-  "migrations": [
-    "2026_12_11_000001_create_friends_arena.php"
-  ],
+  "migrations": [],
   "include_production_vendor": false
 }
