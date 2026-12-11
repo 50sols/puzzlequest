@@ -27,6 +27,7 @@ final class Ads {
                 Json::fail('offline_challenge_not_active',409);
         }else{
             $a=$this->game->owned($uid,$attempt);
+            if(DB::table('friend_challenge_runs')->where('attempt_id',$attempt)->exists())Json::fail('challenge_rewarded_ads_disabled',409);
             if($a->offline||($type==='bonus_coins'?$a->state!=='completed':!in_array($a->state,['playing','paused'],true)))Json::fail('attempt_not_eligible',409);
             if($type==='shuffle'){
                 $used=(int)$a->shuffles_used;
