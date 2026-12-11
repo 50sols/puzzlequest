@@ -167,11 +167,13 @@ final class FriendsArena {
         DB::table('friend_blocks')->where('blocker_id',$uid)->where('blocked_id',$other)->delete();
         return ['unblocked'=>true];
     }
-    public function heartbeat(object $u,bool $invisible): array {
+    public function heartbeat(object $u,?bool $invisible): array {
         $uid=$this->requirePlayer($u);
+        $existing=DB::table('player_presence')->where('user_id',$uid)->value('invisible');
+        $visibility=$invisible??(bool)($existing??false);
         DB::table('player_presence')->updateOrInsert(['user_id'=>$uid],[
-            'invisible'=>$invisible,'last_seen_at'=>now(),'updated_at'=>now()]);
-        return ['online'=>!$invisible,'invisible'=>$invisible];
+            'invisible'=>$visibility,'last_seen_at'=>now(),'updated_at'=>now()]);
+        return ['online'=>!$visibility,'invisible'=>$visibility];
     }
     public function createChallenge(object $u,int $other,string $level,string $mode): array {
         $this->enabled();$uid=$this->requirePlayer($u);
