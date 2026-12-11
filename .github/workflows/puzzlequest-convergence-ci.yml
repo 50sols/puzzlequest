@@ -128,7 +128,7 @@ jobs:
           PY
 
   flutter:
-    name: Flutter 1.2.18+26 Friends Arena social challenge and gameplay
+    name: Flutter 1.2.19+27 Firebase Push production opt-in and gameplay
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -166,6 +166,16 @@ jobs:
           git diff --exit-code -- pubspec.lock
           grep -q '^version: 1.2.19+27$' pubspec.yaml
           grep -q 'pub-3218037275900725' android/app/build.gradle.kts
+          python3 - <<'PY'
+          from pathlib import Path
+          workflow=Path('../../.github/workflows/puzzlequest-play-aab.yml').read_text()
+          assert "github.event_name == 'push' && 'true' || inputs.enable_push" in workflow
+          assert "github.event_name == 'push' && '1.2.19'" in workflow
+          assert "github.event_name == 'push' && '27'" in workflow
+          assert "PUSH_CONFIGURED=$PUSH_CONFIGURED" in workflow
+          assert "android/app/google-services.json" in workflow
+          print("Play production push build flag is pinned to true on release commit")
+          PY
 
       - name: Flutter analysis
         run: flutter analyze --no-fatal-infos
@@ -175,5 +185,6 @@ jobs:
 
       - name: Additional signed-build mode checks
         run: |
+          flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
           flutter test --dart-define=ADS_TEST_MODE=false --dart-define=ADMOB_CONFIGURED=true test/ad_production_policy_test.dart
           flutter test test/banner_config_test.dart
