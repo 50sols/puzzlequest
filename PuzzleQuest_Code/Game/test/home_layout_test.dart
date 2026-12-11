@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:puzzlequest_game/core/session.dart';
 import 'package:puzzlequest_game/core/theme.dart';
 import 'package:puzzlequest_game/screens/screens.dart';
-import 'package:puzzlequest_game/widgets/game_art_button.dart';
+import 'package:puzzlequest_game/widgets/home_action_buttons.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -42,7 +42,7 @@ void main() {
         expect(find.byType(SingleChildScrollView),findsNothing);
         // Owner-locked placement: picture → side-by-side Play and offline task → collection strip → persistent footer.
         final picture=find.byKey(const ValueKey('home-world-carousel'));
-        final play=find.byType(GameArtButton);
+        final play=find.byType(HomePlayButton);
         final strip=find.byKey(const ValueKey('home-collection-world-carousel'));
         expect(find.byKey(const ValueKey('home-open-world-green_valley')),findsOneWidget);
         expect(tester.getBottomLeft(picture).dy,
@@ -51,12 +51,12 @@ void main() {
           lessThanOrEqualTo(tester.getTopLeft(strip).dy+2));
         final download=find.byKey(const ValueKey('download-world-green_valley'));
         expect(download,findsOneWidget);
-        // The locked download remains tappable and shows the verified 35-ad goal.
+        // The locked offline action remains independently tappable, with dynamic progress.
         expect(find.text('0/35'),findsOneWidget);
-        expect(find.text(arabic?'تحميل العالم':'Download world'),findsOneWidget);
+        expect(find.text(arabic?'العبها أوفلاين':'Play offline'),findsOneWidget);
         expect(find.text(arabic?'شاهد إعلانات':'Watch ads'),findsNothing);
         expect(tester.widget<InkWell>(download).onTap,isNotNull);
-        // The download artwork and Play are a single balanced-height row.
+        // Independent offline and Play artwork must have the same measured height.
         expect((tester.getSize(download).height-tester.getSize(play).height).abs(),
           lessThan(0.5));
         expect(tester.getTopLeft(download).dy,
@@ -76,7 +76,9 @@ void main() {
         expect(find.text(arabic?'المحفظة':'Wallet'),findsOneWidget);
         expect(find.text(arabic?'المتجر':'Shop'),findsOneWidget);
         expect(find.descendant(of:footer,
-          matching:find.text(arabic?'الترتيب':'Rank')),findsOneWidget);
+          matching:find.text(arabic?'الترتيب':'Rank')),findsNothing);
+        expect(find.byKey(const ValueKey('home-ranking-button')),findsOneWidget);
+        expect(find.byKey(const ValueKey('home-collection-open-green_valley')),findsOneWidget);
         expect(tester.getBottomLeft(strip).dy,
           lessThanOrEqualTo(tester.getTopLeft(find.byKey(const ValueKey('game-footer'))).dy+2));
         await tester.pumpWidget(const SizedBox());
