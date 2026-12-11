@@ -1,6 +1,7 @@
 name: PuzzleQuest | Play Store Signed AAB
 
-# Manual dispatch remains supported. One guarded main push builds v1.2.18/code26
+# Manual dispatch remains supported. One guarded main push builds v1.2.19/code27
+# with verified real Android Firebase, consent-gated FCM; no auto Play upload.
 # as a signed, reviewable artifact ONLY; no automatic Google Play publishing.
 on:
   push:
@@ -14,12 +15,12 @@ on:
       version_name:
         description: "SemVer versionName"
         required: true
-        default: "1.2.18"
+        default: "1.2.19"
         type: string
       version_code:
         description: "Unused Google Play versionCode"
         required: true
-        default: "26"
+        default: "27"
         type: string
       enable_push:
         description: "Enable real FCM only after device/backend QA"
@@ -41,16 +42,16 @@ concurrency:
 
 jobs:
   signed-aab:
-    if: "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release(puzzlequest): Friends Arena dashboard 1.0.33 and Play 1.2.18 code26')) }}"
+    if: "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release(puzzlequest): signed Play 1.2.19 code27 Firebase Push')) }}"
     name: Exact-SHA QA and signed original-package AAB
     runs-on: ubuntu-latest
     timeout-minutes: 65
     environment: play-production
     env:
       PLAY_EXPECTED_SHA: ${{ github.event_name == 'push' && github.sha || inputs.expected_sha }}
-      PLAY_VERSION_NAME: ${{ github.event_name == 'push' && '1.2.18' || inputs.version_name }}
-      PLAY_VERSION_CODE: ${{ github.event_name == 'push' && '26' || inputs.version_code }}
-      PLAY_PUSH_CONFIGURED: ${{ github.event_name == 'push' && 'false' || inputs.enable_push }}
+      PLAY_VERSION_NAME: ${{ github.event_name == 'push' && '1.2.19' || inputs.version_name }}
+      PLAY_VERSION_CODE: ${{ github.event_name == 'push' && '27' || inputs.version_code }}
+      PLAY_PUSH_CONFIGURED: ${{ github.event_name == 'push' && 'true' || inputs.enable_push }}
       PLAY_LIVE_ADS: ${{ github.event_name == 'push' || inputs.enable_paid_ads }}
     defaults:
       run:
@@ -118,14 +119,18 @@ jobs:
           PUSH_CONFIGURED: ${{ env.PLAY_PUSH_CONFIGURED }}
         run: |
           set -euo pipefail
-          if [ "$PUSH_CONFIGURED" = true ] && [ -z "$FIREBASE_JSON_BASE64" ]; then
-            echo "::error::FCM requires a verified publisher Firebase config secret"
-            exit 1
-          fi
           if [ -n "$FIREBASE_JSON_BASE64" ]; then
             umask 077
             printf '%s' "$FIREBASE_JSON_BASE64" | base64 --decode > android/app/google-services.json
             test -s android/app/google-services.json
+          fi
+          # google-services.json is an Android public Firebase client config,
+          # not a service-account private key. Prefer the CI secret when present,
+          # otherwise use the verified publisher client checked into the repo.
+          # NEVER create a QA/fake Firebase config for an FCM-enabled Play build.
+          if [ "$PUSH_CONFIGURED" = true ] && [ ! -s android/app/google-services.json ]; then
+            echo "::error::FCM requires the original verified Android Firebase client"
+            exit 1
           fi
 
       - name: Verify code and production Firebase
@@ -143,13 +148,18 @@ jobs:
           assert 'if (playStoreRelease) 36' in gradle
           assert 'create("playUpload")' in gradle
           firebase_path=Path("android/app/google-services.json")
+          assert os.environ["PUSH_CONFIGURED"] in ("true","false")
           if os.environ["PUSH_CONFIGURED"]=="true":
-            assert firebase_path.is_file(),"Publisher Firebase file required for FCM"
+            assert firebase_path.is_file(),"Publisher Firebase client required for FCM"
           if firebase_path.is_file():
             firebase=json.loads(firebase_path.read_text())
             assert firebase["project_info"]["project_id"]=="puzzlequest50sols"
-            assert any(c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.puzzlequest50sols.com" for c in firebase["client"])
-          print("Original package and API 36 verified; Firebase opt-in guarded")
+            assert firebase["project_info"].get("project_number")
+            originals=[c for c in firebase["client"] if c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.puzzlequest50sols.com"]
+            assert originals,"Original Play applicationId must match Firebase client"
+            assert all(c.get("client_info",{}).get("mobilesdk_app_id") for c in originals)
+            assert all(any(a.get("current_key") and "QA_ONLY" not in a.get("current_key","") for a in c.get("api_key",[])) for c in originals)
+          print("Original package, Firebase project and real Play client verified")
           PY
 
       - name: Resolve dependencies and check committed lockfile
@@ -182,6 +192,7 @@ jobs:
           set -euo pipefail
           flutter analyze --no-fatal-infos
           flutter test
+          flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
 
       - name: Decode upload key only into temporary runner filesystem
         env:
@@ -258,7 +269,8 @@ jobs:
             "ads_test_mode":False,"paid_ads_enabled":os.environ["LIVE_ADS"]=="true",
             "meta_android_sdk":"com.facebook.android:facebook-core:19.0.1",
             "meta_app_events_enabled":bool(os.environ.get("META_APP_ID") and os.environ.get("META_CLIENT_TOKEN")),
-            "play_console_uploaded":False,"device_and_backend_qa_pending":True
+            "play_console_uploaded":False,"device_and_backend_qa_pending":True,
+            "push_delivery_requires":["explicit player consent","device FCM token registration","server Firebase service account","running notification scheduler"]
           }
           Path("dist-play/BUILD_INFO.json").write_text(json.dumps(d,indent=2)+"\n")
           PY
