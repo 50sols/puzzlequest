@@ -166,6 +166,7 @@ final class Ads {
         },3);
     }
     public function activate(int $uid,string $attempt,?string $entitlement,string $operation): array {
+        if(DB::table('friend_challenge_runs')->where('attempt_id',$attempt)->exists())Json::fail('challenge_assistance_disabled',409);
         $a=$this->game->owned($uid,$attempt);if($a->offline||!in_array($a->state,['playing','paused'],true))Json::fail('attempt_not_eligible',409);
         if(DB::table('preview_entitlements')->where('attempt_id',$attempt)->where('state','active')->exists())Json::fail('preview_overlap',409);
         if($entitlement){$e=DB::table('preview_entitlements')->where('id',$entitlement)->where('user_id',$uid)->where('attempt_id',$attempt)->whereIn('state',['granted','paused'])->lockForUpdate()->first();if(!$e||!$e->remaining_ms)Json::fail('preview_not_available',409);$id=$e->id;}
@@ -184,6 +185,7 @@ final class Ads {
         DB::table('preview_entitlements')->where('id',$id)->update(['remaining_ms'=>$state==='ended'?0:$left,'state'=>$state,'active_since'=>$state==='active'?now():null,'updated_at'=>now()]);return (array)DB::table('preview_entitlements')->where('id',$id)->first();
     }
     public function interstitial(int $uid,string $attempt): array {
+        if(DB::table('friend_challenge_runs')->where('attempt_id',$attempt)->exists())return ['eligible'=>false,'reason'=>'challenge_no_ads'];
         $a=$this->game->owned($uid,$attempt);$s=DB::table('ad_sessions')->where('user_id',$uid)->lockForUpdate()->first();
         $policy=$this->adConfig->get();
         if(!$policy['production_live'] || !$this->adConfig->unit('android','interstitial'))return ['eligible'=>false,'reason'=>'paid_ads_not_approved'];
