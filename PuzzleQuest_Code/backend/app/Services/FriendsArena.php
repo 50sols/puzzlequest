@@ -1,0 +1,308 @@
+<?php
+namespace App\Services;
+
+use App\Support\Json;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+final class FriendsArena {
+    public function __construct(private Identity $identity, private Notifications $notifications) {}
+    private function requirePlayer(object $u): int {
+        $this->identity->eligible($u);
+        if ($u->is_guest || !$u->email_verified_at || $u->status!=='active')
+            Json::fail('friends_requires_verified_account',403);
+        return (int)$u->id;
+    }
+    private function enabled(): void {
+        if (app(Settings::class)->get('friends_arena_enabled',true)!==true)
+            Json::fail('friends_arena_disabled',503);
+    }
+    private function pair(int $a,int $b): array {return [min($a,$b),max($a,$b)];}
+    private function blocked(int $a,int $b): bool {
+        return DB::table('friend_blocks')->where(function($q)use($a,$b){
+            $q->where('blocker_id',$a)->where('blocked_id',$b);
+        })->orWhere(function($q)use($a,$b){
+            $q->where('blocker_id',$b)->where('blocked_id',$a);
+        })->exists();
+    }
+    private function friendship(int $a,int $b): bool {
+        [$low,$high]=$this->pair($a,$b);
+        return DB::table('friendships')->where('user_low',$low)->where('user_high',$high)->exists()&&!$this->blocked($a,$b);
+    }
+    private function alert(int $uid,string $key,string $ar,string $en,string $id=''): void {
+        $this->notifications->inbox($uid,'arena:'.$key,'events',
+            ['ar'=>'ساحة الأصدقاء','en'=>'Friends Arena'],['ar'=>$ar,'en'=>$en],
+            ['screen'=>'inbox','challenge_id'=>$id]);
+    }
+    private function codeFor(int $uid): string {
+        $existing=DB::table('friend_codes')->where('user_id',$uid)->value('code');
+        if($existing)return $existing;
+        for($tries=0;$tries<20;$tries++){
+            $code=(string)random_int(1000000000,9999999999);
+            try {
+                DB::table('friend_codes')->insertOrIgnore([
+                    'user_id'=>$uid,'code'=>$code,'created_at'=>now(),'updated_at'=>now()]);
+                if(DB::table('friend_codes')->where('user_id',$uid)->where('code',$code)->exists())
+                    return $code;
+            }catch(\Throwable $e){
+                // Concurrent insertion: read back the row owned by this player.
+            }
+            $existing=DB::table('friend_codes')->where('user_id',$uid)->value('code');
+            if($existing)return $existing;
+        }
+        throw new \RuntimeException('Unable to generate friend code');
+    }
+    public function me(object $u): array {
+        $uid=$this->requirePlayer($u);
+        $code=$this->codeFor($uid);
+        return ['friend_id'=>$code,'share_url'=>secure_url('f/'.$code),
+            'enabled'=>app(Settings::class)->get('friends_arena_enabled',true),
+            'online'=>DB::table('player_presence')->where('user_id',$uid)->where('invisible',false)
+                ->where('last_seen_at','>=',now()->subSeconds(90))->exists(),
+            'invisible'=>(bool)(DB::table('player_presence')->where('user_id',$uid)->value('invisible')??false)];
+    }
+    private function summary(int $uid): array {
+        $u=DB::table('users')->where('id',$uid)->first(['id','name','avatar','status']);
+        if(!$u||$u->status!=='active')return [];
+        $p=DB::table('player_presence')->where('user_id',$uid)->first();
+        return ['player_id'=>$uid,'friend_id'=>$this->codeFor($uid),
+            'name'=>$u->name,'avatar'=>$u->avatar,
+            'online'=>$p&&!$p->invisible&&$p->last_seen_at&&
+                \Carbon\Carbon::parse($p->last_seen_at)->gte(now()->subSeconds(90))];
+    }
+    public function friends(object $u): array {
+        $uid=$this->requirePlayer($u);
+        $rows=DB::table('friendships')->where('user_low',$uid)->orWhere('user_high',$uid)
+            ->orderByDesc('created_at')->limit(150)->get();
+        $friends=[];
+        foreach($rows as $r){
+            $other=(int)($r->user_low==$uid?$r->user_high:$r->user_low);
+            if(!$this->blocked($uid,$other) && ($profile=$this->summary($other)))$friends[]=$profile;
+        }
+        $requests=DB::table('friend_requests')->where('recipient_id',$uid)
+            ->where('state','pending')->orderByDesc('updated_at')->limit(50)->get();
+        $pending=[];
+        foreach($requests as $r){
+            if(!$this->blocked($uid,(int)$r->sender_id) && ($who=$this->summary((int)$r->sender_id)))
+                $pending[]=['id'=>$r->id,'from'=>$who,'created_at'=>$r->created_at];
+        }
+        $sent=DB::table('friend_requests')->where('sender_id',$uid)
+            ->where('state','pending')->count();
+        return ['friends'=>$friends,'requests'=>$pending,'sent_count'=>$sent];
+    }
+    public function send(object $u,string $code): array {
+        $this->enabled();$uid=$this->requirePlayer($u);
+        $target=DB::table('friend_codes')->where('code',$code)->value('user_id');
+        if(!$target||$target==$uid)Json::fail('friend_not_found',404);
+        $target=(int)$target;
+        if($this->blocked($uid,$target))Json::fail('friend_unavailable',403);
+        $other=DB::table('users')->where('id',$target)->first();
+        if(!$other||$other->status!=='active'||$other->is_guest||!$other->email_verified_at)
+            Json::fail('friend_unavailable',404);
+        if($this->friendship($uid,$target))return ['state'=>'accepted'];
+        if(DB::table('friend_requests')->where('sender_id',$uid)->where('state','pending')->count()>=30)
+            Json::fail('too_many_pending_requests',429);
+        [$low,$high]=$this->pair($uid,$target);
+        return DB::transaction(function()use($uid,$target,$low,$high){
+            $row=DB::table('friend_requests')->where('user_low',$low)
+                ->where('user_high',$high)->lockForUpdate()->first();
+            if($row&&$row->state==='pending')
+                return ['id'=>$row->id,'state'=>'pending'];
+            if($row&&\Carbon\Carbon::parse($row->updated_at)->gt(now()->subDay()))
+                Json::fail('friend_request_cooldown',429);
+            $id=$row?->id??(string)Str::uuid();
+            $data=['sender_id'=>$uid,'recipient_id'=>$target,'state'=>'pending','updated_at'=>now()];
+            if($row)DB::table('friend_requests')->where('id',$id)->update($data);
+            else DB::table('friend_requests')->insert($data+[
+                'id'=>$id,'user_low'=>$low,'user_high'=>$high,'created_at'=>now()]);
+            $this->alert($target,'request:'.$id,'لديك طلب صداقة جديد.','You have a new friend request.');
+            return ['id'=>$id,'state'=>'pending'];
+        },3);
+    }
+    public function requestDecision(object $u,string $id,bool $accept): array {
+        $this->enabled();$uid=$this->requirePlayer($u);
+        return DB::transaction(function()use($uid,$id,$accept){
+            $row=DB::table('friend_requests')->where('id',$id)
+                ->where('recipient_id',$uid)->lockForUpdate()->first();
+            if(!$row)Json::fail('request_not_found',404);
+            if($row->state!=='pending')Json::fail('request_no_longer_pending',409);
+            if($this->blocked($uid,(int)$row->sender_id))Json::fail('friend_unavailable',403);
+            if($accept){
+                if(DB::table('friendships')->where('user_low',$uid)->orWhere('user_high',$uid)->count()>=150)
+                    Json::fail('friend_limit_reached',409);
+                DB::table('friendships')->insertOrIgnore([
+                    'user_low'=>$row->user_low,'user_high'=>$row->user_high,
+                    'created_at'=>now(),'updated_at'=>now()]);
+            }
+            DB::table('friend_requests')->where('id',$id)
+                ->update(['state'=>$accept?'accepted':'declined','updated_at'=>now()]);
+            if($accept)$this->alert((int)$row->sender_id,'accepted:'.$id,
+                'تم قبول طلب الصداقة. يمكنك الآن إرسال تحدٍ.','Your friend request was accepted.');
+            return ['state'=>$accept?'accepted':'declined'];
+        },3);
+    }
+    public function remove(object $u,int $other): array {
+        $uid=$this->requirePlayer($u);[$low,$high]=$this->pair($uid,$other);
+        DB::table('friendships')->where('user_low',$low)->where('user_high',$high)->delete();
+        DB::table('friend_requests')->where('user_low',$low)->where('user_high',$high)->delete();
+        return ['removed'=>true];
+    }
+    public function block(object $u,int $other): array {
+        $uid=$this->requirePlayer($u);if($uid===$other)Json::fail('invalid_friend',422);
+        DB::transaction(function()use($uid,$other){
+            DB::table('friend_blocks')->insertOrIgnore(['blocker_id'=>$uid,
+                'blocked_id'=>$other,'created_at'=>now()]);
+            $this->remove($this->user($uid),$other);
+            DB::table('friend_challenges')->where(function($q)use($uid,$other){
+                $q->where('creator_id',$uid)->where('opponent_id',$other);
+            })->orWhere(function($q)use($uid,$other){
+                $q->where('creator_id',$other)->where('opponent_id',$uid);
+            })->whereIn('state',['pending','accepted'])->update(['state'=>'cancelled','updated_at'=>now()]);
+        },3);
+        return ['blocked'=>true];
+    }
+    private function user(int $uid): object {return DB::table('users')->find($uid);}
+    public function unblock(object $u,int $other): array {
+        $uid=$this->requirePlayer($u);
+        DB::table('friend_blocks')->where('blocker_id',$uid)->where('blocked_id',$other)->delete();
+        return ['unblocked'=>true];
+    }
+    public function heartbeat(object $u,bool $invisible): array {
+        $uid=$this->requirePlayer($u);
+        DB::table('player_presence')->updateOrInsert(['user_id'=>$uid],[
+            'invisible'=>$invisible,'last_seen_at'=>now(),'updated_at'=>now()]);
+        return ['online'=>!$invisible,'invisible'=>$invisible];
+    }
+    public function createChallenge(object $u,int $other,string $level,string $mode): array {
+        $this->enabled();$uid=$this->requirePlayer($u);
+        if(!$this->friendship($uid,$other))Json::fail('friendship_required',403);
+        $stage=DB::table('levels')->join('worlds','levels.world_id','=','worlds.id')
+            ->where('levels.id',$level)->where('levels.published',true)->where('worlds.published',true)
+            ->select('levels.*')->first();
+        if(!$stage||!$stage->active_revision_id)Json::fail('stage_not_published',404);
+        $rev=DB::table('content_revisions')->where('id',$stage->active_revision_id)
+            ->where('level_id',$level)->whereNotNull('published_at')->first();
+        if(!$rev)Json::fail('stage_revision_unavailable',409);
+        $pending=DB::table('friend_challenges')->where('creator_id',$uid)
+            ->whereIn('state',['pending','accepted'])->where('expires_at','>',now())->count();
+        if($pending>=15)Json::fail('too_many_open_challenges',429);
+        $id=(string)Str::uuid();
+        DB::transaction(function()use($id,$uid,$other,$level,$rev,$mode){
+            DB::table('friend_challenges')->insert([
+                'id'=>$id,'creator_id'=>$uid,'opponent_id'=>$other,
+                'level_id'=>$level,'revision_id'=>$rev->id,'mode'=>$mode,
+                'state'=>'pending','expires_at'=>now()->addDay(),
+                'created_at'=>now(),'updated_at'=>now()]);
+            foreach([$uid,$other] as $player)DB::table('friend_challenge_runs')->insert([
+                'challenge_id'=>$id,'user_id'=>$player,'state'=>'waiting',
+                'created_at'=>now(),'updated_at'=>now()]);
+            $this->alert($other,'challenge:'.$id,'صديقك أرسل لك تحدي بازل جديد.',
+                'Your friend challenged you to a puzzle.',$id);
+        },3);
+        return $this->detail($u,$id);
+    }
+    private function challenge(int $uid,string $id,bool $lock=false): object {
+        $q=DB::table('friend_challenges')->where('id',$id)
+            ->where(fn($q)=>$q->where('creator_id',$uid)->orWhere('opponent_id',$uid));
+        $row=$lock?$q->lockForUpdate()->first():$q->first();
+        if(!$row)Json::fail('challenge_not_found',404);
+        if($row->expires_at && now()->gte($row->expires_at) &&
+            in_array($row->state,['pending','accepted'],true)){
+            DB::table('friend_challenges')->where('id',$id)->whereIn('state',['pending','accepted'])
+                ->update(['state'=>'expired','updated_at'=>now()]);
+            $row->state='expired';
+        }
+        return $row;
+    }
+    public function detail(object $u,string $id): array {
+        $uid=$this->requirePlayer($u);$row=$this->challenge($uid,$id);
+        $runs=DB::table('friend_challenge_runs')->where('challenge_id',$id)->get();
+        $players=[];
+        foreach($runs as $run)$players[]=[
+            'player'=>$this->summary((int)$run->user_id),
+            'state'=>$run->state,'score'=>$run->score,
+            'elapsed_ms'=>$run->elapsed_ms,'rating'=>$run->rating,
+            'finished_at'=>$run->finished_at
+        ];
+        return ['id'=>$row->id,'level_id'=>$row->level_id,
+            'revision_id'=>$row->revision_id,'mode'=>$row->mode,
+            'state'=>$row->state,'creator_id'=>$row->creator_id,
+            'opponent_id'=>$row->opponent_id,'winner_id'=>$row->winner_id,
+            'expires_at'=>$row->expires_at,'accepted_at'=>$row->accepted_at,
+            'participants'=>$players];
+    }
+    public function challenges(object $u): array {
+        $uid=$this->requirePlayer($u);
+        $ids=DB::table('friend_challenges')->where('creator_id',$uid)
+            ->orWhere('opponent_id',$uid)->orderByDesc('created_at')
+            ->limit(50)->pluck('id');
+        return ['challenges'=>$ids->map(fn($id)=>$this->detail($u,$id))->all()];
+    }
+    public function decision(object $u,string $id,string $action): array {
+        $this->enabled();$uid=$this->requirePlayer($u);
+        DB::transaction(function()use($uid,$id,$action){
+            $row=$this->challenge($uid,$id,true);
+            if($row->state!=='pending')Json::fail('challenge_not_pending',409);
+            if($action==='accept'){
+                if((int)$row->opponent_id!==$uid)Json::fail('opponent_only',403);
+                if(!$this->friendship((int)$row->creator_id,(int)$row->opponent_id))
+                    Json::fail('friendship_required',403);
+                DB::table('friend_challenges')->where('id',$id)->update([
+                    'state'=>'accepted','accepted_at'=>now(),
+                    'expires_at'=>$row->mode==='live'?now()->addMinutes(10):now()->addDays(2),
+                    'updated_at'=>now()]);
+                $this->alert((int)$row->creator_id,'challenge-accepted:'.$id,
+                    'صديقك قبل التحدي. ادخل المرحلة الآن.','Your challenge was accepted. Play now.',$id);
+            }else{
+                if($action==='decline'&&(int)$row->opponent_id!==$uid)Json::fail('opponent_only',403);
+                if($action==='cancel'&&(int)$row->creator_id!==$uid)Json::fail('creator_only',403);
+                DB::table('friend_challenges')->where('id',$id)->update([
+                    'state'=>$action==='decline'?'declined':'cancelled','updated_at'=>now()]);
+            }
+        },3);
+        return $this->detail($u,$id);
+    }
+    public function start(object $u,string $id): array {
+        $this->enabled();$uid=$this->requirePlayer($u);
+        return DB::transaction(function()use($u,$uid,$id){
+            $row=$this->challenge($uid,$id,true);
+            if($row->state!=='accepted')Json::fail('challenge_not_ready',409);
+            if(!$this->friendship((int)$row->creator_id,(int)$row->opponent_id))
+                Json::fail('friendship_required',403);
+            $run=DB::table('friend_challenge_runs')->where('challenge_id',$id)
+                ->where('user_id',$uid)->lockForUpdate()->first();
+            if(!$run)Json::fail('challenge_participant_not_found',404);
+            if($run->attempt_id)return app(Game::class)->view($uid,$run->attempt_id);
+            $attempt=app(Game::class)->start($u,$row->level_id,false,$row->revision_id);
+            DB::table('friend_challenge_runs')->where('id',$run->id)->update([
+                'attempt_id'=>$attempt['id'],'state'=>'playing','updated_at'=>now()]);
+            return $attempt+['challenge_id'=>$id,'challenge_mode'=>$row->mode];
+        },3);
+    }
+    public function completedAttempt(string $attemptId,int $uid,int $score,int $elapsed,int $rating): void {
+        $run=DB::table('friend_challenge_runs')->where('attempt_id',$attemptId)->where('user_id',$uid)->first();
+        if(!$run)return;
+        DB::transaction(function()use($run,$score,$elapsed,$rating){
+            $challenge=DB::table('friend_challenges')->where('id',$run->challenge_id)->lockForUpdate()->first();
+            $mine=DB::table('friend_challenge_runs')->where('id',$run->id)->lockForUpdate()->first();
+            if(!$mine||$mine->state==='completed')return;
+            DB::table('friend_challenge_runs')->where('id',$run->id)->update([
+                'state'=>'completed','score'=>$score,'elapsed_ms'=>$elapsed,'rating'=>$rating,
+                'finished_at'=>now(),'updated_at'=>now()]);
+            $runs=DB::table('friend_challenge_runs')->where('challenge_id',$run->challenge_id)->get();
+            if($runs->where('state','completed')->count()===2 && $challenge->state==='accepted'){
+                $sorted=$runs->sort(function($a,$b){
+                    return ($b->score<=>$a->score)?:($a->elapsed_ms<=>$b->elapsed_ms);
+                })->values();
+                $winner=$sorted[0]->score===$sorted[1]->score &&
+                    $sorted[0]->elapsed_ms===$sorted[1]->elapsed_ms?null:$sorted[0]->user_id;
+                DB::table('friend_challenges')->where('id',$challenge->id)->update([
+                    'winner_id'=>$winner,'state'=>'completed','finished_at'=>now(),'updated_at'=>now()]);
+                foreach([$challenge->creator_id,$challenge->opponent_id] as $recipient)
+                    $this->alert((int)$recipient,'challenge-finished:'.$challenge->id,
+                        'انتهى تحدي الأصدقاء. شاهد النتيجة.','Your friends challenge has finished. View results.',
+                        $challenge->id);
+            }
+        },3);
+    }
+}
