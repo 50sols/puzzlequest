@@ -213,9 +213,19 @@ final class FriendsArena {
         if(!$row)Json::fail('challenge_not_found',404);
         if($row->expires_at && now()->gte($row->expires_at) &&
             in_array($row->state,['pending','accepted'],true)){
-            DB::table('friend_challenges')->where('id',$id)->whereIn('state',['pending','accepted'])
-                ->update(['state'=>'expired','updated_at'=>now()]);
-            $row->state='expired';
+            // If exactly one competitor completed the verified puzzle before
+            // the deadline, settle the race by forfeit. Otherwise expire it.
+            $completed=$row->state==='accepted'
+                ?DB::table('friend_challenge_runs')->where('challenge_id',$id)
+                    ->where('state','completed')->get() : collect();
+            $winner=$completed->count()===1?(int)$completed->first()->user_id:null;
+            $state=$winner!==null?'completed':'expired';
+            DB::table('friend_challenges')->where('id',$id)
+                ->whereIn('state',['pending','accepted'])
+                ->update(['state'=>$state,'winner_id'=>$winner,
+                    'finished_at'=>now(),'updated_at'=>now()]);
+            $row->state=$state;
+            $row->winner_id=$winner;
         }
         return $row;
     }
