@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/push_service.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -33,10 +34,41 @@ class PuzzleQuestApp extends StatefulWidget {
 
 class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObserver {
   Timer? _rewardRecoveryTimer;
+  static const MethodChannel _friendsChannel =
+      MethodChannel('puzzlequest/friend_invites');
+  String? _pendingFriendId;
+  bool _openingInvite=false;
+  void _acceptFriendInvite(String code) {
+    if(!RegExp(r'^[0-9]{10}$').hasMatch(code))return;
+    _pendingFriendId=code;
+    _openFriendInvite();
+  }
+  void _openFriendInvite() {
+    if(_openingInvite||_pendingFriendId==null||!mounted||
+       !widget.session.ready||!_startupComplete||
+       !widget.session.authenticated||widget.session.guest)return;
+    final nav=_navigator.currentState;
+    if(nav==null)return;
+    final code=_pendingFriendId!;
+    _openingInvite=true;
+    _pendingFriendId=null;
+    nav.push(MaterialPageRoute<void>(builder:(_)=>ScreenPage(
+      session:widget.session,id:42,extra:{'friend_code':code}))).whenComplete((){
+        _openingInvite=false;
+      });
+  }
   bool _inForeground=true;
   @override void initState(){
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _friendsChannel.setMethodCallHandler((call) async {
+      if(call.method=='friendInvite'&&call.arguments is String){
+        _acceptFriendInvite(call.arguments as String);
+      }
+    });
+    unawaited(_friendsChannel.invokeMethod<String>('initialInvite').then((code){
+      if(code!=null)_acceptFriendInvite(code);
+    }).catchError((Object _) {}));
     _rewardRecoveryTimer=Timer.periodic(const Duration(seconds:20),(_){
       if(_inForeground)unawaited(
         RewardedAdsService.reconcilePendingInBackground(widget.session));
@@ -52,6 +84,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
   }
   @override void dispose(){
     _rewardRecoveryTimer?.cancel();
+    _friendsChannel.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -105,6 +138,11 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
         _firstLaunchChecked=true;
         WidgetsBinding.instance.addPostFrameCallback((_){
           if(mounted) _offerNotifications();
+        });
+      }
+      if(_pendingFriendId!=null && session.ready && _startupComplete){
+        WidgetsBinding.instance.addPostFrameCallback((_){
+          if(mounted)_openFriendInvite();
         });
       }
       final showFooterBanner = session.ready && session.authenticated &&
