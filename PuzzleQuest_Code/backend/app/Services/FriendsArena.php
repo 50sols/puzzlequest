@@ -154,10 +154,13 @@ final class FriendsArena {
                 'blocked_id'=>$other,'created_at'=>now()]);
             $this->remove($this->user($uid),$other);
             DB::table('friend_challenges')->where(function($q)use($uid,$other){
-                $q->where('creator_id',$uid)->where('opponent_id',$other);
-            })->orWhere(function($q)use($uid,$other){
-                $q->where('creator_id',$other)->where('opponent_id',$uid);
-            })->whereIn('state',['pending','accepted'])->update(['state'=>'cancelled','updated_at'=>now()]);
+                $q->where(function($same)use($uid,$other){
+                    $same->where('creator_id',$uid)->where('opponent_id',$other);
+                })->orWhere(function($reverse)use($uid,$other){
+                    $reverse->where('creator_id',$other)->where('opponent_id',$uid);
+                });
+            })->whereIn('state',['pending','accepted'])->update([
+                'state'=>'cancelled','updated_at'=>now()]);
         },3);
         return ['blocked'=>true];
     }
@@ -271,6 +274,8 @@ final class FriendsArena {
             if($row->state!=='accepted')Json::fail('challenge_not_ready',409);
             if(!$this->friendship((int)$row->creator_id,(int)$row->opponent_id))
                 Json::fail('friendship_required',403);
+            $current=DB::table('levels')->where('id',$row->level_id)->value('active_revision_id');
+            if($current!==$row->revision_id)Json::fail('challenge_revision_superseded',409);
             $run=DB::table('friend_challenge_runs')->where('challenge_id',$id)
                 ->where('user_id',$uid)->lockForUpdate()->first();
             if(!$run)Json::fail('challenge_participant_not_found',404);
