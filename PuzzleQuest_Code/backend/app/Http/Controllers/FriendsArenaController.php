@@ -21,8 +21,8 @@ final class FriendsArenaController extends Controller {
     public function block(Request $r,int $id) {return $this->noStore($this->arena->block($this->u($r),$id));}
     public function unblock(Request $r,int $id) {return $this->noStore($this->arena->unblock($this->u($r),$id));}
     public function heartbeat(Request $r) {
-        $d=$r->validate(['invisible'=>'required|boolean']);
-        return $this->noStore($this->arena->heartbeat($this->u($r),$d['invisible']));
+        $d=$r->validate(['invisible'=>'sometimes|boolean']);
+        return $this->noStore($this->arena->heartbeat($this->u($r),$d['invisible']??null));
     }
     public function challenges(Request $r) {return $this->noStore($this->arena->challenges($this->u($r)));}
     public function detail(Request $r,string $id) {return $this->noStore($this->arena->detail($this->u($r),$id));}
