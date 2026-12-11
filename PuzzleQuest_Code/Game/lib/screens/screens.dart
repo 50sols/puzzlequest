@@ -3147,8 +3147,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       return _scroll(_stack([
         const PQSectionTitle(text:'Privacy Consent'),
         PQCard(child:Text(s.tr(
-          'هذه نسخة QA مخصصة لتجربة اللعب والإعلانات التجريبية فقط. الإشعارات وإدارة موافقتها متاحتان في التطبيق الأصلي، ولا تُغيّر هذه النسخة أي إعداد إشعارات في حسابك.',
-          'This QA build is for game testing and sample ads only. Notifications and consent are managed in the original app; this build will not change your account notification settings.'))),
+          'دي نسخة QA منفصلة، وإشعارات الهاتف فيها غير مفعّلة لأن Firebase التجريبي مش مرتبط بالتطبيق. لتفعيل إشعارات الجهاز استخدم تحديث PuzzleQuest الأصلي من Google Play، وافتح «خيارات الخصوصية» ووافق على الإشعارات. نسخة QA لا تغيّر موافقتك المحفوظة.',
+          'This separate QA app has no real Firebase Push configuration. To receive device alerts, use the original Google Play build with Firebase configured and explicitly enable notifications in Privacy Consent. QA does not change your saved consent.'))),
+        PQAction(label:s.tr('عرض إشعارات صندوق الوارد','View in-game inbox'),
+          icon:Icons.notifications_none_rounded,
+          onPressed:()=>_navigate(35)),
       ]));
     }
     if(!_consentLoaded){
