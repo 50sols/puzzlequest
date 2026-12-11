@@ -160,9 +160,32 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private var friendsLinkChannel: MethodChannel? = null
+
+    private fun incomingFriendId(from: Intent?): String? {
+        val uri = from?.data ?: return null
+        if (uri.scheme != "puzzlequest" || uri.host != "friend") return null
+        val segments = uri.pathSegments
+        if (segments.size != 1) return null
+        val candidate = segments[0]
+        return if (Regex("^[0-9]{10}$").matches(candidate)) candidate else null
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        incomingFriendId(intent)?.let { friendsLinkChannel?.invokeMethod("friendInvite", it) }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ensurePushChannel()
+        friendsLinkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
+            "puzzlequest/friend_invites")
+        friendsLinkChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "initialInvite") result.success(incomingFriendId(intent))
+            else result.notImplemented()
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "puzzlequest/meta_events")
             .setMethodCallHandler { call, result ->
                 if (call.method != "levelCompleted") {
