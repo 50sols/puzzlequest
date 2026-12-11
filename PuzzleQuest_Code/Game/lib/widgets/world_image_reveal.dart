@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 /// The confirmed percentage exposes an equally sized FULL brightness region
-/// of one original panorama. Everything past the hard edge remains dim.
+/// of one original panorama. Everything past the hard edge remains visible with a light dimming veil.
 class WorldImageReveal extends StatelessWidget {
   const WorldImageReveal({super.key,required this.percent,required this.child});
   final int percent;
@@ -14,7 +14,7 @@ class WorldImageReveal extends StatelessWidget {
       blendMode:BlendMode.modulate,
       shaderCallback:(bounds)=>LinearGradient(
         begin:Alignment.centerLeft,end:Alignment.centerRight,
-        colors:const [Colors.white,Colors.white,Color(0xFF353535),Color(0xFF353535)],
+        colors:const [Colors.white,Colors.white,Color(0xFF898989),Color(0xFF898989)],
         stops:[0,edge,edge,1],
       ).createShader(bounds),
       child:child,
