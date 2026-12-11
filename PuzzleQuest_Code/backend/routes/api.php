@@ -31,6 +31,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
         Route::get('account/devices',[Account::class,'devices']);Route::get('account/exports',[Account::class,'exports']);Route::get('account/exports/{id}/download',[Account::class,'downloadExport']);
         $social=\App\Http\Controllers\FriendsArenaController::class;
         Route::get('social/me',[$social,'me']);
+        // Presence is ephemeral, rate-limited, and must not write an idempotency-operation record on each heartbeat.
+        Route::post('social/presence',[$social,'heartbeat'])->middleware('throttle:180,1');
         Route::get('social/friends',[$social,'friends']);
         Route::get('social/challenges',[$social,'challenges']);
         Route::get('social/challenges/{id}',[$social,'detail'])->whereUuid('id');
@@ -42,7 +44,6 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
             Route::post('social/friends/{id}/remove',[$social,'remove'])->whereNumber('id');
             Route::post('social/friends/{id}/block',[$social,'block'])->whereNumber('id');
             Route::post('social/friends/{id}/unblock',[$social,'unblock'])->whereNumber('id');
-            Route::post('social/presence',[$social,'heartbeat'])->middleware('throttle:180,1');
             Route::post('social/challenges',[$social,'create'])->middleware('throttle:identity');
             Route::post('social/challenges/{id}/accept',[$social,'challengeAccept'])->whereUuid('id');
             Route::post('social/challenges/{id}/decline',[$social,'challengeDecline'])->whereUuid('id');
