@@ -3,6 +3,31 @@
 @if(in_array($module,[2,3,7],true)&&in_array($admin->role,['owner','content'],true))<section><p><a class="pill" href="/admin/visual-studio">فتح المحرر المرئي الجديد: عوالم · مراحل · صور · قرى ومبانٍ</a></p></section>@endif
 @if($module===3)<section><h2>Remote Content Studio</h2><p>أنشئ عوالم ومراحل، حمّل الصور، صمم القرية، وحرر المجموعات والفعاليات من برنامج Python. لا تُنشر المسودات تلقائيًا.</p><p><a class="pill" href="/admin/studio">تفعيل الاتصال وإدارة Tokens</a> <a class="pill" href="/api/v1/studio-content">معاينة المحتوى المنشور API</a></p>@if(isset($data['studio_counts']))<pre>{{ json_encode($data['studio_counts'],JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT) }}</pre>@endif</section>@endif
 @if($module===13)<section><div class="tabs">@foreach(['general'=>'عام','android'=>'Firebase Android','ios'=>'Firebase / APNs iOS','push'=>'سياسة Push','security'=>'الحسابات والأمان','privacy'=>'الخصوصية والدعم','hosting'=>'الاستضافة والمهام','google'=>'Google OAuth'] as $tab=>$label)<a class="pill" href="?tab={{ $tab }}">{{ $label }}</a>@endforeach</div><p>الأسرار لا تظهر بعد الحفظ؛ العميل والمزود يحتاجان اختبارًا فعليًا.</p>@if($data['tab']==='hosting')<pre>* * * * * /path/to/php /home/ACCOUNT/puzzlequest/artisan schedule:run &gt;&gt; /dev/null 2&gt;&amp;1</pre><p>Document Root هو public وحده. لا تعرض .env أوvendor أوstorage على الويب.</p>@endif @if($data['tab']==='push')<p>رسائل النظام فقط. حد2خلال24ساعة متحركة، صمت22–08محلي، ولاتزيد نافذة التأخير عن6ساعات. DST:أول تكرار UTC، والفجوة تنتقل لأول دقيقة محلية صالحة. Inbox مستقل عن وصول Push.</p>@endif</section>@endif
+@if($module===14 && $admin->role==='owner')
+<section>
+<h2>⚔️ PuzzleQuest Friends Arena</h2>
+<p>حالة النظام الاجتماعي: <strong>{{ $data['arena_enabled'] ? 'مفعّل' : 'موقوف' }}</strong>.
+يجب أن تكون الحسابات مؤكدة البريد؛ الطلبات والحظر ونتائج التحديات محمية من السيرفر.</p>
+<div class="cards">@foreach(($data['arena_metrics']??[]) as $name=>$value)
+<article><small>{{ $name }}</small><strong>{{ number_format($value) }}</strong></article>
+@endforeach</div>
+<form method="post" action="/admin/module/14">@csrf
+<input type="hidden" name="action" value="arena_policy">
+<label>التحكم في إنشاء الصداقات والتحديات
+<select name="enabled"><option value="1" @selected($data['arena_enabled'])>مفعّل</option>
+<option value="0" @selected(!$data['arena_enabled'])>إيقاف فوري للطلبات والتحديات الجديدة</option></select></label>
+<p>الإيقاف لا يمحو العلاقات أو التاريخ. يلزم تأكيد هوية مالك النظام.</p>
+<button type="submit">حفظ حالة Friends Arena</button></form>
+<hr>
+<h3>إلغاء تحدٍ مسيء لم يكتمل</h3>
+<form method="post" action="/admin/module/14">@csrf
+<input type="hidden" name="action" value="arena_cancel">
+<label>Challenge UUID <input dir="ltr" name="id" maxlength="36" required></label>
+<label class="check"><input type="checkbox" name="confirm" value="1" required>أؤكد مراجعة التحدي قبل إلغائه</label>
+<button type="submit">إلغاء التحدي</button></form>
+<p>Live وAsync لا يمنحان العملات أو يفتحان مراحل؛ الفائز يحسب من نتيجة محاولة البازل الموثقة لكل لاعب.</p>
+</section>
+@endif
 @if($module===9 && $admin->role==='owner')
 <section><h2>🎯 AdMob — الإعلانات والتوزيع الذكي</h2>
 <p>Android Production App ID (ثابت وقت بناء APK، وليس Ad Unit ID): <code>{{ $data['ad_android_app_id'] }}</code></p>
