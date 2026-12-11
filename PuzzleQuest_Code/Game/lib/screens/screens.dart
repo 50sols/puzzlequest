@@ -32,6 +32,7 @@ import '../widgets/world_progress.dart';
 import '../widgets/world_image_reveal.dart';
 import '../game/gameplay.dart';
 import 'player_wallet_screen.dart';
+import 'friends_arena_screen.dart';
 import '../core/content.dart';
 import '../core/studio_artwork.dart';
 import 'dart:typed_data';
@@ -66,7 +67,7 @@ const _screenTitles=<int, List<String>>{
   36:['المساعدة والدعم','Help & Support'],37:['الاتصال','Connection Recovery'],
   38:['الإعلان غير متاح','Ad Unavailable'],39:['حالات النظام','System States'],
   40:['خيارات الخصوصية','Privacy Consent'],
-  41:['محفظتي','My Wallet'],
+  41:['محفظتي','My Wallet'],42:['تحدي الأصدقاء','Friends Arena'],
 };
 
 /// Ordered CMS levels only: never skip a locked or unpublished stage.
@@ -344,7 +345,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         }),
       )));
     }
-    final showGameFooter=(id>=2 && id<=17) || (id>=25 && id<=41);
+    final showGameFooter=(id>=2 && id<=17) || (id>=25 && id<=42);
     return _blocking(Scaffold(
       bottomNavigationBar:showGameFooter?_bottomNavigation():null,
       body:PQBackdrop(bright:[2,3,4].contains(id),child:SafeArea(bottom:false,child:Column(children:[
@@ -419,6 +420,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     child:Row(mainAxisAlignment:MainAxisAlignment.spaceAround,children:[
       _nav(Icons.home_filled,2,s.tr('الرئيسية','Home')),
       _nav(Icons.public,3,s.tr('العوالم','Worlds')),
+      _nav(Icons.groups_rounded,42,s.tr('الأصدقاء','Friends')),
       _nav(Icons.assignment_turned_in,8,s.tr('المهام','Missions')),
       _nav(Icons.storefront,11,s.tr('المتجر','Shop')),
       _nav(Icons.account_balance_wallet_rounded,41,s.tr('المحفظة','Wallet')),
@@ -439,7 +441,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     return Expanded(child:InkWell(
       onTap:target==id?null:()=>_navigate(target),
       child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
-        if(target==41)PlayerWalletIcon(size:32*compact)
+        if(target==42)Icon(Icons.groups_rounded,size:32*compact,color:PQColors.gold)
+        else if(target==41)PlayerWalletIcon(size:32*compact)
         else Image.asset(art,width:32*compact,height:32*compact,fit:BoxFit.contain,
           excludeFromSemantics:true),
         FittedBox(fit:BoxFit.scaleDown,child:Text(label,maxLines:1,
@@ -463,6 +466,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     case 34:return _achievements();case 35:return _inbox();case 36:return _support();
     case 37:return _connection();case 38:return _adUnavailable();case 39:return _systemStates();
     case 40:return _consent();case 41:return PlayerWalletScreen(session:s);
+    case 42:return FriendsArenaScreen(
+      session:s,initialFriendCode:widget.extra['friend_code']?.toString(),
+      onPlay:(challengeId,levelId)=>_navigate(6,{
+        'level':levelId,'challenge':challengeId}),
+      onSelectStage:(level)=>showFriendChallengePicker(context,s,level));
     default:return PQEmpty(text:_title());
   }}
   Widget _scroll(Widget child)=>SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,8,16,24),child:child);
@@ -1459,6 +1467,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       size: size, color: earned ? Colors.white : Colors.white38),
   );
 
+  Future<void> _challengeFriendFor(LevelSpec level) async {
+    await showFriendChallengePicker(context,s,level);
+  }
   Widget _levelGridTile(LevelSpec level,int position,int stars){
     final playable=level.unlocked || stars>0;
     final completed=stars>0;
@@ -1493,6 +1504,14 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                   style:TextStyle(color:Colors.white,fontSize:19,
                     fontWeight:FontWeight.w800,
                     shadows:lighting.textShadows))),
+                Positioned(top:0,right:0,child:IconButton(
+                  key:ValueKey('challenge-stage-${level.id}'),
+                  onPressed:()=>unawaited(_challengeFriendFor(level)),
+                  tooltip:s.tr('تحدي صديق في هذه المرحلة','Challenge a friend on this stage'),
+                  constraints:const BoxConstraints.tightFor(width:38,height:38),
+                  padding:EdgeInsets.zero,
+                  icon:const Icon(Icons.sports_esports_rounded,
+                    color:PQColors.gold,size:23))),
                 if(completed)Positioned(left:0,right:0,bottom:4,
                   child:Row(mainAxisAlignment:MainAxisAlignment.center,
                     textDirection:TextDirection.ltr,children:[
@@ -1588,6 +1607,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           child: Row(children: [
             Expanded(child: PQAction(label: s.tr('ابدأ المرحلة', 'Start Level'), icon: Icons.play_arrow,
               onPressed: level.unlocked ? () => _navigate(6, {'level': level.id}) : null)),
+            const SizedBox(width:8),
+            IconButton(
+              key:const ValueKey('preview-challenge-friend'),
+              tooltip:s.tr('تحدي صديق','Challenge a friend'),
+              color:PQColors.gold,icon:const Icon(Icons.sports_esports_rounded),
+              onPressed:()=>unawaited(_challengeFriendFor(level))),
             PopupMenuButton<String>(
               tooltip: s.tr('خيارات المرحلة', 'Level options'),
               onSelected: (action) {
@@ -1647,8 +1672,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     final level=_pinnedGameplayLevel??=_currentLevel;
     final practice=_pinnedPracticeMode??=s.practiceMode;
     if(level==null)return PQEmpty(text:s.tr('المرحلة غير متاحة','Level unavailable'));
+    final challengeId=widget.extra['challenge']?.toString();
     final gameplay = PuzzleGameplay(key:_gameplayKey,level:level,session:s,
-      practice:practice,offlineTicket:widget.extra['offline']==true&&!practice,
+      challengeId:challengeId,
+      practice:challengeId==null&&practice,offlineTicket:widget.extra['offline']==true&&!practice,
       onExit:()=>Navigator.pop(context),
       onLocalCompleted: () {
         if (mounted) setState(() => _completionPending = true);
@@ -1656,13 +1683,15 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       onCompleted: (response) {
         if (!mounted) return;
         unawaited(s.refreshPlayer().catchError((Object _) {}));
-        if(!practice && response['state']=='completed'){
+        if(challengeId==null&&!practice && response['state']=='completed'){
           unawaited(MetaAppEvents.levelCompleted(
             worldId:level.worldId,levelCode:level.code,
             stars:number(response['rating'])));
         }
         Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) =>
-          ScreenPage(session: s, id: 7, extra: {'level': level.id, 'result': response})));
+          ScreenPage(session: s, id: challengeId==null?7:42,
+            extra:challengeId==null?{'level':level.id,'result':response}:
+              {'challenge':challengeId})));
       },
     );
     return Stack(fit: StackFit.expand, children: [

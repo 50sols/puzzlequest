@@ -25,8 +25,9 @@ import '../core/reward_error_messages.dart';
 
 class PuzzleGameplay extends StatefulWidget {
   const PuzzleGameplay({super.key, required this.level, required this.session,
-    required this.onCompleted, required this.onExit, this.onLocalCompleted, this.offlineTicket=false, this.practice=false});
+    required this.onCompleted, required this.onExit, this.onLocalCompleted, this.offlineTicket=false, this.practice=false, this.challengeId});
   final bool offlineTicket;
+  final String? challengeId;
   /// Practice never creates a server ticket or awards currency.
   final bool practice;
   final LevelSpec level;
@@ -71,6 +72,11 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   String? _error;
   int _elapsed=0;
   final Stopwatch _stopwatch=Stopwatch();
+  bool get _challenge=>widget.challengeId!=null;
+  String get _activeStorageKey=>_challenge
+    ?'pq.challenge_attempt.${widget.challengeId}'
+    :widget.practice?'pq.practice_attempt.${widget.level.id}':
+      'pq.active_attempt.${widget.level.id}';
   Timer? _ticker;
   String? _selected,_hintPieceId;
   int _extraTimeAds=0,_skipAdsVerified=0,_shufflesUsed=0,_shuffleAdsVerified=0;
@@ -171,7 +177,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       // Restore an active server-authorized attempt; never mint a new attempt
       // on app restart when a resumable one already exists.
       final prefs=await SharedPreferences.getInstance();
-      final activeKey=widget.practice?'pq.practice_attempt.${widget.level.id}':'pq.active_attempt.${widget.level.id}';
+      if(_challenge&&widget.session.offline)throw StateError('Challenge requires internet');
+      final activeKey=_activeStorageKey;
       final storedId=prefs.getString(activeKey);
       Map<String,dynamic>? attempt;
       if(widget.practice){
@@ -203,6 +210,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         final cached=prefs.getString('pq.attempt_snapshot.$storedId');
         if(cached!=null){attempt=obj(jsonDecode(cached));}
       }
+      if(attempt==null&&_challenge){
+        attempt=await widget.session.api.post('social/challenges/${widget.challengeId}/start');
+      }
       if(attempt==null){
         final opKey='pq.attempt_creation_op.${widget.level.id}';
         final operation=prefs.getString(opKey)??const Uuid().v4();
@@ -220,7 +230,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       final id='${activeAttempt['id']}';
       if(id=='null')throw const FormatException('Missing attempt id');
       await prefs.setString(activeKey,id);
-      await prefs.remove('pq.attempt_creation_op.${widget.level.id}');
+      if(!_challenge)await prefs.remove('pq.attempt_creation_op.${widget.level.id}');
       if(activeAttempt['offline']==true)await prefs.setString('pq.attempt_snapshot.$id',jsonEncode(activeAttempt));
       final journal=await PlacementJournal.restore(id);
       journal.placed.addAll(arr(activeAttempt['placed_piece_ids']).map((e)=>'$e'));
@@ -302,7 +312,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if (result['state']=='completed') {
       _stopwatch.stop();_finished=true;
       await _journal!.discardAfterServerConfirmation();
-      await (await SharedPreferences.getInstance()).remove('pq.active_attempt.${widget.level.id}');
+      await (await SharedPreferences.getInstance()).remove(_activeStorageKey);
       if (mounted) widget.onCompleted(result);
     }
   }
@@ -327,7 +337,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   }
   Future<void> _expireTime() async {
     if(_finished||_expiredPromptOpen||!mounted)return;
-    if(_practice||_offlineTicket){await _fail();return;}
+    if(_practice||_offlineTicket||_challenge){await _fail();return;}
     _expiredPromptOpen=true;
     if(!_paused)await _pause(fromLifecycle:true);
     if(!mounted){_expiredPromptOpen=false;return;}
@@ -354,7 +364,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   }
 
   Future<Map<String,dynamic>?> _verifiedReward(String kind) async {
-    if(_attemptId==null||_watchingAd||!mounted||_practice||_offlineTicket)return null;
+    if(_attemptId==null||_watchingAd||!mounted||_practice||_offlineTicket||_challenge)return null;
     setState((){
       _watchingAd=true;
       _adLoadingMessage=widget.session.tr('جارٍ تجهيز إعلان المكافأة…',
@@ -456,7 +466,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
   Future<void> _shuffleFromTray({bool fromPauseMenu=false}) async {
-    if(_finished||_terminal||_watchingAd||_rewardActionBusy||
+    if(_challenge||_finished||_terminal||_watchingAd||_rewardActionBusy||
         (_paused&&!fromPauseMenu)||_remainingPieces.length<2)return;
     _rewardActionBusy=true;
     final resumeAfter=!_paused||fromPauseMenu;
@@ -680,12 +690,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           const SizedBox(height:16),
           PuzzlePopupButton(onPressed:()=>Navigator.pop(modal),child:Text(widget.session.tr('استئناف','Resume'))),
           const SizedBox(height:8),
-          ListTile(leading:const Icon(Icons.shuffle),title:Text(widget.session.tr('خلط القطع','Shuffle')),
+          if(!_challenge)ListTile(leading:const Icon(Icons.shuffle),title:Text(widget.session.tr('خلط القطع','Shuffle')),
             subtitle:Text(_shufflesUsed==0
               ?widget.session.tr('أول خلطة مجانية لكل محاولة','First shuffle free per attempt')
               :widget.session.tr('كل خلطة أخرى مقابل إعلان مكافأة','Each later shuffle needs a rewarded ad')),
             onTap:()async{Navigator.pop(modal);await _shuffleFromTray(fromPauseMenu:true);}),
-          ListTile(leading:const Icon(Icons.restart_alt),title:Text(widget.session.tr('إعادة المحاولة','Restart')),
+          if(!_challenge)ListTile(leading:const Icon(Icons.restart_alt),title:Text(widget.session.tr('إعادة المحاولة','Restart')),
             onTap:()async{
               final confirmed=await showDialog<bool>(context:modal,builder:(ctx)=>PuzzleDialog(
                 title:Text(widget.session.tr('إعادة المرحلة؟','Restart level?')),
@@ -703,10 +713,11 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   }
   Future<void> restartPractice() async { if(_practice)await _restart(); }
   Future<void> _restart() async {
+    if(_challenge)return; // The challenge has one pinned attempt, never reroll.
     _stopwatch.stop();_stopwatch.reset();
     _ticker?.cancel();
     final prefs=await SharedPreferences.getInstance();
-    await prefs.remove(_practice?'pq.practice_attempt.${widget.level.id}':'pq.active_attempt.${widget.level.id}');
+    await prefs.remove(_activeStorageKey);
     if(_practice)await _journal?.discardAfterServerConfirmation();
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     if(!mounted)return;
@@ -722,7 +733,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     await _initialize();
   }
   Future<void> _hint() async {
-    if(_terminal||_attemptId==null||_manifest==null || _watchingAd)return;
+    if(_challenge||_terminal||_attemptId==null||_manifest==null || _watchingAd)return;
     final choice=await showDialog<String>(context:context,builder:(ctx)=>PuzzleDialog(
       title:Text(widget.session.tr('رصيد التلميحات: ${widget.session.hints}',
         'Available hints: ${widget.session.hints}')),
@@ -857,7 +868,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           ])),
       ));
   Future<void> _showFullImage() async {
-    if(_watchingAd || _attemptId==null)return;
+    if(_challenge||_watchingAd || _attemptId==null)return;
     final choice=await showPuzzleSheet<String>(context:context,backgroundColor:PQColors.surface,
       builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
         Text(widget.session.tr('عرض الصورة الكاملة','Preview completed image'),
@@ -999,6 +1010,11 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       if(!didPop && !_watchingAd)_pause();
     },child:Stack(children:[
       AbsorbPointer(absorbing:_watchingAd,child:Column(children:[
+       if(_challenge)Padding(padding:const EdgeInsets.all(6),
+         child:Text(s.tr('⚔️ تحدي الأصدقاء • دون مساعدات أو إعلانات • نتيجة موثقة',
+           '⚔️ Friends challenge • No boosters or ads • Verified score'),
+           textAlign:TextAlign.center,
+           style:const TextStyle(color:PQColors.gold,fontSize:12))),
        if(_practice)Padding(padding:const EdgeInsets.all(6),
          child:Text(s.tr('لعب تدريبي دون إنترنت — لا مكافآت أو نجوم معتمدة',
            'Offline practice — no verified coins or stars'),
@@ -1011,7 +1027,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         Semantics(label: s.tr('القطع المثبتة', 'Placed pieces'),
           child: Text('${_journal!.placed.length}/${manifest.pieces.length}')),
         const SizedBox(width: 6),
-        if(!_practice&&!_offlineTicket)IconButton(
+        if(!_challenge&&!_practice&&!_offlineTicket)IconButton(
           key:const ValueKey('rewarded-extra-time'),
           visualDensity:VisualDensity.compact,
           tooltip:s.tr('شاهد إعلانًا لإضافة 30 ثانية','Watch ad for 30 seconds'),
@@ -1159,13 +1175,13 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         Expanded(child:_gameTool(label:s.tr('تلميح','Hint'),
           key:const ValueKey('game-tool-hint'),
           asset:'assets/design/art/rewards/hint_bulb.png',
-          onTap:_practice?()=>_showError(s.tr('التلميحات تتطلب اتصالًا','Hints require an online connection')):_hint,
+          onTap:_challenge?null:_practice?()=>_showError(s.tr('التلميحات تتطلب اتصالًا','Hints require an online connection')):_hint,
           badge:s.hints>0?'${s.hints}':null)),
         const SizedBox(width:4),
         Expanded(child:_gameTool(label:s.tr('الصورة','Image'),
           key:const ValueKey('game-tool-full-image'),
           asset:'assets/design/ui/icons/video.png',
-          onTap:_practice?_showPracticeImage:_showFullImage)),
+          onTap:_challenge?null:_practice?_showPracticeImage:_showFullImage)),
         const SizedBox(width:4),
         Expanded(child:_gameTool(label:s.tr('إيقاف','Pause'),
           key:const ValueKey('game-tool-pause'),
@@ -1176,14 +1192,14 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           asset:'assets/design/art/rewards/puzzle_piece.png',
           overlay:_shufflesUsed==0?Icons.shuffle_rounded:Icons.ondemand_video_rounded,
           badge:_shufflesUsed==0?s.tr('مجاني','FREE'):s.tr('إعلان','AD'),
-          onTap:()=>_shuffleFromTray())),
+          onTap:_challenge?null:()=>_shuffleFromTray())),
         const SizedBox(width:4),
         Expanded(child:_gameTool(label:s.tr('تخطي','Skip'),
           key:const ValueKey('game-tool-skip'),
           asset:'assets/design/art/rewards/stars_three.png',
           overlay:Icons.ondemand_video_rounded,
-          badge:_practice||_offlineTicket?null:'$_skipAdsVerified/$_skipTarget',
-          onTap:_practice||_offlineTicket?null:_showSkipStageChoice,
+          badge:_practice||_offlineTicket||_challenge?null:'$_skipAdsVerified/$_skipTarget',
+          onTap:_practice||_offlineTicket||_challenge?null:_showSkipStageChoice,
           allowWhenExpired:true)),
       ])),
     ])),

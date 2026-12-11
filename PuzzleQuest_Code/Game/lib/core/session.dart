@@ -100,6 +100,13 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   // Cached server data is display-only. It must never authorize an offline claim.
   final Set<String> _staleResponses = {};
   Timer? _recoveryTimer;
+  Timer? _friendsPresenceTimer;
+  Future<void> heartbeatFriendsPresence() async {
+    if(!_foreground || !authenticated || offline || guest || player['email_verified']!=true) return;
+    try {await api.post('social/presence',{});} catch (_) {
+      // Presence is best effort. Never fake an online server confirmation.
+    }
+  }
   bool _watchingRecovery=false, _foreground=true, _recovering=false;
   bool reauthenticationRequired=false;
   int recoveryEpoch=0;
@@ -127,6 +134,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
         unawaited(recoverOnline());
       }
     });
+    _friendsPresenceTimer=Timer.periodic(const Duration(seconds:45),(_){
+      if(_foreground)unawaited(heartbeatFriendsPresence());
+    });
+    unawaited(heartbeatFriendsPresence());
     // Also reconcile saved journals when the application starts online.
     if(authenticated && !reauthenticationRequired)unawaited(recoverOnline());
   }
@@ -135,6 +146,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state){
     _foreground=state==AppLifecycleState.resumed;
     if(_foreground)unawaited(checkServerStatus());
+    if(_foreground)unawaited(heartbeatFriendsPresence());
     if(_foreground && authenticated && !reauthenticationRequired){
       unawaited(recoverOnline());
       // Reconcile a permission changed from Android/iOS system Settings.
@@ -713,7 +725,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     return pushRegistrationState=='registered';
   }
   @override
-  void dispose() { _statusTimer?.cancel(); _recoveryTimer?.cancel();
+  void dispose() { _statusTimer?.cancel(); _recoveryTimer?.cancel(); _friendsPresenceTimer?.cancel();
     if(_watchingRecovery)WidgetsBinding.instance.removeObserver(this);
     _pushService?.dispose();worldDownloads.dispose();_artworkPrefetch.dispose();api.dispose();super.dispose();}
 }

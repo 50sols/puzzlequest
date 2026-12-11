@@ -6,7 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB,Hash,Storage};
 use Illuminate\Support\Str;
 final class AdminController extends Controller {
-    public const MODULES=[1=>'نظرة عامة',2=>'العوالم والمراحل',3=>'نشر أصول المراحل',4=>'المتجر والاقتصاد',5=>'المكافآت اليومية',6=>'اللاعبون والتقدم',7=>'مباني القرية',8=>'المهام والمجموعات',9=>'الإعلانات والتحقق',10=>'الخصوصية والدعم',11=>'تحديثات النظام والنسخ',12=>'الإشعارات والجدولة',13=>'إعدادات النظام'];
+    public const MODULES=[1=>'نظرة عامة',2=>'العوالم والمراحل',3=>'نشر أصول المراحل',4=>'المتجر والاقتصاد',5=>'المكافآت اليومية',6=>'اللاعبون والتقدم',7=>'مباني القرية',8=>'المهام والمجموعات',9=>'الإعلانات والتحقق',10=>'الخصوصية والدعم',11=>'تحديثات النظام والنسخ',12=>'الإشعارات والجدولة',13=>'إعدادات النظام',14=>'ساحة تحدي الأصدقاء'];
     public function __construct(private Settings $settings){}
     public function login(){return view('admin.login');}
     public function authenticate(Request $r){$d=$r->validate(['email'=>'required|email:rfc','password'=>'required|string|max:256']);$a=DB::table('admins')->where('email',strtolower($d['email']))->where('active',true)->first();if(!$a||!Hash::check($d['password'],$a->password))return back()->withErrors(['login'=>'بيانات الدخول غير صحيحة'])->onlyInput('email');$r->session()->regenerate();$r->session()->put(['admin_id'=>$a->id,'admin_reauth_at'=>time()]);$this->settings->audit($a->id,'admin.login');return redirect('/admin');}
@@ -65,6 +65,21 @@ final class AdminController extends Controller {
                         });
                 }
                 break;
+            case 14:
+                $data['arena_metrics']=[
+                    'friendships'=>DB::table('friendships')->count(),
+                    'pending_requests'=>DB::table('friend_requests')->where('state','pending')->count(),
+                    'online_players'=>DB::table('player_presence')->where('invisible',false)
+                        ->where('last_seen_at','>=',now()->subSeconds(90))->count(),
+                    'pending_challenges'=>DB::table('friend_challenges')->where('state','pending')->count(),
+                    'accepted_challenges'=>DB::table('friend_challenges')->where('state','accepted')->count(),
+                    'completed_challenges'=>DB::table('friend_challenges')->where('state','completed')->count(),
+                ];
+                $data['arena_enabled']=$this->settings->get('friends_arena_enabled',true);
+                $data['records']=DB::table('friend_challenges')
+                    ->orderByDesc('created_at')->limit(80)
+                    ->get(['id','creator_id','opponent_id','level_id','mode','state','winner_id','created_at']);
+                break;
             case 13:$data['tab']=$r->query('tab','general');$data['settings']=DB::table('settings')->get(['key','secret','updated_at']);$data['legal']=DB::table('legal_documents')->get();$data['admins']=DB::table('admins')->get(['id','name','email','role','active']);$data['runtime']=['version'=>app(Updates::class)->version(),'PHP'=>PHP_VERSION,'Laravel'=>app()->version(),'domain'=>config('app.url'),'Firebase'=>config('puzzlequest.firebase_project'),'Google Audience'=>config('puzzlequest.google_client_id')];break;
         }
         $forms=config('admin_forms.'.$module,[]);
@@ -84,7 +99,7 @@ final class AdminController extends Controller {
         if($module===2&&!empty($forms[0]['fields'][0]))$forms[0]['fields'][0]['options']=DB::table('worlds')->orderBy('position')->pluck('id')->all();
         return view('admin.module',['module'=>$module,'title'=>self::MODULES[$module],'modules'=>self::MODULES,'admin'=>$r->attributes->get('admin'),'data'=>$data,'forms'=>$forms]);
     }
-    public function action(Request $r,int $module){$this->allow($r,$module,true);$admin=$r->attributes->get('admin');$action=$r->string('action')->toString();if(in_array($module,[4,5,6,7,9,11,13],true)&&time()-(int)$r->session()->get('admin_reauth_at',0)>600)return back()->withErrors(['reauth'=>'أكد كلمة المرور أولًا؛ انتهت صلاحية التأكيد.']);
+    public function action(Request $r,int $module){$this->allow($r,$module,true);$admin=$r->attributes->get('admin');$action=$r->string('action')->toString();if(in_array($module,[4,5,6,7,9,11,13,14],true)&&time()-(int)$r->session()->get('admin_reauth_at',0)>600)return back()->withErrors(['reauth'=>'أكد كلمة المرور أولًا؛ انتهت صلاحية التأكيد.']);
         try{$subject=null;$result=[];switch($action){
             case 'world':abort_unless($module===2,403);$d=$r->validate(['id'=>'required|exists:worlds,id','published'=>'required|boolean']);if($d['published']&&!DB::table('levels')->where('world_id',$d['id'])->where('published',true)->exists())throw new \RuntimeException('لا يمكن نشر عالم بلا مراحل حقيقية منشورة.');DB::table('worlds')->where('id',$d['id'])->update(['published'=>$d['published'],'updated_at'=>now()]);$subject=$d['id'];break;
             case 'level_unpublish':abort_unless($module===2,403);$d=$r->validate(['id'=>'required|exists:levels,id']);DB::table('levels')->where('id',$d['id'])->update(['published'=>false,'updated_at'=>now()]);$subject=$d['id'];break;
@@ -195,6 +210,17 @@ final class AdminController extends Controller {
                 }
                 $result=DB::transaction(fn()=>['recipients'=>app(Notifications::class)->schedule($c)]);$subject=$d['id'];break;
             case 'campaign_cancel':abort_unless($module===12,403);$d=$r->validate(['id'=>'required|uuid']);DB::table('push_campaigns')->where('id',$d['id'])->update(['state'=>'cancelled','updated_at'=>now()]);DB::table('push_deliveries')->where('campaign_id',$d['id'])->whereIn('state',['pending','waiting_timezone'])->update(['state'=>'cancelled','updated_at'=>now()]);$subject=$d['id'];break;
+            case 'arena_policy':
+                abort_unless($module===14&&$admin->role==='owner',403);
+                $d=$r->validate(['enabled'=>'required|boolean']);
+                $this->settings->set('friends_arena_enabled',(bool)$d['enabled']);
+                $result=['enabled'=>(bool)$d['enabled']];$subject='friends-arena';break;
+            case 'arena_cancel':
+                abort_unless($module===14&&$admin->role==='owner',403);
+                $d=$r->validate(['id'=>'required|uuid','confirm'=>'required|accepted']);
+                $count=DB::table('friend_challenges')->where('id',$d['id'])
+                    ->whereIn('state',['pending','accepted'])->update(['state'=>'cancelled','updated_at'=>now()]);
+                $result=['cancelled'=>$count===1];$subject=$d['id'];break;
             case 'settings':abort_unless($module===13&&$admin->role==='owner',403);$result=$this->saveSettings($r);break;
             case 'legal':abort_unless($module===13&&$admin->role==='owner',403);$d=$r->validate(['slug'=>'required|in:privacy,terms,delete-account,help','locale'=>'required|in:ar,en','version'=>'required|string|max:100','body'=>'required|string|min:100|max:100000','approved'=>'required|accepted']);DB::table('legal_documents')->updateOrInsert(['slug'=>$d['slug'],'locale'=>$d['locale']],['version'=>$d['version'],'body'=>$d['body'],'approved'=>true,'published_at'=>now(),'updated_at'=>now(),'created_at'=>now()]);$subject=$d['slug'].':'.$d['locale'];break;
             case 'admin_create':abort_unless($module===13&&$admin->role==='owner',403);$d=$r->validate(['name'=>'required|string|max:100','email'=>'required|email:rfc|max:254|unique:admins,email','password'=>'required|string|min:12|max:128','role'=>'required|in:owner,content,support,analyst']);DB::table('admins')->insert(['name'=>$d['name'],'email'=>strtolower($d['email']),'password'=>Hash::make($d['password']),'role'=>$d['role'],'created_at'=>now(),'updated_at'=>now()]);break;

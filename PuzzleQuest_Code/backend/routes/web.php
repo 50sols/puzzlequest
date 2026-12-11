@@ -4,6 +4,13 @@ use Illuminate\Support\Facades\{Route,DB};
 use Illuminate\Http\Request;
 use App\Http\Controllers\AdminController;
 Route::get('/',fn()=>redirect('/admin'));
+// Shareable friend invitation. No player identity is disclosed publicly.
+Route::get('/f/{code}',function(string $code){
+    return response()->view('friend-invite',['code'=>$code],200)
+        ->header('Cache-Control','public,max-age=120')
+        ->header('X-Content-Type-Options','nosniff')
+        ->header('Referrer-Policy','no-referrer');
+})->where('code','[0-9]{10}')->middleware('throttle:60,1');
 Route::get('/health',function(){try{DB::select('SELECT 1');$ready=is_file(storage_path('installed.lock'));return response()->json(['application'=>$ready?'ready':'not_installed','database'=>'reachable','version'=>app(\App\Services\Updates::class)->version()],$ready?200:503);}catch(\Throwable $e){return response()->json(['application'=>'unavailable'],503);}});
 // Public app-ads.txt must be plain text and accessible without an admin session.
 Route::get('/app-ads.txt', function () {
