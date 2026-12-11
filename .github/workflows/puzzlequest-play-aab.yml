@@ -1,6 +1,6 @@
 name: PuzzleQuest | Play Store Signed AAB
 
-# Manual dispatch remains supported. One guarded main push builds v1.2.16/code24
+# Manual dispatch remains supported. One guarded main push builds v1.2.17/code25
 # as a signed, reviewable artifact ONLY; no automatic Google Play publishing.
 on:
   push:
@@ -14,12 +14,12 @@ on:
       version_name:
         description: "SemVer versionName"
         required: true
-        default: "1.2.16"
+        default: "1.2.17"
         type: string
       version_code:
         description: "Unused Google Play versionCode"
         required: true
-        default: "24"
+        default: "25"
         type: string
       enable_push:
         description: "Enable real FCM only after device/backend QA"
@@ -41,15 +41,15 @@ concurrency:
 
 jobs:
   signed-aab:
-    if: "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release(puzzlequest): signed v1.0.32 dashboard update')) }}"
+    if: "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release(puzzlequest): signed Play 1.2.17 code25')) }}"
     name: Exact-SHA QA and signed original-package AAB
     runs-on: ubuntu-latest
     timeout-minutes: 65
     environment: play-production
     env:
       PLAY_EXPECTED_SHA: ${{ github.event_name == 'push' && github.sha || inputs.expected_sha }}
-      PLAY_VERSION_NAME: ${{ github.event_name == 'push' && '1.2.16' || inputs.version_name }}
-      PLAY_VERSION_CODE: ${{ github.event_name == 'push' && '24' || inputs.version_code }}
+      PLAY_VERSION_NAME: ${{ github.event_name == 'push' && '1.2.17' || inputs.version_name }}
+      PLAY_VERSION_CODE: ${{ github.event_name == 'push' && '25' || inputs.version_code }}
       PLAY_PUSH_CONFIGURED: ${{ github.event_name == 'push' && 'false' || inputs.enable_push }}
       PLAY_LIVE_ADS: ${{ github.event_name == 'push' || inputs.enable_paid_ads }}
     defaults:

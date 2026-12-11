@@ -25,4 +25,23 @@ void main(){
       'challenge_id':'a','world_id':'green_valley',
       'verified':12,'required':35,'ready':true}).ready,false);
   });
+  test('remote goal changes both digits and the unlock threshold without new art',(){
+    final pending=OfflineDownloadTask.fromServer({
+      'challenge_id':'x','world_id':'green_valley',
+      'verified':35,'required':50,'ready':true});
+    expect(pending.verified,35);
+    expect(pending.required,50);
+    expect(pending.ready,false);
+    final ready=OfflineDownloadTask.fromServer({
+      'challenge_id':'x','world_id':'green_valley',
+      'verified':50,'required':50,'ready':true});
+    expect(ready.required,50);
+    expect(ready.verified,50);
+    expect(ready.ready,true);
+  });
+  test('legacy response without required uses 35 for backwards compatibility',(){
+    final task=OfflineDownloadTask.fromServer({
+      'challenge_id':'a','world_id':'green_valley','verified':0,'ready':false});
+    expect(task.required,35);
+  });
 }

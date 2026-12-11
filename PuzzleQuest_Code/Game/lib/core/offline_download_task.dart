@@ -10,14 +10,19 @@ class OfflineDownloadTask {
   final bool ready;
 
   factory OfflineDownloadTask.fromServer(Map<String,dynamic> data){
-    const requiredViews=35;
-    final count=(data['verified'] as num?)?.toInt()??0;
+    // The backend controls the requirement; 35 is the legacy API fallback.
+    // Never use a value supplied by an ad callback as the required amount.
+    final supplied=data['required'];
+    final parsed=supplied is num ?supplied.toInt()
+      :int.tryParse('${supplied??''}');
+    final requiredViews=parsed!=null && parsed>=1 && parsed<=1000 ?parsed:35;
+    final rawCount=(data['verified'] as num?)?.toInt()??0;
     return OfflineDownloadTask(
       id:'${data['challenge_id']??''}',
       worldId:'${data['world_id']??''}',
-      verified:count.clamp(0,requiredViews).toInt(),
+      verified:rawCount.clamp(0,requiredViews).toInt(),
       required:requiredViews,
-      ready:count==requiredViews && data['ready']==true,
+      ready:rawCount==requiredViews && data['ready']==true,
     );
   }
 }

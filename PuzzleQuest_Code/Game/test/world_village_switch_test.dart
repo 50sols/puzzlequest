@@ -10,7 +10,7 @@ import 'package:puzzlequest_game/core/models.dart';
 import 'package:puzzlequest_game/core/theme.dart';
 import 'package:puzzlequest_game/screens/screens.dart';
 import 'package:puzzlequest_game/widgets/published_village_scene.dart';
-import 'package:puzzlequest_game/widgets/game_art_button.dart';
+import 'package:puzzlequest_game/widgets/home_action_buttons.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -142,7 +142,7 @@ void main() {
       home:ScreenPage(session:s,id:2)));
     await tester.pump();
     final play=find.byWidgetPredicate((widget)=>
-      widget is GameArtButton && widget.label=='Play');
+      widget is HomePlayButton && widget.label=='Play');
     expect(play,findsOneWidget);
     await tester.tap(play);
     await tester.pump();
