@@ -1,7 +1,7 @@
 <?php
 namespace Tests\Feature;
 
-use App\Services\Identity;
+use App\Services\{Identity,Settings};
 use App\Support\Json;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -15,6 +15,11 @@ final class FriendsArenaTest extends TestCase {
     protected function setUp(): void {
         parent::setUp();
         $this->seed(DatabaseSeeder::class);
+        app(Settings::class)->set('ad_monetization',[
+            'production_live'=>true,'rewarded_enabled'=>true,
+            'banner_enabled'=>false,'interstitial_enabled'=>false,
+            'units'=>['android_rewarded'=>'ca-app-pub-3218037275900725/0123456789'],
+        ]);
     }
 
     private function player(string $name): array {
