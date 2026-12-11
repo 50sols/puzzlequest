@@ -1,0 +1,74 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:puzzlequest_game/game/puzzle_clock_sync.dart';
+
+void main() {
+  Map<String,dynamic> reply({
+    String state='playing',
+    int elapsed=146000,
+    int remaining=94000,
+    int limit=240000,
+  }) => {
+    'id':'server-attempt',
+    'state':state,
+    'elapsed_ms':elapsed,
+    'remaining_ms':remaining,
+    'time_limit_ms':limit,
+  };
+
+  test('A normal 36-piece stage retains its server-confirmed 01:34', () {
+    final snapshot=PuzzleClockSnapshot.fromServer(reply());
+    expect(snapshot.remainingMs,94000);
+    expect(snapshot.elapsedMs,146000);
+    expect(snapshot.playing,isTrue);
+    expect(snapshot.expired,isFalse);
+  });
+
+  test('Server expiry corrects a locally stale positive HUD to 00:00', () {
+    // Reproduces the reported screenshot: UI once showed 01:34 while a
+    // server-expired mutation immediately opened the Time is up dialog.
+    final snapshot=PuzzleClockSnapshot.fromServer(
+      reply(state:'timed_out',elapsed:240000,remaining:0));
+    expect(snapshot.elapsedMs,240000);
+    expect(snapshot.remainingMs,0);
+    expect(snapshot.expired,isTrue);
+  });
+
+  test('A verified thirty-second extension must invalidate a stale timeout', () {
+    // After a rewarded ad is actually granted, the server is definitive.
+    final refreshed=PuzzleClockSnapshot.fromServer(reply(
+      elapsed:240000,remaining:30000,limit:270000));
+    expect(refreshed.expired,isFalse);
+    expect(refreshed.playing,isTrue);
+    expect(refreshed.remainingMs,30000);
+  });
+
+  test('Paused server attempt with remaining time is not expired', () {
+    final paused=PuzzleClockSnapshot.fromServer(reply(
+      state:'paused',elapsed:178000,remaining:62000));
+    expect(paused.expired,isFalse);
+    expect(paused.playing,isFalse);
+  });
+
+  test('Finished puzzle does not trigger an expiry modal', () {
+    final finished=PuzzleClockSnapshot.fromServer(reply(
+      state:'completed',elapsed:240000,remaining:0));
+    expect(finished.completed,isTrue);
+    expect(finished.expired,isFalse);
+  });
+
+  test('Server remaining time wins over a stale elapsed clock', () {
+    final response=PuzzleClockSnapshot.fromServer(reply(
+      elapsed:146000,remaining:0));
+    expect(response.elapsedMs,240000);
+    expect(response.expired,isTrue);
+  });
+
+  test('Corrupt and missing server clock metadata are rejected', () {
+    expect(()=>PuzzleClockSnapshot.fromServer({'state':'playing'}),
+      throwsFormatException);
+    expect(()=>PuzzleClockSnapshot.fromServer(reply(
+      elapsed:-1)),throwsFormatException);
+    expect(()=>PuzzleClockSnapshot.fromServer(reply(
+      remaining:-1)),throwsFormatException);
+  });
+}

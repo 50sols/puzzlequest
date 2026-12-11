@@ -21,6 +21,7 @@ import 'piece_tray_order.dart';
 import '../widgets/puzzle_board_guides.dart';
 import '../widgets/component_library.dart';
 import 'timed_preview.dart';
+import 'puzzle_clock_sync.dart';
 import '../core/reward_error_messages.dart';
 
 class PuzzleGameplay extends StatefulWidget {
@@ -71,6 +72,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   bool _loading=true,_paused=false,_submitting=false,_finished=false,_offlineTicket=false,_practice=false,_exiting=false,_localComplete=false,_syncPending=false;
   String? _error;
   int _elapsed=0;
+  int? _serverTimeLimitMs;
+  bool _checkingExpiry=false,_pollingServerClock=false;
+  DateTime _lastServerClockPoll=DateTime.fromMillisecondsSinceEpoch(0);
   final Stopwatch _stopwatch=Stopwatch();
   bool get _challenge=>widget.challengeId!=null;
   String get _activeStorageKey=>_challenge
@@ -124,8 +128,117 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     super.dispose();
   }
   int get _activeMs=>_elapsed+_stopwatch.elapsedMilliseconds;
-  int get _remaining=>math.max(0,
-    (PuzzleGameplayPolicy.durationSeconds(widget.level.pieceCount)+30*_extraTimeAds)*1000-_activeMs);
+  int get _limitMs=>_serverTimeLimitMs??
+    (PuzzleGameplayPolicy.durationSeconds(widget.level.pieceCount)+30*_extraTimeAds)*1000;
+  int get _remaining=>math.max(0,_limitMs-_activeMs);
+
+  /// An online attempt's server elapsed/remaining time is authoritative.
+  /// Rebase the local Stopwatch after each acknowledged action so the HUD
+  /// never claims 01:34 when the server has already exhausted the attempt.
+  PuzzleClockSnapshot? _applyServerClock(Map<String,dynamic> response){
+    if(!mounted||_finished||_practice||_offlineTicket)return null;
+    PuzzleClockSnapshot snapshot;
+    try{snapshot=PuzzleClockSnapshot.fromServer(response);}
+    on FormatException{return null;}
+    final wasRunning=_stopwatch.isRunning;
+    _stopwatch.stop();
+    _serverTimeLimitMs=snapshot.limitMs;
+    _elapsed=snapshot.elapsedMs;
+    if(response.containsKey('extra_time_ads')){
+      _extraTimeAds=number(response['extra_time_ads']);
+    }
+    _stopwatch.reset();
+    if(wasRunning&&!_paused&&snapshot.playing&&!_localComplete){
+      _stopwatch.start();
+    }
+    setState((){});
+    return snapshot;
+  }
+
+  /// Confirm an apparent timeout before showing a non-dismissible modal.
+  /// A late piece-event response can race an already granted +30s reward.
+  Future<void> _resolveClockExpiry([Map<String,dynamic>? serverHint]) async {
+    if(_checkingExpiry||_finished||_expiredPromptOpen||!mounted)return;
+    if(_practice||_offlineTicket){
+      if(_remaining==0)await _fail();
+      return;
+    }
+    if(_attemptId==null)return;
+    _checkingExpiry=true;
+    try{
+      Map<String,dynamic> fresh;
+      try{
+        fresh=await widget.session.api.get('attempts/$_attemptId');
+      }catch(error){
+        // The preceding mutation reply may itself be authoritative.
+        if(serverHint==null){
+          _stopwatch.stop();
+          if(mounted){
+            setState(()=>_paused=true);
+            _showError(widget.session.tr(
+              'تعذر تأكيد الوقت من السيرفر. تم إيقاف المؤقت مؤقتًا لحماية المحاولة؛ تحقق من اتصالك ثم استأنف.',
+              'Could not confirm server time. The clock is paused until the connection is restored.'));
+          }
+          return;
+        }
+        fresh=serverHint;
+      }
+      if(!mounted||_finished)return;
+      final snapshot=_applyServerClock(fresh);
+      if(snapshot==null)return;
+      if(snapshot.completed){
+        await _handleServerEvents(fresh);
+        return;
+      }
+      if(snapshot.expired){
+        await _expireTime();
+        return;
+      }
+      // A stale clock_expired reply must never open Time is up after a valid
+      // extension. Restore the server state before accepting new placements.
+      if(snapshot.state=='paused'){
+        _stopwatch.stop();
+        if(mounted)setState(()=>_paused=true);
+        await _resume();
+      }else if(snapshot.playing&&!_paused&&!_stopwatch.isRunning){
+        // Server recovered from a stale client timeout; continue normal play.
+        _stopwatch.start();
+        if(mounted)setState((){});
+      }
+    }finally{
+      _checkingExpiry=false;
+    }
+  }
+
+  /// Periodic reconciliation also catches a failed lifecycle pause request:
+  /// server elapsed can otherwise drift from the local foreground stopwatch.
+  Future<void> _pollServerClock() async {
+    if(_pollingServerClock||_checkingExpiry||_paused||_finished||
+       _submitting||_watchingAd||_rewardActionBusy||_localComplete||
+       _practice||_offlineTicket||_attemptId==null||!mounted)return;
+    _pollingServerClock=true;
+    _lastServerClockPoll=DateTime.now();
+    final id=_attemptId!;
+    try{
+      final response=await widget.session.api.get('attempts/$id');
+      if(!mounted||_finished||_attemptId!=id)return;
+      final snapshot=_applyServerClock(response);
+      if(snapshot==null)return;
+      if(snapshot.completed){
+        await _handleServerEvents(response);
+      }else if(snapshot.expired){
+        await _resolveClockExpiry(response);
+      }else if(snapshot.state=='paused'){
+        _stopwatch.stop();
+        if(mounted)setState(()=>_paused=true);
+        await _resume();
+      }
+    }catch(_){
+      // Don't pop an expiry modal from a transient connectivity failure.
+    }finally{
+      _pollingServerClock=false;
+    }
+  }
   int get _skipTarget=>PuzzleGameplayPolicy.skipAdsRequired(widget.level.pieceCount);
   bool get _terminal=>_finished||_remaining<=0||_localComplete;
   List<PuzzlePieceSpec> get _remainingPieces {
@@ -248,8 +361,15 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _trayOrder=initialPuzzleTrayOrder(
           manifest.pieces.map((piece)=>piece.id).toList(),id);
         if(!widget.practice)widget.session.registerGameplayAttempt(id);
-        _loading=false;_loadProgress=1;_elapsed=math.max(number(activeAttempt['elapsed_ms']),journal.elapsedMs);
+        _loading=false;_loadProgress=1;
+        _elapsed=widget.practice||activeAttempt['offline']==true
+          ?math.max(number(activeAttempt['elapsed_ms']),journal.elapsedMs)
+          :number(activeAttempt['elapsed_ms']);
+        _serverTimeLimitMs=widget.practice||activeAttempt['offline']==true
+          ?null:number(activeAttempt['time_limit_ms'],0)>0
+            ?number(activeAttempt['time_limit_ms']):null;
         _extraTimeAds=number(activeAttempt['extra_time_ads']);
+        _paused=activeAttempt['state']=='paused';
         _skipAdsVerified=number(activeAttempt['skip_ads_verified']);
         _shufflesUsed=number(activeAttempt['shuffles_used']);
         _shuffleAdsVerified=number(activeAttempt['shuffle_ads_verified']);
@@ -259,22 +379,33 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _localComplete = (_offlineTicket || _practice) && manifest.pieces.every((piece) => journal.placed.contains(piece.id));
         _syncPending = _localComplete && !_practice;
       });
-      if(activeAttempt['state']=='paused' && activeAttempt['offline']!=true &&
-          !_practice && _remaining>0) {
-        try{await widget.session.api.post('attempts/$id/clock',{'action':'resume'});}catch(_){}
+      if(_paused && activeAttempt['offline']!=true &&
+          !_practice && _remaining>0){
+        await _resume(); // Only start the local clock after server ACK.
       }
       if (_localComplete) {
         widget.onLocalCompleted?.call();
         unawaited(retryCompletion());
         return;
       }
-      _stopwatch.start();
+      if(!_paused && !_stopwatch.isRunning && _remaining>0){
+        _stopwatch.start();
+      }
       if (_pendingSave) unawaited(_retryPendingSave());
       unawaited(_restorePreviewIfNeeded());
-      if(_remaining==0)unawaited(_expireTime());
+      if(_remaining==0)unawaited(_resolveClockExpiry());
       _ticker=Timer.periodic(const Duration(milliseconds:300),(_){
-        if(!mounted||_paused||_finished||_localComplete)return;
-        if(_remaining==0){unawaited(_expireTime());}else {setState((){});}
+        if(!mounted||_finished||_localComplete||_paused)return;
+        if(_remaining==0){
+          unawaited(_resolveClockExpiry());
+        }else{
+          setState((){});
+          if(!_pollingServerClock&&!_checkingExpiry&&
+              DateTime.now().difference(_lastServerClockPoll)>=
+                  const Duration(seconds:12)){
+            unawaited(_pollServerClock());
+          }
+        }
       });
     }catch(e){if(mounted)setState((){_loading=false;_error='$e';});}
   }
@@ -301,9 +432,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
   Future<void> _handleServerEvents(Map<String,dynamic> result) async {
-    if (result['state']=='timed_out' || result['clock_expired']==true) {
-      await _expireTime();return;
+    if(result['state']=='timed_out' || result['clock_expired']==true){
+      await _resolveClockExpiry(result);return;
     }
+    _applyServerClock(result);
     final acknowledged=arr(result['placed_piece_ids']).map((x)=>'$x').toSet();
     if (acknowledged.containsAll(_journal!.events.map((e)=>'${e['piece_id']}'))) {
       await _journal!.markAcknowledged();
@@ -336,11 +468,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     } finally {_restoringPreview=false;}
   }
   Future<void> _expireTime() async {
-    if(_finished||_expiredPromptOpen||!mounted)return;
+    if(_finished||_expiredPromptOpen||!mounted||_remaining>0)return;
     if(_practice||_offlineTicket||_challenge){await _fail();return;}
     _expiredPromptOpen=true;
     if(!_paused)await _pause(fromLifecycle:true);
-    if(!mounted){_expiredPromptOpen=false;return;}
+    // Another request may have granted more time during the pause.
+    if(!mounted||_remaining>0){_expiredPromptOpen=false;return;}
     final choice=await showDialog<String>(context:context,barrierDismissible:false,
       builder:(ctx)=>PuzzleDialog(
         title:Text(widget.session.tr('انتهى الوقت','Time is up')),
@@ -402,15 +535,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(result['state']=='completed'){
       _finished=true;_stopwatch.stop();widget.onCompleted(result);return;
     }
-    _stopwatch.stop();
-    setState((){
-      _extraTimeAds=number(result['extra_time_ads']);
+    _applyServerClock(result);
+    if(mounted)setState((){
       _skipAdsVerified=number(result['skip_ads_verified']);
       _shufflesUsed=number(result['shuffles_used']);
       _shuffleAdsVerified=number(result['shuffle_ads_verified']);
-      _elapsed=number(result['elapsed_ms']);
     });
-    _stopwatch.reset();
   }
   Future<void> _watchExtraTime() async {
     if(_rewardActionBusy||_finished||_practice||_offlineTicket)return;
@@ -590,18 +720,44 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     setState(()=>_paused=true);
     if(_journal!=null){_journal!.elapsedMs=_elapsed;await _journal!.persist();}
     if(_attemptId!=null && !_offlineTicket && !_practice){
-      try{await widget.session.api.post('attempts/$_attemptId/clock',{'action':'pause'});}catch(_){ /* keep local pause journal */ }
+      try{
+        final response=await widget.session.api.post('attempts/$_attemptId/clock',{'action':'pause'});
+        _applyServerClock(response);
+      }catch(_){
+        // Do not assume server pause was acknowledged. A subsequent resume
+        // rechecks the authoritative elapsed time before restarting locally.
+      }
     }
     if(fromLifecycle)_lifecyclePaused=true;
     if(!fromLifecycle&&mounted)_showPause();
   }
   Future<void> _resume() async {
-    if(_finished||_remaining<=0)return;
-    _lifecyclePaused=false;
+    if(_finished||_remaining<=0||!mounted)return;
     if(_attemptId!=null && !_offlineTicket && !_practice){
-      try{await widget.session.api.post('attempts/$_attemptId/clock',{'action':'resume'});}catch(_){/* retain local timing */}
+      try{
+        final response=await widget.session.api.post(
+          'attempts/$_attemptId/clock',{'action':'resume'});
+        if(!mounted||_finished)return;
+        final snapshot=_applyServerClock(response);
+        if(snapshot==null||!snapshot.playing){
+          if(snapshot?.expired==true && !_checkingExpiry){
+            unawaited(_resolveClockExpiry(response));
+          }
+          return;
+        }
+      }catch(error){
+        if(mounted){
+          _showError(widget.session.tr(
+            'تعذر استئناف المؤقت من السيرفر. حاول الاتصال مجددًا، ولن يستأنف العداد محليًا وحده.',
+            'Server could not resume the clock. Retry after reconnecting.'));
+          if(!_checkingExpiry)unawaited(_resolveClockExpiry());
+        }
+        return;
+      }
     }
-    _stopwatch.start();if(mounted)setState(()=>_paused=false);
+    _lifecyclePaused=false;
+    _stopwatch.start();
+    if(mounted)setState(()=>_paused=false);
   }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
@@ -726,7 +882,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _master=null;_manifest=null;_pieceImages={};_guideContours={};_selected=null;_hintPieceId=null;
     _extraTimeAds=0;_skipAdsVerified=0;_shufflesUsed=0;_shuffleAdsVerified=0;_inlinePreviewEntitlement=null;_practiceImageVisible=false;
       _boardFlashTimer?.cancel();_boardFlash=null;
-      _trayOrder=[];_elapsed=0;
+      _trayOrder=[];_elapsed=0;_serverTimeLimitMs=null;
+      _checkingExpiry=false;_pollingServerClock=false;
+      _lastServerClockPoll=DateTime.fromMillisecondsSinceEpoch(0);
       _finished=false;_paused=false;_exiting=false;_localComplete=false;_syncPending=false;_pendingSave=false;
       _practice=false;
     });

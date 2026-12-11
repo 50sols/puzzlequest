@@ -1,6 +1,6 @@
 name: PuzzleQuest | Play Store Signed AAB
 
-# Manual dispatch remains supported. One guarded main push builds v1.2.19/code27
+# Manual dispatch remains supported. One guarded main push builds v1.2.20/code28
 # with verified real Android Firebase, consent-gated FCM; no auto Play upload.
 # as a signed, reviewable artifact ONLY; no automatic Google Play publishing.
 on:
@@ -15,12 +15,12 @@ on:
       version_name:
         description: "SemVer versionName"
         required: true
-        default: "1.2.19"
+        default: "1.2.20"
         type: string
       version_code:
         description: "Unused Google Play versionCode"
         required: true
-        default: "27"
+        default: "28"
         type: string
       enable_push:
         description: "Enable real FCM only after device/backend QA"
@@ -42,15 +42,15 @@ concurrency:
 
 jobs:
   signed-aab:
-    if: "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release(puzzlequest): signed Play 1.2.19 code27 Firebase Push')) }}"
+    if: "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release(puzzlequest): signed Play 1.2.20 code28 Firebase Push')) }}"
     name: Exact-SHA QA and signed original-package AAB
     runs-on: ubuntu-latest
     timeout-minutes: 65
     environment: play-production
     env:
       PLAY_EXPECTED_SHA: ${{ github.event_name == 'push' && github.sha || inputs.expected_sha }}
-      PLAY_VERSION_NAME: ${{ github.event_name == 'push' && '1.2.19' || inputs.version_name }}
-      PLAY_VERSION_CODE: ${{ github.event_name == 'push' && '27' || inputs.version_code }}
+      PLAY_VERSION_NAME: ${{ github.event_name == 'push' && '1.2.20' || inputs.version_name }}
+      PLAY_VERSION_CODE: ${{ github.event_name == 'push' && '28' || inputs.version_code }}
       PLAY_PUSH_CONFIGURED: ${{ github.event_name == 'push' && 'true' || inputs.enable_push }}
       PLAY_LIVE_ADS: ${{ github.event_name == 'push' || inputs.enable_paid_ads }}
     defaults:
@@ -192,6 +192,7 @@ jobs:
           set -euo pipefail
           flutter analyze --no-fatal-infos
           flutter test
+          flutter test test/puzzle_clock_sync_test.dart
           flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
 
       - name: Decode upload key only into temporary runner filesystem
