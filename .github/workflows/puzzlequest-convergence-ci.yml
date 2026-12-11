@@ -164,7 +164,7 @@ jobs:
         run: |
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
-          grep -q '^version: 1.2.18+26$' pubspec.yaml
+          grep -q '^version: 1.2.19+27$' pubspec.yaml
           grep -q 'pub-3218037275900725' android/app/build.gradle.kts
 
       - name: Flutter analysis
