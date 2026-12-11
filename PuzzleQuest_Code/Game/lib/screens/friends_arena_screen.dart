@@ -85,8 +85,9 @@ Future<bool> showFriendChallengePicker(BuildContext context,
 
 class FriendsArenaScreen extends StatefulWidget {
   const FriendsArenaScreen({super.key,required this.session,
-    required this.onPlay,required this.onSelectStage});
+    required this.onPlay,required this.onSelectStage,this.initialFriendCode});
   final PuzzleSession session;
+  final String? initialFriendCode;
   final void Function(String challengeId,String levelId) onPlay;
   final void Function(LevelSpec level) onSelectStage;
   @override State<FriendsArenaScreen> createState()=>_FriendsArenaScreenState();
@@ -100,6 +101,7 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
   PuzzleSession get s=>widget.session;
   @override void initState(){
     super.initState();
+    if(widget.initialFriendCode!=null)_id.text=widget.initialFriendCode!;
     unawaited(_reload());
     _refreshTimer=Timer.periodic(const Duration(seconds:20),(_){
       if(mounted&&!_acting&&!_loading)unawaited(_reload(silent:true));
@@ -121,7 +123,7 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
         _me=responses[0];_friends=responses[1];_challenges=responses[2];
         _loading=false;_error=null;
       });
-    }catch(e){if(mounted)setState(()=>{_loading=false,_error='$e'});}
+     }catch(e){if(mounted)setState(() { _loading=false;_error='$e'; });}
   }
   Future<void> _act(Future<Map<String,dynamic>> Function() call) async {
     if(_acting)return;
