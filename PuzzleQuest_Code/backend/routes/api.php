@@ -29,8 +29,25 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
         Route::get('offline-downloads/{world}/status',
             [\App\Http\Controllers\OfflineDownloadController::class,'status']);Route::get('missions',[Game::class,'missions']);Route::get('collections',[Game::class,'collections']);Route::get('village',[Game::class,'buildings']);Route::get('leaderboard/weekly',[Game::class,'leaderboard']);Route::get('ads/requests/{id}',[Game::class,'adStatus']);
         Route::get('account/devices',[Account::class,'devices']);Route::get('account/exports',[Account::class,'exports']);Route::get('account/exports/{id}/download',[Account::class,'downloadExport']);
+        $social=\App\Http\Controllers\FriendsArenaController::class;
+        Route::get('social/me',[$social,'me']);
+        Route::get('social/friends',[$social,'friends']);
+        Route::get('social/challenges',[$social,'challenges']);
+        Route::get('social/challenges/{id}',[$social,'detail'])->whereUuid('id');
         Route::get('inbox',[Account::class,'inbox']);Route::get('support/tickets',[Account::class,'tickets']);Route::get('support/tickets/{id}',[Account::class,'ticket']);Route::get('support/tickets/{id}/image',[Account::class,'ticketImage']);
         Route::middleware('operation')->group(function(){
+            Route::post('social/requests',[$social,'request'])->middleware('throttle:identity');
+            Route::post('social/requests/{id}/accept',[$social,'accept'])->whereUuid('id');
+            Route::post('social/requests/{id}/decline',[$social,'decline'])->whereUuid('id');
+            Route::post('social/friends/{id}/remove',[$social,'remove'])->whereNumber('id');
+            Route::post('social/friends/{id}/block',[$social,'block'])->whereNumber('id');
+            Route::post('social/friends/{id}/unblock',[$social,'unblock'])->whereNumber('id');
+            Route::post('social/presence',[$social,'heartbeat'])->middleware('throttle:180,1');
+            Route::post('social/challenges',[$social,'create'])->middleware('throttle:identity');
+            Route::post('social/challenges/{id}/accept',[$social,'challengeAccept'])->whereUuid('id');
+            Route::post('social/challenges/{id}/decline',[$social,'challengeDecline'])->whereUuid('id');
+            Route::post('social/challenges/{id}/cancel',[$social,'challengeCancel'])->whereUuid('id');
+            Route::post('social/challenges/{id}/start',[$social,'start'])->whereUuid('id');
             Route::post('account/register',[Auth::class,'register']);Route::post('account/merge',[Auth::class,'merge']);
             Route::post('account/google/link',[Auth::class,'linkGoogle']);
             Route::post('attempts',[Game::class,'start']);Route::post('attempts/{id}/clock',[Game::class,'clock']);Route::post('attempts/{id}/events',[Game::class,'eventsBatch']);
