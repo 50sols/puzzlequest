@@ -40,11 +40,15 @@ class PuzzleClockSnapshot {
     }
     // Clamp inconsistent metadata conservatively, never mint local time.
     final boundedElapsed = math.min(elapsed, limit);
-    final boundedRemaining = math.max(0,math.min(remaining,limit-boundedElapsed));
+    final boundedRemaining = state == 'timed_out'
+        ? 0 : math.max(0,math.min(remaining,limit-boundedElapsed));
+    // The remaining time is what the authoritative response actually grants.
+    // Keep the HUD consistent even when a late/duplicate network response
+    // arrives from a device with a different local Stopwatch epoch.
+    final authoritativeElapsed = limit-boundedRemaining;
     return PuzzleClockSnapshot(
-      state:state,elapsedMs:boundedElapsed,
-      limitMs:limit,
-      remainingMs:state == 'timed_out' ? 0 : boundedRemaining,
+      state:state,elapsedMs:authoritativeElapsed,
+      limitMs:limit,remainingMs:boundedRemaining,
     );
   }
 }
