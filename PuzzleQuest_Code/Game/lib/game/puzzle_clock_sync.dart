@@ -1,0 +1,50 @@
+import 'dart:math' as math;
+
+/// A server-issued attempt view is the authoritative clock for online play.
+/// Local Stopwatch only interpolates between responses. In particular, a
+/// locally positive timer must never be displayed behind a server expiry.
+class PuzzleClockSnapshot {
+  const PuzzleClockSnapshot({
+    required this.state,
+    required this.elapsedMs,
+    required this.limitMs,
+    required this.remainingMs,
+  });
+
+  final String state;
+  final int elapsedMs;
+  final int limitMs;
+  final int remainingMs;
+
+  bool get completed => state == 'completed';
+  bool get expired => !completed && remainingMs == 0;
+  bool get playing => state == 'playing' && !expired;
+
+  static int _int(dynamic value, String name) {
+    if (value is int) return value;
+    if (value is num && value.isFinite) return value.toInt();
+    final parsed = int.tryParse('$value');
+    if (parsed == null) throw FormatException('Missing server $name');
+    return parsed;
+  }
+
+  factory PuzzleClockSnapshot.fromServer(Map<String, dynamic> response) {
+    final state = '${response['state'] ?? ''}';
+    final limit = _int(response['time_limit_ms'], 'time_limit_ms');
+    final elapsed = _int(response['elapsed_ms'], 'elapsed_ms');
+    final remaining = _int(response['remaining_ms'], 'remaining_ms');
+    if (limit <= 0 || elapsed < 0 || remaining < 0 ||
+        !const {'playing','paused','ad_playing','timed_out','completed'}
+            .contains(state)) {
+      throw const FormatException('Invalid server puzzle clock');
+    }
+    // Clamp inconsistent metadata conservatively, never mint local time.
+    final boundedElapsed = math.min(elapsed, limit);
+    final boundedRemaining = math.max(0,math.min(remaining,limit-boundedElapsed));
+    return PuzzleClockSnapshot(
+      state:state,elapsedMs:boundedElapsed,
+      limitMs:limit,
+      remainingMs:state == 'timed_out' ? 0 : boundedRemaining,
+    );
+  }
+}
