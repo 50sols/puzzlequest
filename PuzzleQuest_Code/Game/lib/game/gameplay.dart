@@ -200,6 +200,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _stopwatch.stop();
         if(mounted)setState(()=>_paused=true);
         await _resume();
+      }else if(snapshot.playing&&!_paused&&!_stopwatch.isRunning){
+        // Server recovered from a stale client timeout; continue normal play.
+        _stopwatch.start();
+        if(mounted)setState((){});
       }
     }finally{
       _checkingExpiry=false;
@@ -878,7 +882,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _master=null;_manifest=null;_pieceImages={};_guideContours={};_selected=null;_hintPieceId=null;
     _extraTimeAds=0;_skipAdsVerified=0;_shufflesUsed=0;_shuffleAdsVerified=0;_inlinePreviewEntitlement=null;_practiceImageVisible=false;
       _boardFlashTimer?.cancel();_boardFlash=null;
-      _trayOrder=[];_elapsed=0;
+      _trayOrder=[];_elapsed=0;_serverTimeLimitMs=null;
+      _checkingExpiry=false;_pollingServerClock=false;
+      _lastServerClockPoll=DateTime.fromMillisecondsSinceEpoch(0);
       _finished=false;_paused=false;_exiting=false;_localComplete=false;_syncPending=false;_pendingSave=false;
       _practice=false;
     });
