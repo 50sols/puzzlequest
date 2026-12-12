@@ -3,6 +3,7 @@ import '../core/models.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../widgets/verified_level_image.dart';
+import 'tester_quest_card.dart';
 
 /// Wallet art uses the approved purple/gold PuzzleQuest palette.
 class PlayerWalletIcon extends StatelessWidget {
@@ -217,6 +218,7 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
               icon:const Icon(Icons.refresh,color:PQColors.gold),
               onPressed:_refresh),
           ])),
+          TesterQuestCard(session:s),
           if(!ready&&!snapshot.hasError&&!s.offline)
             const LinearProgressIndicator(color:PQColors.gold),
           if(snapshot.hasError||s.offline)Padding(
