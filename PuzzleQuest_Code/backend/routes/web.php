@@ -34,7 +34,10 @@ Route::get('/admin/visual-studio/bundled',[\App\Http\Controllers\VisualStudioCon
 Route::get('/admin/visual-studio/master/{id}',[\App\Http\Controllers\VisualStudioController::class,'master'])->whereUuid('id');
 Route::get('/admin/visual-studio/revision-assets/{id}',[\App\Http\Controllers\VisualStudioController::class,'revisionAssets'])->whereUuid('id');
 Route::get('/admin/visual-studio/piece/{id}/{file}',[\App\Http\Controllers\VisualStudioController::class,'piece'])->whereUuid('id')->where('file','.*');
-Route::post('/admin/push-test',[\App\Http\Controllers\AdminPushTestController::class,'send'])->middleware('throttle:admin-push-test');Route::post('/admin/logout',[AdminController::class,'logout']);Route::post('/admin/reauth',[AdminController::class,'reauth'])->middleware('throttle:admin-login');Route::get('/admin/backups/{name}',[AdminController::class,'downloadBackup']);Route::get('/admin/support/{id}/image',[AdminController::class,'supportImage']);});
+Route::post('/admin/push-test',[\App\Http\Controllers\AdminPushTestController::class,'send'])->middleware('throttle:admin-push-test');Route::get('/admin/testers',[\App\Http\Controllers\AdminTesterController::class,'index']);
+Route::post('/admin/testers/enroll',[\App\Http\Controllers\AdminTesterController::class,'enroll'])->middleware('throttle:admin-login');
+Route::post('/admin/testers/stop',[\App\Http\Controllers\AdminTesterController::class,'stop'])->middleware('throttle:admin-login');
+Route::post('/admin/logout',[AdminController::class,'logout']);Route::post('/admin/reauth',[AdminController::class,'reauth'])->middleware('throttle:admin-login');Route::get('/admin/backups/{name}',[AdminController::class,'downloadBackup']);Route::get('/admin/support/{id}/image',[AdminController::class,'supportImage']);});
 foreach(['privacy','terms','delete-account','help']as$slug)Route::get('/'.$slug,function(Request $r)use($slug){$locale=$r->query('lang','ar');abort_unless(in_array($locale,['ar','en'],true),404);$doc=DB::table('legal_documents')->where('slug',$slug)->where('locale',$locale)->where('approved',true)->whereNotNull('published_at')->first();return response()->view('legal',['document'=>$doc,'slug'=>$slug,'locale'=>$locale],$doc?200:503);});
 
 // Owner-only desktop pairing. Session CSRF + fresh admin reauthentication required.
