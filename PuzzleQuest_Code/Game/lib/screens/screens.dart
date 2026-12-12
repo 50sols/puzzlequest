@@ -93,6 +93,17 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   final Set<String> _offlineTaskBusy={};
   final Set<String> _offlineAdPreparing={};
   Timer? _offlineTaskTimer;
+  Timer? _testerActivityTimer;
+  bool _testerForeground=true;
+  Future<void> _sendTesterHeartbeat() async {
+    if(!mounted || id!=6 || !_testerForeground || !s.authenticated ||
+        s.offline || !PuzzleAdPolicy.instance.testerMode)return;
+    try {
+      // Server counts time only while a live, unpaused attempt exists.
+      await s.api.post('testing/heartbeat',const {},false);
+    }catch(_){/* Offline or invalid play never earns a day. */}
+  }
+
   bool _preparingNavigation=false;
   bool _completionPending = false;
   bool _bonusCoinsClaimed = false;
@@ -148,6 +159,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
 
   @override void didChangeAppLifecycleState(AppLifecycleState state){
+    _testerForeground=state==AppLifecycleState.resumed;
     if(state==AppLifecycleState.resumed && id==7){
       unawaited(_recoverBonusAutomatically());
     }
@@ -2539,6 +2551,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   @override void initState(){
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if(widget.id==6){
+      _testerActivityTimer=Timer.periodic(const Duration(seconds:20),(_){
+        unawaited(_sendTesterHeartbeat());
+      });
+    }
     if(widget.id==7){
       WidgetsBinding.instance.addPostFrameCallback((_){
         unawaited(_recoverBonusAutomatically());
@@ -2576,6 +2593,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     widget.session.removeListener(_onRecoveredSession);
     _nameField.dispose();_emailField.dispose();_passwordField.dispose();_confirmPasswordField.dispose();
+    _testerActivityTimer?.cancel();
     _otpTicker?.cancel();_offlineTaskTimer?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();
     _homeScenePages.dispose();
     _homeCollectionPages.dispose();
