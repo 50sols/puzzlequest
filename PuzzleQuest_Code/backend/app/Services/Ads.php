@@ -14,6 +14,8 @@ final class Ads {
         },3);
     }
     public function request(int $uid,string $attempt,string $type,string $platform='android'): array {
+        // Invited QA testers have no paid advertising: never reward cash for views.
+        if(app(TesterProgram::class)->isEnrolled($uid))Json::fail('tester_ads_disabled',409);
         if(!in_array($type,['hint','full_image','bonus_coins','offline_download','extra_time','skip_level','shuffle'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);if(!$settings['production_live'])Json::fail('paid_ads_not_approved',503);$configured=$this->adConfig->unit($platform,'rewarded');if(!$configured)Json::fail('admob_not_configured',503);$units=[$configured];
         if($type==='offline_download'){
             $challenge=DB::table('offline_download_challenges')->where('id',$attempt)
@@ -185,6 +187,8 @@ final class Ads {
         DB::table('preview_entitlements')->where('id',$id)->update(['remaining_ms'=>$state==='ended'?0:$left,'state'=>$state,'active_since'=>$state==='active'?now():null,'updated_at'=>now()]);return (array)DB::table('preview_entitlements')->where('id',$id)->first();
     }
     public function interstitial(int $uid,string $attempt): array {
+        if(app(TesterProgram::class)->isEnrolled($uid))
+            return ['eligible'=>false,'reason'=>'tester_ads_disabled'];
         if(DB::table('friend_challenge_runs')->where('attempt_id',$attempt)->exists())return ['eligible'=>false,'reason'=>'challenge_no_ads'];
         $a=$this->game->owned($uid,$attempt);$s=DB::table('ad_sessions')->where('user_id',$uid)->lockForUpdate()->first();
         $policy=$this->adConfig->get();
