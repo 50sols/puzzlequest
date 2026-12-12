@@ -14,6 +14,9 @@ class PuzzleAdPolicy extends ChangeNotifier {
 
   bool bannerEnabled=true, rewardedEnabled=true, interstitialEnabled=true;
   bool productionLive=false;
+  // Invite-only QA testers must never receive monetized (or test) impressions.
+  bool testerMode=false;
+  bool _testerGateKnown=false;
   bool _consentReady=false;
   bool privacyOptionsRequired=false;
   Future<void>? _consentTask;
@@ -22,7 +25,7 @@ class PuzzleAdPolicy extends ChangeNotifier {
   static bool get supportedMobile => !kIsWeb &&
     (defaultTargetPlatform==TargetPlatform.android ||
      defaultTargetPlatform==TargetPlatform.iOS);
-  bool get canServe=>supportedMobile &&
+  bool get canServe=>supportedMobile && _testerGateKnown && !testerMode &&
       (testMode || (productionBuildConfigured && productionLive && _consentReady));
 
   /// Google's UMP must decide whether requests are allowed before any paid ad.
@@ -94,8 +97,14 @@ class PuzzleAdPolicy extends ChangeNotifier {
         ?id:null;
   }
   Future<void> refresh(ApiClient api) async {
+    _testerGateKnown=false;
+    notifyListeners();
     if(api.token==null){productionLive=false;units={};notifyListeners();return;}
     try{
+      // Fail closed if tester enrollment cannot be resolved from the server.
+      final tester=await api.get('testing/status');
+      testerMode=tester['ad_free_test_mode']==true;
+      _testerGateKnown=true;
       final settings=await api.get('ads/config');
       bannerEnabled=settings['banner_enabled']==true;
       rewardedEnabled=settings['rewarded_enabled']==true;
@@ -109,6 +118,8 @@ class PuzzleAdPolicy extends ChangeNotifier {
           :<String,String>{};
       notifyListeners();
     }catch(_){
+      testerMode=false;
+      _testerGateKnown=false;
       productionLive=false;units={}; // Fail closed on API outage.
       notifyListeners();
     }
