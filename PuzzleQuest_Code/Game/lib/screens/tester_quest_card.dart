@@ -24,7 +24,11 @@ class _TesterQuestCardState extends State<TesterQuestCard> {
     _reload();
   }
   void _reload(){
-    _status=widget.session.api.get('testing/status');
+    // Do not start network requests for offline or unauthenticated routes.
+    // This also prevents widget-test HTTP 400 exceptions from detached routes.
+    _status=(!s.authenticated || s.offline)
+        ?Future<Map<String,dynamic>>.value({'enrolled':false})
+        :s.api.get('testing/status');
   }
   Future<void> _submitFeedback() async {
     if(_busy)return;
