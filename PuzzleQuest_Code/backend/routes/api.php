@@ -22,6 +22,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
     Route::get('support/recovered/{id}',[\App\Http\Controllers\SupportRecoveryController::class,'view']);
     Route::post('support/recovered/{id}/reply',[\App\Http\Controllers\SupportRecoveryController::class,'reply'])->middleware('throttle:identity');
     Route::middleware('player')->group(function(){
+        $tester=\App\Http\Controllers\TesterController::class;
+        Route::get('testing/status',[$tester,'status']);
+        // Heartbeats are serialized, limited, and never count advertisement views.
+        Route::post('testing/heartbeat',[$tester,'heartbeat'])->middleware('throttle:6,1');
         Route::get('me',[Auth::class,'me']);Route::get('wallet/overview',[Game::class,'walletOverview']);Route::post('auth/logout',[Auth::class,'logout']);
         Route::post('account/reauth',[Auth::class,'reauth'])->middleware('throttle:identity');Route::post('account/reauth/request',[Auth::class,'reauthRequest'])->middleware('throttle:identity');Route::post('account/reauth/verify',[Auth::class,'reauthVerify'])->middleware('throttle:identity');
         Route::get('catalog',[Game::class,'catalog']);Route::get('attempts/{id}',[Game::class,'view']);Route::get('shop',[Game::class,'shop']);
@@ -37,7 +41,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
         Route::get('social/challenges',[$social,'challenges']);
         Route::get('social/challenges/{id}',[$social,'detail'])->whereUuid('id');
         Route::get('inbox',[Account::class,'inbox']);Route::get('support/tickets',[Account::class,'tickets']);Route::get('support/tickets/{id}',[Account::class,'ticket']);Route::get('support/tickets/{id}/image',[Account::class,'ticketImage']);
-        Route::middleware('operation')->group(function()use($social){
+        Route::middleware('operation')->group(function()use($social,$tester){
+            Route::post('testing/feedback',[$tester,'feedback']);
+            Route::post('testing/chest/claim',[$tester,'claim']);
             Route::post('social/requests',[$social,'request'])->middleware('throttle:identity');
             Route::post('social/requests/{id}/accept',[$social,'accept'])->whereUuid('id');
             Route::post('social/requests/{id}/decline',[$social,'decline'])->whereUuid('id');
