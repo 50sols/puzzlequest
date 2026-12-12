@@ -93,10 +93,21 @@ final class TesterProgram {
         if(!$this->isEnrolled($uid))Json::fail('tester_not_enrolled',403);
         // A foreground game screen alone is insufficient: require an actual
         // online, unpaused, recently created gameplay attempt.
-        $playing=DB::table('attempts')->where('user_id',$uid)
+        $attempts=DB::table('attempts')->where('user_id',$uid)
             ->where('state','playing')->where('offline',false)
             ->whereNotNull('active_since')->where('created_at','>=',now()->subMinutes(20))
-            ->exists();
+            ->orderByDesc('created_at')->limit(5)
+            ->get(['elapsed_ms','active_since','snapshot']);
+        $playing=false;
+        foreach($attempts as $attempt){
+            $snapshot=Json::read($attempt->snapshot);
+            $limitMs=(int)($snapshot['level_time_limit_seconds']??0)*1000;
+            $activeMs=max(0,(int)CarbonImmutable::parse($attempt->active_since)
+                ->diffInMilliseconds(now(),false));
+            if($limitMs>0 && ((int)$attempt->elapsed_ms+$activeMs)<$limitMs){
+                $playing=true;break;
+            }
+        }
         if(!$playing)return ['counted_seconds'=>0,'reason'=>'no_active_online_gameplay'];
         return DB::transaction(function()use($uid) {
             // Serialize concurrent heartbeats; first beat never grants time.
