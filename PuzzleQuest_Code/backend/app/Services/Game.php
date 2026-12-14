@@ -149,6 +149,9 @@ final class Game {
     }
     public function clock(int $uid,string $id,string $action): array {
         $a=$this->owned($uid,$id);
+        $live=DB::table('friend_challenge_runs')->join('friend_challenges','friend_challenges.id','=','friend_challenge_runs.challenge_id')
+            ->where('friend_challenge_runs.attempt_id',$id)->where('friend_challenges.mode','live')->exists();
+        if($live)Json::fail('live_challenge_clock_is_shared',409);
         if($action==='ad-start'&&DB::table('friend_challenge_runs')->where('attempt_id',$id)->exists())Json::fail('challenge_ads_disabled',409);
         if($a->offline||!in_array($a->state,['playing','paused','ad_playing'],true))Json::fail('invalid_attempt_state',409);
         $elapsed=$this->elapsed($a);$v=Json::read($a->snapshot);if($elapsed>=$this->effectiveLimitMs($a,$v) && $action==='resume')Json::fail('attempt_timed_out',409);
@@ -163,9 +166,13 @@ final class Game {
     public function eventBatch(int $uid,string $id,array $events): array {
         $a=$this->owned($uid,$id);if($a->offline||$a->state!=='playing')Json::fail('attempt_not_playing',409);
         $challengeId=DB::table('friend_challenge_runs')->where('attempt_id',$id)->value('challenge_id');
-        if($challengeId && DB::table('friend_challenges')->where('id',$challengeId)
-            ->where('state','accepted')->doesntExist())
-            Json::fail('challenge_already_finished',409);
+        if($challengeId){
+            $challenge=DB::table('friend_challenges')->where('id',$challengeId)->first();
+            if(!$challenge||$challenge->state!=='accepted')Json::fail('challenge_already_finished',409);
+            if($challenge->mode==='live'&&(!$challenge->start_confirmed ||
+                FriendsArena::nowMs()<(int)$challenge->start_at_ms))
+                Json::fail('challenge_waiting_for_both_players',409);
+        }
         $snapshot=Json::read($a->snapshot);$elapsed=$this->elapsed($a);
         if($elapsed>=$this->effectiveLimitMs($a,$snapshot)){
             // Freeze the attempt at its limit so the player can purchase extra
