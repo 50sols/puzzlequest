@@ -6,17 +6,23 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration {
     public function up(): void {
-        if (!Schema::hasColumn('friend_challenges','start_at_ms')) Schema::table('friend_challenges', function(Blueprint $table) {
-            $table->unsignedBigInteger('start_at_ms')->nullable();
-            $table->boolean('start_confirmed')->default(false);
-            $table->unsignedInteger('voice_generation')->default(0);
-        });
-        if (!Schema::hasColumn('friend_challenge_runs','ready_at')) Schema::table('friend_challenge_runs', function(Blueprint $table) {
-            $table->timestamp('ready_at')->nullable();
-            $table->unsignedBigInteger('start_ack_ms')->nullable();
-            $table->boolean('voice_joined')->default(false);
-            $table->boolean('voice_muted')->default(true);
-        });
+        foreach ([
+            'friend_challenges'=>[
+                'start_at_ms'=>fn(Blueprint $t)=>$t->unsignedBigInteger('start_at_ms')->nullable(),
+                'start_confirmed'=>fn(Blueprint $t)=>$t->boolean('start_confirmed')->default(false),
+                'voice_generation'=>fn(Blueprint $t)=>$t->unsignedInteger('voice_generation')->default(0),
+            ],
+            'friend_challenge_runs'=>[
+                'ready_at'=>fn(Blueprint $t)=>$t->timestamp('ready_at')->nullable(),
+                'start_ack_ms'=>fn(Blueprint $t)=>$t->unsignedBigInteger('start_ack_ms')->nullable(),
+                'voice_joined'=>fn(Blueprint $t)=>$t->boolean('voice_joined')->default(false),
+                'voice_muted'=>fn(Blueprint $t)=>$t->boolean('voice_muted')->default(true),
+            ],
+        ] as $table=>$columns) {
+            foreach ($columns as $column=>$definition) {
+                if (!Schema::hasColumn($table,$column)) Schema::table($table,$definition);
+            }
+        }
         if (!Schema::hasTable('friend_challenge_voice_signals')) Schema::create('friend_challenge_voice_signals', function(Blueprint $table) {
             $table->bigIncrements('id');
             $table->uuid('challenge_id');
