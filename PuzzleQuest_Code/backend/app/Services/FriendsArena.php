@@ -218,6 +218,11 @@ final class FriendsArena {
                 Json::fail('challenge_not_active',409);
             $run=DB::table('friend_challenge_runs')->where('challenge_id',$id)
                 ->where('user_id',$uid)->first();
+            if(!$row->start_confirmed||(int)$row->start_at_ms>self::nowMs()){
+                DB::table('friend_challenges')->where('id',$id)->update([
+                    'state'=>'cancelled','finish_reason'=>'left_lobby','finished_at'=>now(),'updated_at'=>now()]);
+                return;
+            }
             if(!$run?->attempt_id)Json::fail('challenge_not_started',409);
             $this->settleForfeit($row,$uid,'forfeit');
         },3);
@@ -253,10 +258,11 @@ final class FriendsArena {
                 'created_at'=>now(),'updated_at'=>now()]);
             $this->alert($other,'challenge:'.$id,'صديقك أرسل لك تحدي بازل جديد.',
                 'Your friend challenged you to a puzzle.',$id);
+            $this->notifications->arenaInvite($other,$id);
         },3);
         return $this->detail($u,$id);
     }
-    private function challenge(int $uid,string $id,bool $lock=false): object {
+    public function challenge(int $uid,string $id,bool $lock=false): object {
         $q=DB::table('friend_challenges')->where('id',$id)
             ->where(fn($q)=>$q->where('creator_id',$uid)->orWhere('opponent_id',$uid));
         $row=$lock?$q->lockForUpdate()->first():$q->first();
@@ -277,7 +283,8 @@ final class FriendsArena {
             $row->state=$state;
             $row->winner_id=$winner;
         }
-        if($row->state==='accepted'&&$row->mode==='live'){
+        if($row->state==='accepted'&&$row->mode==='live'&&$row->start_confirmed&&
+            (int)$row->start_at_ms<=self::nowMs()){
             // Connection loss is not an instant loss: require one player
             // demonstrably active and the other absent for 95 seconds.
             // Both participants must first start their pinned attempts.
@@ -315,7 +322,9 @@ final class FriendsArena {
             'elapsed_ms'=>$run->elapsed_ms,'rating'=>$run->rating,
             'finished_at'=>$run->finished_at,
             'pieces_placed'=>$attempt?count(Json::read($attempt->placed)):0,
-            'pieces_total'=>$totalPieces
+            'pieces_total'=>$totalPieces,
+            'ready'=>$run->ready_at!==null,'voice_joined'=>(bool)$run->voice_joined,
+            'voice_muted'=>(bool)$run->voice_muted
         ];
         }
         return ['id'=>$row->id,'level_id'=>$row->level_id,
@@ -329,7 +338,9 @@ final class FriendsArena {
             'state'=>$row->state,'creator_id'=>$row->creator_id,
             'opponent_id'=>$row->opponent_id,'winner_id'=>$row->winner_id,
             'expires_at'=>$row->expires_at,'accepted_at'=>$row->accepted_at,
-            'participants'=>$players];
+            'participants'=>$players,
+            'start_at_ms'=>$row->start_at_ms===null?null:(int)$row->start_at_ms,
+            'start_confirmed'=>(bool)$row->start_confirmed,'server_time_ms'=>self::nowMs()];
     }
     public function challenges(object $u): array {
         $uid=$this->requirePlayer($u);
@@ -338,7 +349,18 @@ final class FriendsArena {
             ->whereIn('state',['pending','accepted','completed'])
             ->orderByDesc('created_at')
             ->limit(50)->pluck('id');
-        return ['challenges'=>$ids->map(fn($id)=>$this->detail($u,$id))->all()];
+        return ['challenges'=>$ids->map(fn($id)=>$this->detail($u,$id))->filter(fn($c)=>in_array($c['state'],['pending','accepted','completed'],true))->values()->all()];
+    }
+    /** Lightweight foreground feed: no completed-match history on every poll. */
+    public function liveFeed(object $u): array {
+        $uid=$this->requirePlayer($u);
+        $ids=DB::table('friend_challenges')->where(function($q)use($uid){
+            $q->where(fn($p)=>$p->where('opponent_id',$uid)->where('state','pending'))
+              ->orWhere(fn($p)=>$p->where('mode','live')->where('state','accepted')
+                  ->where(fn($x)=>$x->where('creator_id',$uid)->orWhere('opponent_id',$uid)));
+        })->orderByDesc('created_at')->limit(15)->pluck('id');
+        return ['challenges'=>$ids->map(fn($id)=>$this->detail($u,$id))
+            ->filter(fn($c)=>in_array($c['state'],['pending','accepted'],true))->values()->all()];
     }
     public function decision(object $u,string $id,string $action): array {
         $this->enabled();$uid=$this->requirePlayer($u);
@@ -349,12 +371,22 @@ final class FriendsArena {
                 if((int)$row->opponent_id!==$uid)Json::fail('opponent_only',403);
                 if(!$this->friendship((int)$row->creator_id,(int)$row->opponent_id))
                     Json::fail('friendship_required',403);
+                if($row->mode==='live'){
+                    // Serialize competing acceptances involving either player.
+                    $pair=[(int)$row->creator_id,(int)$row->opponent_id];
+                    DB::table('users')->whereIn('id',$pair)->orderBy('id')->lockForUpdate()->get();
+                    $busy=DB::table('friend_challenges')->where('id','!=',$id)
+                        ->where('mode','live')->where('state','accepted')->where('expires_at','>',now())
+                        ->where(fn($q)=>$q->whereIn('creator_id',$pair)->orWhereIn('opponent_id',$pair))->exists();
+                    if($busy)Json::fail('player_already_in_live_challenge',409);
+                }
                 DB::table('friend_challenges')->where('id',$id)->update([
                     'state'=>'accepted','accepted_at'=>now(),
                     'expires_at'=>$row->mode==='live'?now()->addMinutes(10):now()->addDays(2),
                     'updated_at'=>now()]);
                 $this->alert((int)$row->creator_id,'challenge-accepted:'.$id,
                     'صديقك قبل التحدي. ادخل المرحلة الآن.','Your challenge was accepted. Play now.',$id);
+                if($row->mode==='live')$this->notifications->arenaInvite((int)$row->creator_id,$id,true);
             }else{
                 if($action==='decline'&&(int)$row->opponent_id!==$uid)Json::fail('opponent_only',403);
                 if($action==='cancel'&&(int)$row->creator_id!==$uid)Json::fail('creator_only',403);
@@ -376,12 +408,70 @@ final class FriendsArena {
             $run=DB::table('friend_challenge_runs')->where('challenge_id',$id)
                 ->where('user_id',$uid)->lockForUpdate()->first();
             if(!$run)Json::fail('challenge_participant_not_found',404);
-            if($run->attempt_id)return app(Game::class)->view($uid,$run->attempt_id);
-            $attempt=app(Game::class)->start($u,$row->level_id,false,$row->revision_id);
-            DB::table('friend_challenge_runs')->where('id',$run->id)->update([
-                'attempt_id'=>$attempt['id'],'state'=>'playing',
-                'last_seen_at'=>now(),'updated_at'=>now()]);
-            return array_merge($attempt,['challenge_id'=>$id,'challenge_mode'=>$row->mode]);
+            if(!$run->attempt_id){
+                $attempt=app(Game::class)->start($u,$row->level_id,false,$row->revision_id);
+                $attemptId=$attempt['id'];
+                if($row->mode==='live'){
+                    DB::table('attempts')->where('id',$attemptId)->update([
+                        'state'=>'paused','active_since'=>null,'elapsed_ms'=>0,'updated_at'=>now()]);
+                }
+                DB::table('friend_challenge_runs')->where('id',$run->id)->update([
+                    'attempt_id'=>$attemptId,'state'=>$row->mode==='live'?'waiting':'playing',
+                    'last_seen_at'=>now(),'updated_at'=>now()]);
+            }else $attemptId=$run->attempt_id;
+            return array_merge(app(Game::class)->view($uid,$attemptId),[
+                'challenge_id'=>$id,'challenge_mode'=>$row->mode,
+                'start_at_ms'=>$row->start_at_ms===null?null:(int)$row->start_at_ms,
+                'start_confirmed'=>(bool)$row->start_confirmed,'server_time_ms'=>self::nowMs()
+            ]);
+        },3);
+    }
+    public static function nowMs(): int {
+        return (int)now()->getTimestampMs();
+    }
+    /** Both loaded boards must acknowledge the same future UTC epoch.
+     * A missed countdown is discarded before any attempt clock starts. */
+    public function ready(object $u,string $id,?int $ack): array {
+        $this->enabled();$uid=$this->requirePlayer($u);
+        return DB::transaction(function()use($u,$uid,$id,$ack){
+            $row=$this->challenge($uid,$id,true);
+            if($row->state!=='accepted'||$row->mode!=='live')Json::fail('challenge_not_active',409);
+            $run=DB::table('friend_challenge_runs')->where('challenge_id',$id)
+                ->where('user_id',$uid)->lockForUpdate()->first();
+            if(!$run?->attempt_id)Json::fail('challenge_not_prepared',409);
+            if(!$row->start_confirmed){
+                $now=self::nowMs();
+                DB::table('friend_challenge_runs')->where('id',$run->id)
+                    ->update(['ready_at'=>now(),'last_seen_at'=>now(),'updated_at'=>now()]);
+                $proposal=$row->start_at_ms===null?null:(int)$row->start_at_ms;
+                if($proposal!==null && $proposal-$now<2500){
+                    DB::table('friend_challenges')->where('id',$id)->update(['start_at_ms'=>null]);
+                    DB::table('friend_challenge_runs')->where('challenge_id',$id)->update(['start_ack_ms'=>null]);
+                    $proposal=null;
+                }
+                $runs=DB::table('friend_challenge_runs')->where('challenge_id',$id)->get();
+                $bothReady=$runs->count()===2 && $runs->every(fn($r)=>$r->attempt_id && $r->ready_at &&
+                    \Carbon\Carbon::parse($r->ready_at)->gte(now()->subSeconds(12)));
+                if($bothReady && $proposal===null){
+                    $proposal=(int)(ceil(($now+8000)/1000)*1000);
+                    DB::table('friend_challenges')->where('id',$id)->update([
+                        'start_at_ms'=>$proposal,'updated_at'=>now()]);
+                }
+                if($bothReady && $proposal!==null && $ack===$proposal){
+                    DB::table('friend_challenge_runs')->where('id',$run->id)->update(['start_ack_ms'=>$proposal]);
+                    $runs=DB::table('friend_challenge_runs')->where('challenge_id',$id)->get();
+                    if($runs->every(fn($r)=>(int)$r->start_ack_ms===$proposal)){
+                        DB::table('friend_challenges')->where('id',$id)->update([
+                            'start_confirmed'=>true,'updated_at'=>now()]);
+                        DB::table('friend_challenge_runs')->where('challenge_id',$id)
+                            ->update(['state'=>'playing','last_seen_at'=>now(),'updated_at'=>now()]);
+                        DB::table('attempts')->whereIn('id',$runs->pluck('attempt_id'))
+                            ->update(['state'=>'playing','active_since'=>\Carbon\CarbonImmutable::createFromTimestampMs($proposal,'UTC'),
+                                'elapsed_ms'=>0,'updated_at'=>now()]);
+                    }
+                }
+            }
+            return $this->detail($u,$id);
         },3);
     }
     public function completedAttempt(string $attemptId,int $uid,int $score,int $elapsed,int $rating): void {

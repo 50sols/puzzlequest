@@ -19,6 +19,8 @@ final class WorldCategoryController extends Controller {
             'categories'=>DB::table('world_categories')->orderBy('position')->get(),
             'worlds'=>DB::table('worlds')->orderBy('position')->get(),
             'minAndroid'=>(int)app(Settings::class)->get('android_min_version_code',0),
+            'arenaTurnUrl'=>app(Settings::class)->get('arena_turn_url',''),
+            'arenaTurnConfigured'=>app(Settings::class)->get('arena_turn_secret')!==null,
             'androidUrl'=>app(Settings::class)->get('android_store_url',
                 'https://play.google.com/store/apps/details?id=com.puzzlequest50sols.com'),
         ]);
@@ -69,6 +71,22 @@ final class WorldCategoryController extends Controller {
         $settings->set('android_version_configured_at',now()->toIso8601String());
         $settings->audit($request->attributes->get('admin')->id,'system.android_update_policy');
         return back()->with('success','تم تحديث سياسة إصدار Android. لا ترفع الحد الأدنى قبل نشر الإصدار بالمتجر.');
+    }
+    public function voicePolicy(Request $request){
+        abort_unless($request->attributes->get('admin')->role==='owner',403);
+        $data=$request->validate([
+            'turn_url'=>['nullable','string','max:200','regex:/^turns?:[a-zA-Z0-9.\\-]+(?::[0-9]+)?(?:\\?transport=(?:udp|tcp))?$/D'],
+            'turn_secret'=>'nullable|string|min:16|max:250','clear_turn'=>'sometimes|boolean',
+        ]);
+        $settings=app(Settings::class);
+        if($data['clear_turn']??false){
+            $settings->set('arena_turn_url','');$settings->set('arena_turn_secret',null,true);
+        }else{
+            $settings->set('arena_turn_url',$data['turn_url']??'');
+            if(!empty($data['turn_secret']))$settings->set('arena_turn_secret',$data['turn_secret'],true);
+        }
+        $settings->audit($request->attributes->get('admin')->id,'system.arena_voice_policy');
+        return back()->with('success','تم حفظ إعداد الاتصال الصوتي.');
     }
     public function image(string $id){
         $category=DB::table('world_categories')->where('id',$id)->where('published',true)->first();

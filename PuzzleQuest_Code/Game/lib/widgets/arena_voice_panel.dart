@@ -1,0 +1,244 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+import '../core/models.dart';
+import '../core/session.dart';
+import '../core/theme.dart';
+
+/// Optional, private two-player audio. Microphone access is requested only by
+/// the Join tap, starts muted, and is released on background/exit.
+class ArenaVoicePanel extends StatefulWidget {
+  const ArenaVoicePanel({super.key,required this.session,required this.challengeId});
+  final PuzzleSession session;
+  final String challengeId;
+  @override State<ArenaVoicePanel> createState()=>_ArenaVoicePanelState();
+}
+
+class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingObserver {
+  MediaStream? _local;
+  RTCPeerConnection? _pc;
+  Timer? _timer;
+  final List<RTCIceCandidate> _pendingIce=[];
+  bool _joined=false,_muted=true,_peerJoined=false,_peerMuted=true;
+  bool _busy=false,_polling=false,_connected=false,_remoteDescription=false;
+  bool _closing=false,_failed=false;
+  int _generation=-1,_cursor=0,_epoch=0;
+  PuzzleSession get s=>widget.session;
+  String get _endpoint=>'social/challenges/${widget.challengeId}/voice';
+  @override void initState(){
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+  Future<void> _closePeer() async {
+    final pc=_pc;_pc=null;
+    _pendingIce.clear();_remoteDescription=false;
+    _connected=false;
+    if(pc!=null){
+      pc.onIceCandidate=null;pc.onConnectionState=null;
+      try{await pc.close();await pc.dispose();}catch(_){}
+    }
+  }
+  Future<void> _leave({bool inform=true,bool repaint=true}) async {
+    if(_closing)return;
+    _closing=true;
+    _epoch++;
+    final wasJoined=_joined;
+    _joined=false;_muted=true;_peerJoined=false;_peerMuted=true;
+    _timer?.cancel();_timer=null;
+    final stream=_local;_local=null;
+    // Release the actual microphone immediately, even when the API is down.
+    if(stream!=null){
+      for(final track in stream.getTracks()){
+        track.enabled=false;
+        try{await track.stop();}catch(_){}
+      }
+      try{await stream.dispose();}catch(_){}
+    }
+    await _closePeer();
+    _generation=-1;_cursor=0;
+    if(inform&&wasJoined){try{await s.api.post(_endpoint,{'action':'leave'});}catch(_){}}
+    _closing=false;
+    if(repaint&&mounted)setState((){});
+  }
+  Future<void> _join() async {
+    if(_busy||_joined||_closing||s.offline)return;
+    setState((){_busy=true;_failed=false;});
+    final epoch=++_epoch;
+    try{
+      // No camera capture and no microphone request before this explicit tap.
+      final stream=await navigator.mediaDevices.getUserMedia({
+        'audio':{'echoCancellation':true,'noiseSuppression':true},
+        'video':false,
+      });
+      if(!mounted||epoch!=_epoch){
+        for(final t in stream.getTracks()){await t.stop();}
+        await stream.dispose();return;
+      }
+      if(stream.getAudioTracks().isEmpty){await stream.dispose();throw StateError('No microphone');}
+      for(final track in stream.getAudioTracks()){track.enabled=false;}
+      _local=stream;
+      // Clear stale consent from an interrupted previous app instance.
+      await s.api.post(_endpoint,{'action':'leave'});
+      await s.api.post(_endpoint,{'action':'join'});
+      if(!mounted||epoch!=_epoch){
+        await _leave();return;
+      }
+      _joined=true;_muted=true;
+      _timer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(_poll()));
+      unawaited(_poll());
+    }catch(_){
+      _failed=true;
+      await _leave();
+    }finally{
+      if(mounted)setState(()=>_busy=false);
+    }
+  }
+  Future<void> _send(String kind,Map<String,dynamic> payload,int generation) async {
+    if(!_joined||_generation!=generation||_closing)return;
+    await s.api.post(_endpoint,{
+      'action':'signal','kind':kind,'payload':payload,'generation':generation,
+      'after':_cursor,
+    });
+  }
+  Future<void> _openPeer(Map<String,dynamic> state,int generation) async {
+    final stream=_local;if(stream==null)return;
+    final pc=await createPeerConnection({
+      'iceServers':arr(state['ice_servers']).map(obj).toList(),
+      'sdpSemantics':'unified-plan',
+    });
+    if(!_joined||generation!=_generation){await pc.close();await pc.dispose();return;}
+    _pc=pc;
+    pc.onConnectionState=(value){
+      if(!mounted||_pc!=pc)return;
+      setState((){
+        _connected=value==RTCPeerConnectionState.RTCPeerConnectionStateConnected;
+        _failed=value==RTCPeerConnectionState.RTCPeerConnectionStateFailed;
+      });
+    };
+    pc.onIceCandidate=(candidate){
+      final c=candidate.candidate;
+      if(c==null||c.isEmpty||candidate.sdpMLineIndex==null)return;
+      unawaited(_send('ice',{
+        'candidate':c,'sdpMid':candidate.sdpMid??'',
+        'sdpMLineIndex':candidate.sdpMLineIndex!,
+      },generation).catchError((Object _){}));
+    };
+    for(final track in stream.getAudioTracks()){
+      await pc.addTrack(track,stream);
+    }
+    if(state['initiator']==true){
+      final offer=await pc.createOffer({'offerToReceiveAudio':true,'offerToReceiveVideo':false});
+      await pc.setLocalDescription(offer);
+      await _send('offer',{'sdp':offer.sdp??''},generation);
+    }
+  }
+  Future<void> _addRemoteDescription(RTCPeerConnection pc,String sdp,String kind) async {
+    await pc.setRemoteDescription(RTCSessionDescription(sdp,kind));
+    _remoteDescription=true;
+    final pending=List<RTCIceCandidate>.of(_pendingIce);_pendingIce.clear();
+    for(final ice in pending){await pc.addCandidate(ice);}
+  }
+  Future<void> _poll() async {
+    if(!_joined||_polling||_closing||!mounted)return;
+    _polling=true;
+    try{
+      final state=await s.api.get('$_endpoint?after=$_cursor');
+      if(!mounted||!_joined||_closing)return;
+      final gen=number(state['generation']);
+      if(gen!=_generation){
+        await _closePeer();
+        _generation=gen;_cursor=0;_failed=false;
+        // A changed generation invalidates every cursor from the old room.
+        if(mounted)setState((){
+          _peerJoined=state['peer_joined']==true;
+          _peerMuted=state['peer_muted']!=false;
+        });
+        if(_peerJoined&&state['local_joined']==true)await _openPeer(state,gen);
+        return; // next GET starts from zero and reads the new generation.
+      }
+      if(mounted)setState((){
+        _peerJoined=state['peer_joined']==true;_peerMuted=state['peer_muted']!=false;
+      });
+      if(!_peerJoined){await _closePeer();return;}
+      if(_pc==null)await _openPeer(state,gen);
+      final pc=_pc;if(pc==null)return;
+      for(final raw in arr(state['signals'])){
+        if(!_joined||_pc!=pc||gen!=_generation)return;
+        final signal=obj(raw);final payload=obj(signal['payload']);
+        final kind=signal['kind'];
+        if(kind=='offer'||kind=='answer'){
+          await _addRemoteDescription(pc,'${payload['sdp']??''}',kind as String);
+          if(kind=='offer'){
+            final answer=await pc.createAnswer({'offerToReceiveAudio':true,'offerToReceiveVideo':false});
+            await pc.setLocalDescription(answer);
+            await _send('answer',{'sdp':answer.sdp??''},gen);
+          }
+        }else if(kind=='ice'){
+          final ice=RTCIceCandidate('${payload['candidate']}',payload['sdpMid']?.toString(),
+            number(payload['sdpMLineIndex']));
+          if(_remoteDescription){await pc.addCandidate(ice);}else{_pendingIce.add(ice);}
+        }
+        _cursor=number(signal['id']);
+      }
+    }catch(_){
+      if(mounted&&_joined)setState(()=>_failed=true);
+    }finally{_polling=false;}
+  }
+  Future<void> _toggleMute() async {
+    if(!_joined||_busy)return;
+    final next=!_muted;
+    // Mute locally before any network call; never fake a remote mute status.
+    if(next){for(final t in _local?.getAudioTracks()??<MediaStreamTrack>[]){t.enabled=false;}}
+    setState(()=>_busy=true);
+    try{
+      await s.api.post(_endpoint,{'action':'mute','muted':next});
+      if(!mounted||!_joined)return;
+      for(final t in _local?.getAudioTracks()??<MediaStreamTrack>[]){t.enabled=!next;}
+      setState(()=>_muted=next);
+    }catch(_){
+      for(final t in _local?.getAudioTracks()??<MediaStreamTrack>[]){t.enabled=false;}
+      if(mounted)setState((){_muted=true;_failed=true;});
+      try{await s.api.post(_endpoint,{'action':'mute','muted':true});}catch(_){}
+    }finally{if(mounted)setState(()=>_busy=false);}
+  }
+  @override void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.paused||state==AppLifecycleState.detached){
+      unawaited(_leave());
+    }
+  }
+  @override void dispose(){
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    unawaited(_leave(repaint:false));
+    super.dispose();
+  }
+  @override Widget build(BuildContext context){
+    final status=_failed?s.tr('تعذر اتصال الصوت • أعد الانضمام','Voice unavailable • rejoin'):
+      !_joined?s.tr('صوت اختياري · الميكروفون مغلق','Optional voice · mic off'):
+      !_peerJoined?s.tr('في انتظار انضمام صديقك','Waiting for friend to join'):
+      !_connected?s.tr('جارٍ توصيل الغرفة الصوتية','Connecting voice room'):
+      _peerMuted?s.tr('صديقك كتم الميكروفون','Friend muted their mic'):
+      s.tr('الصوت متصل • صديقك غير مكتوم','Voice connected • friend unmuted');
+    return Container(
+      padding:const EdgeInsets.symmetric(horizontal:10,vertical:3),
+      decoration:BoxDecoration(color:PQColors.surface,
+        border:Border(bottom:BorderSide(color:PQColors.gold.withValues(alpha:.25)))),
+      child:Row(children:[
+        Icon(_peerJoined&&_peerMuted?Icons.mic_off_rounded:Icons.headset_mic_rounded,
+          size:18,color:PQColors.gold),
+        const SizedBox(width:6),
+        Expanded(child:Text(status,maxLines:2,style:const TextStyle(fontSize:11))),
+        if(!_joined)TextButton(
+          onPressed:_busy||_closing?null:_join,
+          child:Text(s.tr('انضم للصوت','Join voice'))),
+        if(_joined)...[
+          IconButton(tooltip:_muted?s.tr('فتح الميكروفون','Unmute'):s.tr('كتم الميكروفون','Mute'),
+            onPressed:_busy?null:_toggleMute,icon:Icon(_muted?Icons.mic_off:Icons.mic,
+              color:_muted?Colors.orangeAccent:Colors.greenAccent)),
+          IconButton(tooltip:s.tr('مغادرة الصوت','Leave voice'),onPressed:_busy?null:()=>unawaited(_leave()),
+            icon:const Icon(Icons.call_end,color:Colors.redAccent)),
+        ],
+      ]),
+    );
+  }
+}

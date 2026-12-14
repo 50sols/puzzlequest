@@ -149,6 +149,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
 
   @override void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.resumed)unawaited(_refreshVisible());
     if(state==AppLifecycleState.resumed && id==7){
       unawaited(_recoverBonusAutomatically());
     }
@@ -162,6 +163,23 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   String _leaderboardScope='global';
   bool _badgeGlow=false,_marqueeLeft=false;
   Timer? _cosmeticTicker;
+  Timer? _visibleDataTicker;
+  bool _visibleRefreshing=false;
+  Future<void> _refreshVisible() async {
+    if(!mounted||_visibleRefreshing||!s.foreground||!s.authenticated||s.offline||s.busy||
+       id==6||!(ModalRoute.of(context)?.isCurrent??true))return;
+    _visibleRefreshing=true;
+    try{
+      await s.refreshVisibleSession(catalog:const {2,3,4,5,32}.contains(id));
+      final paths=List<String>.of(_queries.keys);
+      final fresh=await Future.wait(paths.map((path)async{
+        try{return MapEntry(path,await s.fetch(path,path));}catch(_){return MapEntry<String,Map<String,dynamic>?>(path,null);}
+      }));
+      if(mounted&&(ModalRoute.of(context)?.isCurrent??true))setState((){
+        for(final entry in fresh){if(entry.value!=null&&_queries.containsKey(entry.key))_queries[entry.key]=Future.value(entry.value!);}
+      });
+    }finally{_visibleRefreshing=false;}
+  }
   int _homeWorldIndex=0;
   late final PageController _homeScenePages;
   late final PageController _homeCollectionPages;
@@ -508,8 +526,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     case 40:return _consent();case 41:return PlayerWalletScreen(session:s);
     case 42:return FriendsArenaScreen(
       session:s,initialFriendCode:widget.extra['friend_code']?.toString(),
-      onPlay:(challengeId,levelId)=>_navigate(6,{
-        'level':levelId,'challenge':challengeId}),
+      onPlay:(challengeId,levelId,mode)=>_navigate(6,{
+        'level':levelId,'challenge':challengeId,'challenge_mode':mode}),
       onSelectStage:(level)=>showFriendChallengePicker(context,s,level));
     default:return PQEmpty(text:_title());
   }}
@@ -1691,7 +1709,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       ),
     );
   }
-  LevelSpec? get _currentLevel=>s.practiceMode
+  LevelSpec? get _currentLevel=>widget.extra['challenge']!=null?s.level('${widget.extra['level']??''}'):s.practiceMode
       ? (s.localLevel('${widget.extra['level']??''}') ?? s.level('${widget.extra['level']??''}'))
       : s.level('${widget.extra['level']??''}');
   Widget _levelPreview() {
@@ -1835,7 +1853,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     if(level==null)return PQEmpty(text:s.tr('المرحلة غير متاحة','Level unavailable'));
     final challengeId=widget.extra['challenge']?.toString();
     final gameplay = PuzzleGameplay(key:_gameplayKey,level:level,session:s,
-      challengeId:challengeId,
+      challengeId:challengeId,challengeMode:widget.extra['challenge_mode']?.toString(),
       practice:challengeId==null&&practice,offlineTicket:widget.extra['offline']==true&&!practice,
       onExit:()=>Navigator.pop(context),
       onLocalCompleted: () {
@@ -2110,6 +2128,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         final stored=s.cached(path);
         final hasStored=stored.isNotEmpty;
         if(snapshot.connectionState!=ConnectionState.done){
+          if(snapshot.hasData&&!s.isStale(path))return builder(snapshot.data!);
           if(hasStored)return _cachedRewardView(path,builder(stored));
           return Center(child:PQInlineStatus(
             state:PQInlineState.loading,message:s.tr('جاري التحميل','Loading')));
@@ -2758,6 +2777,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   @override void initState(){
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if(widget.id!=1&&widget.id!=6&&widget.id!=41&&widget.id!=42){
+      _visibleDataTicker=Timer.periodic(const Duration(seconds:6),(_)=>unawaited(_refreshVisible()));
+    }
     if(widget.id==7){
       WidgetsBinding.instance.addPostFrameCallback((_){
         unawaited(_recoverBonusAutomatically());
@@ -2806,7 +2828,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     widget.session.removeListener(_onRecoveredSession);
     _nameField.dispose();_emailField.dispose();_passwordField.dispose();_confirmPasswordField.dispose();
     _otpTicker?.cancel();_offlineTaskTimer?.cancel();
-    _cosmeticTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();
+    _cosmeticTicker?.cancel();_visibleDataTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();
     _homeScenePages.dispose();
     _homeCollectionPages.dispose();
     _collectionWorldPages.dispose();

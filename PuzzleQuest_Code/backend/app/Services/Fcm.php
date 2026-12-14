@@ -17,9 +17,10 @@ final class Fcm {
         // Test notifications should be prompt, unlike background bulk updates.
         // Firebase accepting a message still does NOT prove device delivery.
         $test=($data['test']??'')==='1';
+        $arena=in_array($data['arena_kind']??null,['invitation','accepted'],true);
         $image=$data['image_url']??null;
         $android=[
-            'priority'=>$test?'high':'normal',
+            'priority'=>($test||$arena)?'high':'normal',
             'notification'=>['channel_id'=>'puzzlequest_adventure_v2',
                 'sound'=>'puzzlequest_chime','notification_priority'=>'PRIORITY_HIGH'],
         ];
@@ -36,6 +37,7 @@ final class Fcm {
             $apns['payload']['aps']['mutable-content']=1;
         }
         if($test)$android['ttl']='120s';
+        elseif($arena)$android['ttl']='600s';
         $response=Http::withToken($this->accessToken())->timeout(12)
             ->post('https://fcm.googleapis.com/v1/projects/'.config('puzzlequest.firebase_project').'/messages:send',[
                 'message'=>[

@@ -1,33 +1,30 @@
 {
-  "from_version": "1.0.34",
-  "version": "1.0.35",
+  "from_version": "1.0.35",
+  "version": "1.0.36",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
   "files": [
-    "app/Http/Controllers/AccountController.php",
     "app/Http/Controllers/FriendsArenaController.php",
-    "app/Http/Controllers/GameController.php",
     "app/Http/Controllers/WorldCategoryController.php",
+    "app/Services/ArenaVoice.php",
+    "app/Services/Fcm.php",
     "app/Services/FriendsArena.php",
     "app/Services/Game.php",
-    "app/Services/Identity.php",
-    "app/Services/Wallet.php",
+    "app/Services/Notifications.php",
     "config/puzzlequest.php",
-    "database/migrations/2026_12_14_000001_live_challenge_forfeits.php",
-    "database/migrations/2026_12_14_000002_coin_rankings_and_world_categories.php",
-    "resources/views/admin/module.blade.php",
+    "database/migrations/2026_12_14_000003_synchronized_live_arena.php",
     "resources/views/admin/world-categories.blade.php",
     "routes/api.php",
+    "routes/console.php",
     "routes/web.php"
   ],
-  "notes": "From installed Dashboard 1.0.34: six editable world categories with admin images and world assignment; mobile Android minimum version policy; friends-arena live forfeits, presence and finished-challenge hardening; global/friends/country lifetime-coin leaderboard, verified rewarded-ad wallet statistics and live activity ticker. Preserves existing .env, player data, uploads and storage. Includes forward-only database migrations with mandatory preflight backup and verified recovery plan. No Composer dependency or public asset changes.",
+  "notes": "Synchronized two-player ready barrier, targeted opt-in FCM invitations, private optional WebRTC audio with mute and TURN settings, and foreground live APIs. Preserve player data and settings; legacy in-progress live matches are cancelled without a winner during protocol migration.",
   "supported_from_versions": [
-    "1.0.34"
+    "1.0.35"
   ],
   "migrations": [
-    "2026_12_14_000001_live_challenge_forfeits",
-    "2026_12_14_000002_coin_rankings_and_world_categories"
+    "2026_12_14_000003_synchronized_live_arena"
   ],
   "include_production_vendor": false
 }

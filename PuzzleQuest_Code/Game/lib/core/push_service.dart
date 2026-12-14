@@ -28,6 +28,8 @@ class PushService {
   }
   StreamSubscription<String>? _tokenSubscription;
   StreamSubscription<RemoteMessage>? _foregroundSubscription;
+  StreamSubscription<RemoteMessage>? _openedSubscription;
+  bool _initialMessageRead=false;
   String registrationState = 'not_requested';
 
   /// FCM does not automatically display incoming messages in the foreground.
@@ -71,7 +73,19 @@ class PushService {
       }
       // Listen once while this consented session is active; never emit a
       // second local alert on iOS (where the system presents it directly).
+      _openedSubscription ??= FirebaseMessaging.onMessageOpenedApp.listen((event){
+        if(event.data['screen']=='friends_arena')session.noteArenaNotification();
+      });
+      if(!_initialMessageRead){
+        _initialMessageRead=true;
+        final initial=await messaging.getInitialMessage();
+        if(initial?.data['screen']=='friends_arena')session.noteArenaNotification();
+      }
       _foregroundSubscription ??= FirebaseMessaging.onMessage.listen((event){
+        if(event.data['screen']=='friends_arena'){
+          session.noteArenaNotification();
+          return; // Foreground invite is handled once by the app-wide dialog.
+        }
         final notification=event.notification;
         if(notification==null)return;
         unawaited(showForegroundOnAndroid(
@@ -108,6 +122,8 @@ class PushService {
     registrationState='consent_off';
     await _tokenSubscription?.cancel();
     await _foregroundSubscription?.cancel();
+    await _openedSubscription?.cancel();
+    _openedSubscription=null;
     _tokenSubscription=null;
     _foregroundSubscription=null;
     if(!enabledInBuild)return;
@@ -120,5 +136,6 @@ class PushService {
   void dispose(){
     _tokenSubscription?.cancel();
     _foregroundSubscription?.cancel();
+    _openedSubscription?.cancel();
   }
 }

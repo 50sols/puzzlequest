@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flame/components.dart';
@@ -10,6 +11,8 @@ import '../core/models.dart';
 /// DragTarget. No rotation is performed: snap anchors remain in 960px space.
 class PuzzleBoardGame extends FlameGame {
   PuzzleBoardGame(this.manifest, this.pieceImages, {this.restoredPieces = const []});
+  final Completer<void> _readyForChallenge=Completer<void>();
+  Future<void> get readyForChallenge=>_readyForChallenge.future;
   final List<PuzzlePieceSpec> restoredPieces;
   final PuzzleManifest manifest;
   final Map<String, Uint8List> pieceImages;
@@ -24,6 +27,7 @@ class PuzzleBoardGame extends FlameGame {
     for (final piece in restoredPieces) {
       await place(piece);
     }
+    if(!_readyForChallenge.isCompleted)_readyForChallenge.complete();
   }
 
   @override

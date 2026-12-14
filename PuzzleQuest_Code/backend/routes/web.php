@@ -29,6 +29,7 @@ Route::middleware('administrator')->group(function(){
     Route::post('/admin/world-categories',[$categories,'save']);
     Route::post('/admin/world-categories/assign',[$categories,'assign']);
     Route::post('/admin/world-categories/update-policy',[$categories,'updatePolicy']);
+    Route::post('/admin/world-categories/voice-policy',[$categories,'voicePolicy']);
 Route::get('/admin',[AdminController::class,'page']);Route::get('/admin/module/{module}',[AdminController::class,'page'])->whereNumber('module');Route::post('/admin/module/{module}',[AdminController::class,'action'])->whereNumber('module');Route::get('/admin/visual-studio',[\App\Http\Controllers\VisualStudioController::class,'index']);
 Route::get('/admin/visual-studio/bulk',[\App\Http\Controllers\WorldBulkController::class,'index']);
 Route::get('/admin/visual-studio/bulk/template',[\App\Http\Controllers\WorldBulkController::class,'template']);

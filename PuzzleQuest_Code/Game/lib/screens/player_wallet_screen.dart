@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../core/session.dart';
@@ -35,7 +36,8 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
   final List<Map<String,dynamic>> _older=[];
   int? _nextPage;
   int _walletTab=0;
-  bool _moreBusy=false;
+  bool _moreBusy=false,_liveBusy=false;
+  Timer? _liveTimer;
   String? _moreError;
   PuzzleSession get s=>widget.session;
 
@@ -43,6 +45,19 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
   void initState(){
     super.initState();
     _future=_read();
+    _liveTimer=Timer.periodic(const Duration(seconds:6),(_)=>unawaited(_silentRefresh()));
+  }
+  @override void dispose(){_liveTimer?.cancel();super.dispose();}
+  Future<void> _silentRefresh() async {
+    if(!mounted||_liveBusy||_moreBusy||!s.foreground||!s.authenticated||s.offline||
+       !(ModalRoute.of(context)?.isCurrent??true))return;
+    _liveBusy=true;
+    try{
+      final data=await _read();
+      if(mounted)setState(()=>_future=Future.value(data));
+      await s.refreshVisibleSession();
+    }catch(_){/* Keep last verified wallet data on transport failure. */}
+    finally{_liveBusy=false;}
   }
   Future<Map<String,dynamic>> _read() async {
     if(!s.authenticated||s.offline)return {};

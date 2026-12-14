@@ -24,6 +24,21 @@ final class FriendsArenaController extends Controller {
         $d=$r->validate(['invisible'=>'sometimes|boolean']);
         return $this->noStore($this->arena->heartbeat($this->u($r),$d['invisible']??null));
     }
+    public function voiceState(Request $r,string $id) {
+        $d=$r->validate(['after'=>'sometimes|integer|min:0']);
+        return $this->noStore(app(\App\Services\ArenaVoice::class)->state($this->u($r),$id,(int)($d['after']??0)));
+    }
+    public function voiceAction(Request $r,string $id) {
+        $d=$r->validate(['action'=>'required|in:join,leave,mute,signal',
+            'muted'=>'sometimes|boolean','generation'=>'sometimes|integer|min:0',
+            'kind'=>'sometimes|in:offer,answer,ice','payload'=>'sometimes|array','after'=>'sometimes|integer|min:0']);
+        return $this->noStore(app(\App\Services\ArenaVoice::class)->action($this->u($r),$id,$d));
+    }
+    public function liveFeed(Request $r) {return $this->noStore($this->arena->liveFeed($this->u($r)));}
+    public function ready(Request $r,string $id) {
+        $d=$r->validate(['ack_start_at_ms'=>'nullable|integer|min:1']);
+        return $this->noStore($this->arena->ready($this->u($r),$id,isset($d['ack_start_at_ms'])?(int)$d['ack_start_at_ms']:null));
+    }
     public function challenges(Request $r) {return $this->noStore($this->arena->challenges($this->u($r)));}
     public function detail(Request $r,string $id) {return $this->noStore($this->arena->detail($this->u($r),$id));}
     public function create(Request $r) {

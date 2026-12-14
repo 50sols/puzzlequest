@@ -174,8 +174,13 @@ final class FriendsArenaTest extends TestCase {
         ],$this->h($a))->assertOk()->json('id');
         $this->postJson("/api/v1/social/challenges/$id/accept",[],$this->h($b))
             ->assertOk();
-        $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($a))
-            ->assertOk();
+        $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($a))->assertOk();
+        $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($b))->assertOk();
+        $this->postJson("/api/v1/social/challenges/$id/ready",[],$this->h($a))->assertOk()->assertJsonPath('start_at_ms',null);
+        $proposal=$this->postJson("/api/v1/social/challenges/$id/ready",[],$this->h($b))->assertOk()->json('start_at_ms');
+        $this->postJson("/api/v1/social/challenges/$id/ready",['ack_start_at_ms'=>$proposal],$this->h($a))->assertOk()->assertJsonPath('start_confirmed',false);
+        $this->postJson("/api/v1/social/challenges/$id/ready",['ack_start_at_ms'=>$proposal],$this->h($b))->assertOk()->assertJsonPath('start_confirmed',true);
+        $this->travelTo(\Carbon\CarbonImmutable::createFromTimestampMs($proposal,'UTC')->addSecond());
         $this->postJson("/api/v1/social/challenges/$id/forfeit",[],$this->h($a))
             ->assertOk()->assertJsonPath('state','completed')
             ->assertJsonPath('finish_reason','forfeit')
@@ -188,5 +193,75 @@ final class FriendsArenaTest extends TestCase {
             ->assertJsonPath('participants.0.pieces_placed',0)
             ->assertJsonPath('participants.0.pieces_total',16);
         $this->assertDatabaseCount('ledger',2); // only starting grants
+    }
+
+    private function livePair(): array {
+        $a=$this->player('Alpha');$b=$this->player('Beta');
+        $this->makeFriends($a,$b);
+        $id=$this->postJson('/api/v1/social/challenges',[
+            'friend_user_id'=>$b['player']['id'],'level_id'=>'green_valley_house_001','mode'=>'live'
+        ],$this->h($a))->assertOk()->json('id');
+        $this->getJson('/api/v1/social/live',$this->h($b))->assertOk()->assertJsonPath('challenges.0.id',$id);
+        $this->postJson("/api/v1/social/challenges/$id/accept",[],$this->h($b))->assertOk();
+        foreach([$a,$b] as $p)$this->getJson('/api/v1/social/live',$this->h($p))->assertOk()
+            ->assertJsonPath('challenges.0.id',$id)->assertJsonPath('challenges.0.state','accepted');
+        return [$a,$b,$id];
+    }
+
+    public function test_ready_barrier_never_starts_until_both_boards_acknowledge_same_epoch(): void {
+        [$a,$b,$id]=$this->livePair();
+        $other=$this->player('Outside');
+        $one=$this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($a))->assertOk()->json();
+        $this->getJson("/api/v1/social/challenges/$id/voice",$this->h($other))->assertNotFound();
+        $this->postJson("/api/v1/social/challenges/$id/ready",[],$this->h($other))->assertNotFound();
+        $this->postJson("/api/v1/social/challenges/$id/ready",[],$this->h($a))->assertOk()
+            ->assertJsonPath('start_at_ms',null)->assertJsonPath('start_confirmed',false);
+        $this->assertNull(DB::table('attempts')->where('id',$one['id'])->value('active_since'));
+        $two=$this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($b))->assertOk()->json();
+        $proposal=$this->postJson("/api/v1/social/challenges/$id/ready",[],$this->h($b))->assertOk()->json('start_at_ms');
+        $this->assertGreaterThan(now()->getTimestampMs(),$proposal);
+        $this->postJson("/api/v1/social/challenges/$id/ready",['ack_start_at_ms'=>$proposal],$this->h($a))
+            ->assertOk()->assertJsonPath('start_confirmed',false);
+        $this->assertNull(DB::table('attempts')->where('id',$two['id'])->value('active_since'));
+        $this->postJson("/api/v1/social/challenges/$id/ready",['ack_start_at_ms'=>$proposal],$this->h($b))
+            ->assertOk()->assertJsonPath('start_confirmed',true)->assertJsonPath('start_at_ms',$proposal);
+        $starts=DB::table('attempts')->whereIn('id',[$one['id'],$two['id']])->pluck('active_since');
+        $this->assertNotNull($starts[0]);
+        $this->assertSame($starts[0],$starts[1]);
+        $snapshot=Json::read(DB::table('attempts')->where('id',$one['id'])->value('snapshot'));
+        $piece=$snapshot['manifest']['pieces'][0];
+        $events=['events'=>[['event_id'=>(string)Str::uuid(),'piece_id'=>$piece['id'],'anchor'=>$piece['snap_anchor_px']]]];
+        $this->postJson('/api/v1/attempts/'.$one['id'].'/events',$events,$this->h($a))->assertStatus(409);
+        $this->travelTo(\Carbon\CarbonImmutable::createFromTimestampMs($proposal,'UTC')->addSecond());
+        $this->postJson('/api/v1/attempts/'.$one['id'].'/events',$events,$this->h($a))->assertOk();
+    }
+
+    public function test_live_lobby_exit_cancels_without_awarding_a_win(): void {
+        [$a,$b,$id]=$this->livePair();
+        $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($a))->assertOk();
+        $this->postJson("/api/v1/social/challenges/$id/forfeit",[],$this->h($a))->assertOk()
+            ->assertJsonPath('state','cancelled')->assertJsonPath('winner_id',null);
+        $this->assertDatabaseCount('ledger',2);
+    }
+
+    public function test_voice_requires_mutual_consent_and_propagates_mute_privately(): void {
+        [$a,$b,$id]=$this->livePair();
+        $url="/api/v1/social/challenges/$id/voice";
+        $this->postJson($url,['action'=>'mute','muted'=>false],$this->h($a))->assertStatus(409);
+        $this->postJson($url,['action'=>'join'],$this->h($a))->assertOk()
+            ->assertJsonPath('local_muted',true)->assertJsonPath('peer_joined',false);
+        $gen=$this->postJson($url,['action'=>'join'],$this->h($b))->assertOk()
+            ->assertJsonPath('peer_joined',true)->json('generation');
+        $this->postJson($url,['action'=>'mute','muted'=>false],$this->h($a))->assertOk();
+        $this->getJson($url,$this->h($b))->assertOk()->assertJsonPath('peer_muted',false);
+        $this->postJson($url,['action'=>'signal','generation'=>$gen,'kind'=>'offer',
+            'payload'=>['sdp'=>"v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n"]],$this->h($a))->assertStatus(422);
+        $this->postJson($url,['action'=>'signal','generation'=>$gen,'kind'=>'offer',
+            'payload'=>['sdp'=>"v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"]],$this->h($a))->assertOk();
+        $this->getJson($url,$this->h($b))->assertOk()->assertJsonPath('signals.0.kind','offer');
+        $this->postJson($url,['action'=>'leave'],$this->h($a))->assertOk();
+        $this->getJson($url,$this->h($b))->assertOk()->assertJsonPath('peer_joined',false)
+            ->assertJsonCount(0,'signals');
+        $this->assertDatabaseCount('friend_challenge_voice_signals',0);
     }
 }
