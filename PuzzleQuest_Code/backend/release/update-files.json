@@ -1,17 +1,33 @@
 {
-  "from_version": "1.0.33",
-  "version": "1.0.34",
+  "from_version": "1.0.34",
+  "version": "1.0.35",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
   "files": [
+    "app/Http/Controllers/AccountController.php",
+    "app/Http/Controllers/FriendsArenaController.php",
+    "app/Http/Controllers/GameController.php",
+    "app/Http/Controllers/WorldCategoryController.php",
+    "app/Services/FriendsArena.php",
+    "app/Services/Game.php",
     "app/Services/Identity.php",
-    "config/puzzlequest.php"
+    "app/Services/Wallet.php",
+    "config/puzzlequest.php",
+    "database/migrations/2026_12_14_000001_live_challenge_forfeits.php",
+    "database/migrations/2026_12_14_000002_coin_rankings_and_world_categories.php",
+    "resources/views/admin/module.blade.php",
+    "resources/views/admin/world-categories.blade.php",
+    "routes/api.php",
+    "routes/web.php"
   ],
-  "notes": "Password policy UX: permits 6–64 character numeric-only passwords in registration and password reset, while rejecting explicit trivial PINs. No mandatory letters/symbols; normal existing hashing, OTP, login rate limits remain. No migrations or production dependency changes.",
+  "notes": "From installed Dashboard 1.0.34: six editable world categories with admin images and world assignment; mobile Android minimum version policy; friends-arena live forfeits, presence and finished-challenge hardening; global/friends/country lifetime-coin leaderboard, verified rewarded-ad wallet statistics and live activity ticker. Preserves existing .env, player data, uploads and storage. Includes forward-only database migrations with mandatory preflight backup and verified recovery plan. No Composer dependency or public asset changes.",
   "supported_from_versions": [
-    "1.0.33"
+    "1.0.34"
   ],
-  "migrations": [],
+  "migrations": [
+    "2026_12_14_000001_live_challenge_forfeits",
+    "2026_12_14_000002_coin_rankings_and_world_categories"
+  ],
   "include_production_vendor": false
 }
