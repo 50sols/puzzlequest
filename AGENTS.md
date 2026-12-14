@@ -26,6 +26,7 @@
 10. **2026-12-07 owner-authorized main convergence exception:** allow CI on main and integration PRs for Laravel, Flutter, security, signed release checks and QA builds. Production cPanel deployment and Google Play upload remain distinct, explicitly verified actions. Never claim CI success or release readiness without exact-head evidence.
 11. Distinguish **designed**, **implemented in source**, **locally tested**, **staging tested**, **production verified** in handoffs; do not claim missing evidence.
 12. Do not modify Android/iOS signing or native configurations unless required by the user's specific game task.
+13. **Google Play versionCode 29 is ALREADY USED** (owner-confirmed 2026-12-14). Never ship/recommend another code 29 AAB. Use the tracked `PuzzleQuest_Code/Game/release/play-store-version.json` floor and the `puzzlequest-play-aab.yml` automatic allocator; signed build tags `play-aab-code-N` reserve future codes. Play upload verification is separate from successful CI.
 
 ## Delivery procedure
 Inspect main HEAD → isolate relevant files → implement focused change → run available local tests → report blocked tests → document config/migrations/data compatibility → commit with clear scope and SHA. Do not merge an unverified production release. Keep the source, Setup and Update artifacts traceable to the tested commit.
