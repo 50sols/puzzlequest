@@ -153,6 +153,10 @@ final class Game {
     }
     public function eventBatch(int $uid,string $id,array $events): array {
         $a=$this->owned($uid,$id);if($a->offline||$a->state!=='playing')Json::fail('attempt_not_playing',409);
+        $challengeId=DB::table('friend_challenge_runs')->where('attempt_id',$id)->value('challenge_id');
+        if($challengeId && DB::table('friend_challenges')->where('id',$challengeId)
+            ->where('state','accepted')->doesntExist())
+            Json::fail('challenge_already_finished',409);
         $snapshot=Json::read($a->snapshot);$elapsed=$this->elapsed($a);
         if($elapsed>=$this->effectiveLimitMs($a,$snapshot)){
             // Freeze the attempt at its limit so the player can purchase extra
