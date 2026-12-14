@@ -68,18 +68,73 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     }
   }
 
+  bool _arenaPolling=false;
+  String? _openingLiveId;
+  int _arenaPlayerId=0,_seenArenaPushEpoch=0;
+  final Set<String> _openedLiveChallenges={};
+
+  void _onArenaPush(){
+    final epoch=widget.session.arenaNotificationEpoch;
+    if(epoch==_seenArenaPushEpoch)return;
+    _seenArenaPushEpoch=epoch;
+    if(_inForeground)unawaited(_pollChallengeInvitations());
+  }
+
+  Future<void> _openLiveChallenge(Map<String,dynamic> match) async {
+    final session=widget.session;
+    final id='${match['id']??''}',levelId='${match['level_id']??''}';
+    if(id.isEmpty||levelId.isEmpty||_openingLiveId!=null||
+       _openedLiveChallenges.contains(id)||session.activeGameplayChallenge!=null)return;
+    _openingLiveId=id;
+    try{
+      // A published stage can have changed since login. Fetch the real
+      // catalog; never substitute an offline bundled board in a live match.
+      if(session.level(levelId)==null||!session.level(levelId)!.downloadable){
+        await session.refreshCatalog();
+      }
+      if(!mounted||!_inForeground||session.level(levelId)==null||session.offline)return;
+      final nav=_navigator.currentState;
+      if(nav==null)return;
+      final replacing=session.gameplayMounted;
+      if(!await session.prepareForLiveChallenge()||!mounted||!_inForeground)return;
+      _openedLiveChallenges.add(id);
+      final route=MaterialPageRoute<void>(builder:(_)=>ScreenPage(
+        session:session,id:6,extra:{
+          'level':levelId,'challenge':id,'challenge_mode':'live',
+        }));
+      if(replacing&&nav.canPop()){
+        unawaited(nav.pushReplacement(route));
+      }else{
+        unawaited(nav.push(route));
+      }
+    }catch(_){
+      // Retry the verified match feed; never enter an unverified stage.
+    }finally{_openingLiveId=null;}
+  }
+
   Future<void> _pollChallengeInvitations() async {
     final session=widget.session;
-    if(_showingChallengeRequest||_updateRequired||_updatePolicyFailed||
+    if(_arenaPolling||_showingChallengeRequest||_updateRequired||_updatePolicyFailed||
        !session.ready||!_startupComplete||!session.authenticated||
-       session.guest||session.offline||!mounted)return;
+       session.guest||session.offline||!mounted||!_inForeground||
+       session.activeGameplayChallenge!=null||_navigator.currentContext==null)return;
+    _arenaPolling=true;
     try{
-      final result=await session.api.get('social/challenges');
-      final pending=arr(result['challenges']).map(obj).where((entry)=>
-        entry['state']=='pending' &&
-        number(entry['opponent_id'])==number(session.player['id']) &&
+      final uid=number(session.player['id']);
+      if(uid!=_arenaPlayerId){
+        _arenaPlayerId=uid;
+        _handledChallengeRequests.clear();_openedLiveChallenges.clear();
+      }
+      final result=await session.api.get('social/live');
+      if(!mounted||!_inForeground||uid!=number(session.player['id']))return;
+      final feed=arr(result['challenges']).map(obj).toList();
+      final live=feed.where((entry)=>entry['state']=='accepted'&&entry['mode']=='live'&&
+        !_openedLiveChallenges.contains('${entry['id']}')).toList();
+      if(live.isNotEmpty){await _openLiveChallenge(live.first);return;}
+      final pending=feed.where((entry)=>entry['state']=='pending'&&
+        number(entry['opponent_id'])==uid&&
         !_handledChallengeRequests.contains('${entry['id']}')).toList();
-      if(pending.isEmpty||!mounted)return;
+      if(pending.isEmpty)return;
       final invite=pending.first;
       final id='${invite['id']}';
       _handledChallengeRequests.add(id);
@@ -89,8 +144,8 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
         builder:(ctx)=>AlertDialog(
           title:Text(session.tr('⚔️ تحدي بازل جديد','⚔️ New puzzle challenge')),
           content:Column(mainAxisSize:MainAxisSize.min,children:[
-            Text(session.tr('لا يبدأ أي تحدٍ قبل قبولك.',
-              'Your match will not start until you accept.')),
+            Text(session.tr('لا يبدأ التحدي المباشر قبل جاهزية الجهازين.',
+              'Live matches start only after both devices are ready.')),
             const SizedBox(height:8),
             Text('${localized(invite['world_title'],session.arabic)} • '
               '${session.tr('المرحلة','Stage')} ${number(invite['level_number'])}',
@@ -103,19 +158,23 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
               child:Text(session.tr('قبول','Accept'))),
           ],
         ));
-      if(choice!=null&&mounted){
+      if(choice==null){_handledChallengeRequests.remove(id);return;}
+      if(mounted&&uid==number(session.player['id'])){
         try{
-          await session.api.post('social/challenges/$id/${choice?'accept':'decline'}');
-          if(choice&&mounted)await _navigator.currentState?.push(
-            MaterialPageRoute<void>(builder:(_)=>ScreenPage(
-              session:session,id:42)));
+          final accepted=await session.api.post('social/challenges/$id/${choice?'accept':'decline'}');
+          if(choice&&accepted['mode']=='live'&&accepted['state']=='accepted'){
+            await _openLiveChallenge(accepted);
+          }else if(choice&&mounted){
+            unawaited(_navigator.currentState?.push(
+              MaterialPageRoute<void>(builder:(_)=>ScreenPage(session:session,id:42)))??Future<void>.value());
+          }
         }catch(_){
-          // A different device may already have accepted/declined.
+          _handledChallengeRequests.remove(id);
         }
       }
     }catch(_){
-      // Invitation availability must never be fabricated while offline.
-    }finally{_showingChallengeRequest=false;}
+      // No fabricated invitations while offline or on an older backend.
+    }finally{_showingChallengeRequest=false;_arenaPolling=false;}
   }
 
   Widget _updateOverlay(PuzzleSession session){
@@ -187,6 +246,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
   @override void initState(){
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.session.addListener(_onArenaPush);
     _friendsChannel.setMethodCallHandler((call) async {
       if(call.method=='friendInvite'&&call.arguments is String){
         _acceptFriendInvite(call.arguments as String);
@@ -195,7 +255,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     unawaited(_friendsChannel.invokeMethod<String>('initialInvite').then((code){
       if(code!=null)_acceptFriendInvite(code);
     }).catchError((Object _) {}));
-    _arenaInvitationTimer=Timer.periodic(const Duration(seconds:12),(_){
+    _arenaInvitationTimer=Timer.periodic(const Duration(seconds:3),(_){
       if(_inForeground)unawaited(_pollChallengeInvitations());
     });
     _updateCheckTimer=Timer.periodic(const Duration(minutes:10),(_){
@@ -222,6 +282,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     _arenaInvitationTimer?.cancel();
     _updateCheckTimer?.cancel();
     _friendsChannel.setMethodCallHandler(null);
+    widget.session.removeListener(_onArenaPush);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
