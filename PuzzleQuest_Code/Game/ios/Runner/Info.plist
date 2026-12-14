@@ -20,5 +20,6 @@
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string></array>
 <key>CADisableMinimumFrameDurationOnPhone</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Join optional live voice with a friend during a PuzzleQuest challenge. You can mute or leave at any time.</string>
 <key>NSPhotoLibraryUsageDescription</key><string>Attach an optional screenshot to your support request.</string>
 </dict></plist>
