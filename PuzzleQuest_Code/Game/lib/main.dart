@@ -158,7 +158,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
                 label:Text(session.tr('تحقق مجددًا','Check again'))),
             ])),
         ))))),
-    ));
+    );
   }
   static const MethodChannel _friendsChannel =
       MethodChannel('puzzlequest/friend_invites');

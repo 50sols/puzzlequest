@@ -162,15 +162,8 @@ jobs:
 
       - name: Verify source and lockfile
         run: |
-          flutter pub get
-          python3 - <<'PY'
-          from pathlib import Path
-          import base64
-          print('PQ_LOCK_RESOLVE_BEGIN')
-          print(base64.b64encode(Path('pubspec.lock').read_bytes()).decode('ascii'))
-          print('PQ_LOCK_RESOLVE_END')
-          PY
-          # Temporary diagnostic: lockfile will be committed, then strict check restored.
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
           grep -q '^version: 1.2.20+28$' pubspec.yaml
           grep -q 'pub-3218037275900725' android/app/build.gradle.kts
           python3 - <<'PY'
