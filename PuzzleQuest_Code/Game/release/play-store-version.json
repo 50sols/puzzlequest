@@ -1,0 +1,11 @@
+{
+  "package_id": "com.puzzlequest50sols.com",
+  "play_console_confirmed": {
+    "version_code_at_least": 29,
+    "confirmed_on": "2026-12-14",
+    "source": "Publisher confirmation: versionCode 29 has already been used in Google Play Console"
+  },
+  "minimum_next_version_code": 30,
+  "reservation_tag_prefix": "play-aab-code-",
+  "policy": "Only use a code above the published floor and every previously successful signed AAB reservation tag. The AAB workflow allocates and reserves the next code automatically. If Play Console reports a higher code from outside this workflow, raise the floor before building."
+}
