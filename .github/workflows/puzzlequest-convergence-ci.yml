@@ -66,20 +66,27 @@ jobs:
           php -l app/Services/Ads.php
           php -l app/Services/FriendsArena.php
           php -l app/Services/Identity.php
+          php -l app/Http/Controllers/AccountController.php
+          php -l app/Http/Controllers/GameController.php
+          php -l app/Http/Controllers/WorldCategoryController.php
+          php -l app/Services/Game.php
+          php -l app/Services/Wallet.php
+          php -l database/migrations/2026_12_14_000001_live_challenge_forfeits.php
+          php -l database/migrations/2026_12_14_000002_coin_rankings_and_world_categories.php
           php -l app/Http/Controllers/FriendsArenaController.php
           php -l database/migrations/2026_12_11_000001_create_friends_arena.php
           php -l routes/api.php
           php -l routes/web.php
           php artisan test
 
-      - name: Confirm v1.0.34 numeric-only passwords and signed ZIP contract
+      - name: Confirm v1.0.35 categories, wallet and signed update contract
         run: |
           python3 - <<'PY'
           import json
           from pathlib import Path
           spec=json.loads(Path('release/update-files.json').read_text())
-          assert spec['from_version']=='1.0.33'
-          assert spec['version']=='1.0.34'
+          assert spec['from_version']=='1.0.34'
+          assert spec['version']=='1.0.35'
           assert not spec['include_bundled_art']
           assert not spec['include_production_vendor']
           lock=json.loads(Path('composer.lock').read_text())
@@ -89,11 +96,25 @@ jobs:
           assert installed['guzzlehttp/psr7']=='3.6.1'
           policy=json.loads(Path('composer.json').read_text())['config']['policy']['advisories']['ignore-id']
           assert set(policy)=={'PKSA-4hy6-m98j-dz9f','PKSA-8qx3-n5y5-vvnd'}
-          assert spec['files']==['app/Services/Identity.php','config/puzzlequest.php']
-          assert spec['migrations']==[]
+          assert set(spec['files'])=={
+            'app/Http/Controllers/AccountController.php',
+            'app/Http/Controllers/FriendsArenaController.php',
+            'app/Http/Controllers/GameController.php',
+            'app/Http/Controllers/WorldCategoryController.php',
+            'app/Services/FriendsArena.php',
+            'app/Services/Game.php',
+            'app/Services/Identity.php',
+            'app/Services/Wallet.php',
+            'config/puzzlequest.php',
+            'database/migrations/2026_12_14_000001_live_challenge_forfeits.php',
+            'database/migrations/2026_12_14_000002_coin_rankings_and_world_categories.php',
+            'resources/views/admin/module.blade.php',
+            'resources/views/admin/world-categories.blade.php',
+            'routes/api.php','routes/web.php'}
+          assert spec['migrations']==['2026_12_14_000001_live_challenge_forfeits','2026_12_14_000002_coin_rankings_and_world_categories']
           assert not any(f.startswith(('storage/','.env')) for f in spec['files'])
-          assert Path('VERSION').read_text().strip()=='1.0.34'
-          assert "'version' => '1.0.34'" in Path('config/puzzlequest.php').read_text()
+          assert Path('VERSION').read_text().strip()=='1.0.35'
+          assert "'version' => '1.0.35'" in Path('config/puzzlequest.php').read_text()
           PY
 
       - name: Validate signed Update ZIP format using ephemeral key
@@ -104,21 +125,21 @@ jobs:
           import base64,hashlib,json,os,pathlib,subprocess,sys,tempfile,zipfile
           from nacl.signing import SigningKey
           key=SigningKey.generate()
-          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.34-ci-') as d:
+          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.35-ci-') as d:
               env=os.environ.copy()
               env['PUZZLEQUEST_UPDATE_SIGNING_KEY_B64']=base64.b64encode(bytes(key)).decode()
               env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']=base64.b64encode(bytes(key.verify_key)).decode()
               subprocess.run([sys.executable,'tools_build_cpanel_update.py','--out',d],check=True,env=env)
-              p=pathlib.Path(d)/'PuzzleQuest-Update-v1.0.34.zip'
-              spec_migrations=[]
+              p=pathlib.Path(d)/'PuzzleQuest-Update-v1.0.35.zip'
+              spec_migrations=['2026_12_14_000001_live_challenge_forfeits','2026_12_14_000002_coin_rankings_and_world_categories']
               with zipfile.ZipFile(p) as z:
                   assert z.testzip() is None
                   payload=z.read('release.json')
                   key.verify_key.verify(payload,base64.b64decode(z.read('release.sig').strip(),validate=True))
                   m=json.loads(payload)
-                  assert m['from_version']=='1.0.33' and m['version']=='1.0.34'
+                  assert m['from_version']=='1.0.34' and m['version']=='1.0.35'
                   assert m['git_sha']==env['GITHUB_SHA']
-                  assert len(m['files'])==2 and m['migrations']==spec_migrations
+                  assert len(m['files'])==15 and m['migrations']==spec_migrations
                   assert m['dependencies']['composer']=='unchanged'
                   assert set(m['files'])==set(json.loads(pathlib.Path('release/update-files.json').read_text())['files'])
                   for f,digest in m['files'].items():
