@@ -38,6 +38,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
         Route::get('social/friends',[$social,'friends']);
         Route::get('social/challenges',[$social,'challenges']);
         Route::get('social/challenges/{id}',[$social,'detail'])->whereUuid('id');
+        Route::post('social/challenges/{id}/heartbeat',[$social,'liveHeartbeat'])
+            ->whereUuid('id')->middleware('throttle:180,1');
         Route::get('inbox',[Account::class,'inbox']);Route::get('support/tickets',[Account::class,'tickets']);Route::get('support/tickets/{id}',[Account::class,'ticket']);Route::get('support/tickets/{id}/image',[Account::class,'ticketImage']);
         Route::middleware('operation')->group(function()use($social){
             Route::post('social/requests',[$social,'request'])->middleware('throttle:identity');
@@ -51,6 +53,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
             Route::post('social/challenges/{id}/decline',[$social,'challengeDecline'])->whereUuid('id');
             Route::post('social/challenges/{id}/cancel',[$social,'challengeCancel'])->whereUuid('id');
             Route::post('social/challenges/{id}/start',[$social,'start'])->whereUuid('id');
+            Route::post('social/challenges/{id}/forfeit',[$social,'forfeit'])->whereUuid('id');
             Route::post('account/register',[Auth::class,'register']);Route::post('account/merge',[Auth::class,'merge']);
             Route::post('account/google/link',[Auth::class,'linkGoogle']);
             Route::post('attempts',[Game::class,'start']);Route::post('attempts/{id}/clock',[Game::class,'clock']);Route::post('attempts/{id}/events',[Game::class,'eventsBatch']);

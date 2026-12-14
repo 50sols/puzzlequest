@@ -110,8 +110,8 @@ final class RewardedGameplayTimeTest extends TestCase {
             ->assertJsonPath('rating',1)->assertJsonPath('score',0)
             ->assertJsonPath('rank_verified',false)
             ->assertJsonPath('coins_awarded',500);
-        $this->assertTrue(DB::table('claims')->where('user_id',$uid)
-            ->where('type','achievement')->where('reference','crown_10_coins')->exists());
+        $this->assertFalse(DB::table('claims')->where('user_id',$uid)
+            ->where('type','achievement')->where('reference','crown_10000_coins')->exists());
         $this->getJson('/api/v1/wallet/overview',$headers())
             ->assertJsonPath('wallet.coins',800);
     }
@@ -238,9 +238,9 @@ final class RewardedGameplayTimeTest extends TestCase {
         ]);
         $uid=$guest['player']['id'];
         $this->assertFalse(DB::table('claims')->where('user_id',$uid)
-            ->where('type','achievement')->where('reference','crown_10_coins')->exists());
-        app(Wallet::class)->change($uid,'qa:crown-earn',['coins'=>10]);
-        app(Wallet::class)->change($uid,'qa:crown-spend',['coins'=>-310]);
+            ->where('type','achievement')->where('reference','crown_10000_coins')->exists());
+        app(Wallet::class)->change($uid,'qa:crown-earn',['coins'=>10000]);
+        app(Wallet::class)->change($uid,'qa:crown-spend',['coins'=>-10300]);
         $this->assertTrue(DB::table('claims')->where('user_id',$uid)
             ->where('type','achievement')->where('reference','crown_10_coins')->exists());
         $this->getJson('/api/v1/wallet/overview',[
