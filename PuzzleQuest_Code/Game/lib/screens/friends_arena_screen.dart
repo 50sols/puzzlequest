@@ -37,7 +37,7 @@ Future<bool> showFriendChallengePicker(BuildContext context,
             Text(session.tr('⚔️ تحدي صديق','⚔️ Challenge a friend'),
               style:Theme.of(sheet).textTheme.titleLarge),
             const SizedBox(height:10),
-            Text(session.tr('المرحلة: ${level.code}','Stage: ${level.code}')),
+            Text('${session.tr('المرحلة','Stage')}: ${localized(level.title,session.arabic)} ( ${level.code} )'),
             const SizedBox(height:12),
             DropdownButtonFormField<int>(
               initialValue:selected,isExpanded:true,
@@ -96,6 +96,7 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
   Timer? _refreshTimer;
   Map<String,dynamic> _me={},_friends={},_challenges={};
   bool _loading=true,_acting=false;
+  final Set<String> _displayedInviteIds={};
   String? _error;
   final _id=TextEditingController();
   PuzzleSession get s=>widget.session;
@@ -123,6 +124,35 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
         _me=responses[0];_friends=responses[1];_challenges=responses[2];
         _loading=false;_error=null;
       });
+      // Arena screen also catches invites when it is the foreground route.
+      if(mounted){
+        final incoming=arr(responses[2]['challenges']).map(obj)
+          .where((challenge)=>challenge['state']=='pending' &&
+            number(challenge['opponent_id'])==number(s.player['id']) &&
+            !_displayedInviteIds.contains('${challenge['id']}')).toList();
+        if(incoming.isNotEmpty){
+          final invite=incoming.first;
+          _displayedInviteIds.add('${invite['id']}');
+          WidgetsBinding.instance.addPostFrameCallback((_)async{
+            if(!mounted)return;
+            final accepted=await showDialog<bool>(context:context,
+              builder:(ctx)=>AlertDialog(
+                title:Text(s.tr('⚔️ طلب تحدي جديد','⚔️ New challenge invitation')),
+                content:Text('${localized(invite['world_title'],s.arabic)} • '
+                  '${localized(invite['level_title'],s.arabic)}'),
+                actions:[
+                  TextButton(onPressed:()=>Navigator.pop(ctx,false),
+                    child:Text(s.tr('رفض التحدي','Decline'))),
+                  FilledButton(onPressed:()=>Navigator.pop(ctx,true),
+                    child:Text(s.tr('قبول التحدي','Accept'))),
+                ]));
+            if(accepted!=null&&mounted){
+              await _act(()=>s.api.post('social/challenges/${invite['id']}/'
+                '${accepted?'accept':'decline'}'));
+            }
+          });
+        }
+      }
      }catch(e){if(mounted)setState(() { _loading=false;_error='$e'; });}
   }
   Future<void> _act(Future<Map<String,dynamic>> Function() call) async {
@@ -200,6 +230,9 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
     final pending=state=='pending';
     final accepted=state=='accepted';
     final scores=participants.map((p)=>'${obj(p['player'])['name']}: ${p['score']??'—'}').join(' | ');
+    final label='${localized(c['world_title'],s.arabic)} · '
+      '${localized(c['level_title'],s.arabic)}';
+
     return Card(color:const Color(0xFF211340),margin:const EdgeInsets.only(bottom:8),
       child:Padding(padding:const EdgeInsets.all(10),child:Column(
         crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -210,9 +243,27 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
           Text(c['mode']=='live'?'LIVE':'ASYNC',style:const TextStyle(
             color:PQColors.gold,fontSize:11,fontWeight:FontWeight.bold))]),
         const SizedBox(height:4),
-        Text('${s.tr('المرحلة','Stage')}: ${c['level_id']} · $state',
+        Text('$label · $state',
           style:const TextStyle(fontSize:12)),
+        if(accepted||state=='completed')Row(children:[
+          for(final participant in participants)
+            Expanded(child:Padding(padding:const EdgeInsets.all(3),
+              child:Column(children:[
+                Text('${obj(participant['player'])['name']??''}',
+                  maxLines:1,overflow:TextOverflow.ellipsis,
+                  style:TextStyle(color:number(obj(participant['player'])['player_id'])==me
+                    ?const Color(0xFF5DFFC3):const Color(0xFFFF9AB5),fontSize:11)),
+                Text('${number(participant['pieces_placed'])} / ${number(participant['pieces_total'])}',
+                  textDirection:TextDirection.ltr,style:TextStyle(
+                    color:number(obj(participant['player'])['player_id'])==me
+                      ?const Color(0xFF5DFFC3):const Color(0xFFFF9AB5),
+                    fontWeight:FontWeight.bold)),
+              ]))),
+        ]),
         if(state=='completed')Text(scores,style:const TextStyle(color:PQColors.gold)),
+        if(state=='completed'&&c['finish_reason']=='forfeit'||state=='completed'&&c['finish_reason']=='disconnect')
+          Text(s.tr('انتهى التحدي بانسحاب اللاعب الآخر','Challenge decided by forfeit'),
+            style:const TextStyle(fontSize:11,color:PQColors.gold)),
         if(state=='completed')Text(
           c['winner_id']==null?s.tr('تعادل','Draw'):
           number(c['winner_id'])==me?s.tr('🏆 فزت!','🏆 You won!'):

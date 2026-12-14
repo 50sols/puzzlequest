@@ -82,6 +82,83 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     :widget.practice?'pq.practice_attempt.${widget.level.id}':
       'pq.active_attempt.${widget.level.id}';
   Timer? _ticker;
+  Timer? _liveTimer;
+  Map<String,dynamic> _liveStatus={};
+  bool _liveRefreshing=false,_liveEnding=false,_liveForfeited=false;
+  Future<void> _refreshLive() async {
+    if(!_challenge||_attemptId==null||_finished||_liveRefreshing||_liveEnding||
+       widget.session.offline||!mounted)return;
+    _liveRefreshing=true;
+    try{
+      final id=widget.challengeId!;
+      final details=await widget.session.api.get('social/challenges/$id');
+      if(!mounted)return;
+      setState(()=>_liveStatus=details);
+      if(details['state']!='accepted'){
+        _liveEnding=true;
+        _ticker?.cancel();
+        _stopwatch.stop();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
+          widget.session.tr('انتهى التحدي. راجع النتيجة في ساحة الأصدقاء.',
+            'Challenge ended. Check the result in Friends Arena.'))));
+        widget.onExit();
+        return;
+      }
+      if(details['mode']=='live'){
+        await widget.session.api.post('social/challenges/$id/heartbeat');
+      }
+    }catch(_){
+      // No client-reported forfeit on a transient transport failure.
+      // Server checks signed-in heartbeat staleness and opponent activity.
+    }finally{_liveRefreshing=false;}
+  }
+  Future<void> _forfeitIfLive() async {
+    if(!_challenge||_liveForfeited||_attemptId==null||_finished)return;
+    _liveForfeited=true;
+    try{
+      final details=_liveStatus.isEmpty
+        ?await widget.session.api.get('social/challenges/${widget.challengeId}')
+        :_liveStatus;
+      if(details['mode']=='live'&&details['state']=='accepted'){
+        await widget.session.api.post('social/challenges/${widget.challengeId}/forfeit');
+      }
+    }catch(_){
+      // Server heartbeat timeout is authoritative if the exit call fails.
+    }
+  }
+  Widget _livePieceProgress(){
+    final players=arr(_liveStatus['participants']).map(obj).toList();
+    if(players.isEmpty)return Text(widget.session.tr(
+      'جاري مزامنة تقدم الطرفين...', 'Syncing both players...'),
+      style:const TextStyle(color:PQColors.gold,fontSize:11));
+    return Row(children:[
+      for(final entry in players)
+        Expanded(child:Padding(padding:const EdgeInsets.symmetric(horizontal:4),
+          child:Column(children:[
+            Text('${obj(entry['player'])['name']??'?'}',
+              textAlign:TextAlign.center,maxLines:1,overflow:TextOverflow.ellipsis,
+              style:TextStyle(fontSize:11,fontWeight:FontWeight.w800,
+                color:number(obj(entry['player'])['player_id'])==
+                  number(widget.session.player['id'])
+                    ?const Color(0xFF5DFFC3):const Color(0xFFFF9AB5))),
+            Text('${number(entry['pieces_placed'])} / ${number(entry['pieces_total'])}',
+              textDirection:TextDirection.ltr,
+              style:TextStyle(fontWeight:FontWeight.w900,fontSize:14,
+                color:number(obj(entry['player'])['player_id'])==
+                  number(widget.session.player['id'])
+                    ?const Color(0xFF5DFFC3):const Color(0xFFFF9AB5))),
+            LinearProgressIndicator(
+              value:number(entry['pieces_total'])>0
+                ?(number(entry['pieces_placed'])/number(entry['pieces_total']))
+                    .clamp(0.0,1.0).toDouble():0,
+              minHeight:4,
+              backgroundColor:Colors.white10,
+              color:number(obj(entry['player'])['player_id'])==
+                  number(widget.session.player['id'])
+                ?const Color(0xFF5DFFC3):const Color(0xFFFF9AB5)),
+          ]))),
+    ]);
+  }
   String? _selected,_hintPieceId;
   int _extraTimeAds=0,_skipAdsVerified=0,_shufflesUsed=0,_shuffleAdsVerified=0;
   bool _expiredPromptOpen=false,_rewardActionBusy=false;
@@ -108,6 +185,11 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     widget.session.addListener(_onRecoveredSession);
     WidgetsBinding.instance.addObserver(this);
     _initialize();
+    if(_challenge){
+      _liveTimer=Timer.periodic(const Duration(seconds:7),(_){
+        unawaited(_refreshLive());
+      });
+    }
   }
   void _onRecoveredSession(){
     if(!mounted || _seenRecoveryEpoch==widget.session.recoveryEpoch)return;
@@ -123,7 +205,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     widget.session.leaveGameplay();
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     WidgetsBinding.instance.removeObserver(this);
-    _ticker?.cancel();_boardFlashTimer?.cancel();
+    _ticker?.cancel();_liveTimer?.cancel();_boardFlashTimer?.cancel();
     _stopwatch.stop();_content.dispose();_trayScroll.dispose();
     super.dispose();
   }
@@ -345,6 +427,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       await prefs.setString(activeKey,id);
       if(!_challenge)await prefs.remove('pq.attempt_creation_op.${widget.level.id}');
       if(activeAttempt['offline']==true)await prefs.setString('pq.attempt_snapshot.$id',jsonEncode(activeAttempt));
+      if(_challenge)unawaited(_refreshLive());
       final journal=await PlacementJournal.restore(id);
       journal.placed.addAll(arr(activeAttempt['placed_piece_ids']).map((e)=>'$e'));
       // Mount the Flame widget before restoring sprites. Waiting for add()
@@ -704,6 +787,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
     _exiting = true;
     try {
+      await _forfeitIfLive();
       if (!_loading && _journal != null) await _pause(fromLifecycle: true);
       return mounted;
     } catch (error) {
@@ -862,7 +946,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
               if(confirmed==true && mounted && modal.mounted){_exiting=true;Navigator.pop(modal); await _restart();}
             }),
           ListTile(leading:const Icon(Icons.exit_to_app),title:Text(widget.session.tr('خروج','Exit')),
-            onTap:(){_exiting=true;Navigator.pop(modal);widget.onExit();}),
+            onTap:()async{
+              _exiting=true;
+              Navigator.pop(modal);
+              await _forfeitIfLive();
+              if(mounted)widget.onExit();
+            }),
         ],
       ))));
     if(mounted&&!_finished&&!_exiting&&_paused&&!_rewardActionBusy)await _resume();
@@ -1168,11 +1257,15 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       if(!didPop && !_watchingAd)_pause();
     },child:Stack(children:[
       AbsorbPointer(absorbing:_watchingAd,child:Column(children:[
-       if(_challenge)Padding(padding:const EdgeInsets.all(6),
-         child:Text(s.tr('⚔️ تحدي الأصدقاء • دون مساعدات أو إعلانات • نتيجة موثقة',
-           '⚔️ Friends challenge • No boosters or ads • Verified score'),
-           textAlign:TextAlign.center,
-           style:const TextStyle(color:PQColors.gold,fontSize:12))),
+       if(_challenge)Padding(
+         padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),
+         child:Column(children:[
+           Text(s.tr('⚔️ تحدي مباشر • تقدم القطع لحظيًا',
+             '⚔️ Live arena • verified puzzle progress'),
+             style:const TextStyle(color:PQColors.gold,fontSize:11)),
+           const SizedBox(height:3),
+           _livePieceProgress(),
+         ])),
        if(_practice)Padding(padding:const EdgeInsets.all(6),
          child:Text(s.tr('لعب تدريبي دون إنترنت — لا مكافآت أو نجوم معتمدة',
            'Offline practice — no verified coins or stars'),

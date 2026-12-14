@@ -53,7 +53,7 @@ class PuzzleManifest {
 class PuzzleGameplayPolicy {
   static int durationSeconds(int pieces) => pieces<=16?120:pieces<=32?150:240;
   static int skipAdsRequired(int pieces) => pieces<=16?16:pieces<=32?30:50;
-  static bool hasCoinCrown(int verifiedCoins) => verifiedCoins>=10;
+  static bool hasCoinCrown(int verifiedCoins) => verifiedCoins>=10000;
 }
 
 class LevelSpec {
