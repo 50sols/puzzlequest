@@ -38,6 +38,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
         Route::get('social/friends',[$social,'friends']);
         Route::get('social/challenges',[$social,'challenges']);
         Route::get('social/live',[$social,'liveFeed']);
+        Route::get('social/challenges/{id}/voice',[$social,'voiceState'])->whereUuid('id')->middleware('throttle:90,1');
+        Route::post('social/challenges/{id}/voice',[$social,'voiceAction'])->whereUuid('id')->middleware('throttle:90,1');
         Route::post('social/challenges/{id}/ready',[$social,'ready'])->whereUuid('id')->middleware('throttle:120,1');
         Route::get('social/challenges/{id}',[$social,'detail'])->whereUuid('id');
         Route::post('social/challenges/{id}/heartbeat',[$social,'liveHeartbeat'])
