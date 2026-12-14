@@ -32,7 +32,7 @@ def allocate(state, pubspec, tag_names, requested_name="", requested_code=""):
             if not suffix.isdecimal():
                 raise ValueError("Malformed Play reservation tag: " + name)
             reserved.append(int(suffix))
-    required = max([floor + 1, minimum] + [c + 1 for c in reserved])
+    required = max([floor + 1, minimum, base_code] + [c + 1 for c in reserved])
     code = int(requested_code) if requested_code else required
     if code < required or code >= 2100000000:
         raise ValueError(f"Play versionCode {code} is already used/reserved or invalid; next is at least {required}")
