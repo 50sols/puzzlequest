@@ -27,7 +27,7 @@ Future<bool> showFriendChallengePicker(BuildContext context,
       return false;
     }
     int selected=number(friends.first['player_id']);
-    String mode='async';
+    String mode='live';
     final chosen=await showModalBottomSheet<Map<String,dynamic>>(
       context:context,isScrollControlled:true,showDragHandle:true,
       builder:(sheet)=>StatefulBuilder(builder:(sheet,update)=>SafeArea(
@@ -88,15 +88,14 @@ class FriendsArenaScreen extends StatefulWidget {
     required this.onPlay,required this.onSelectStage,this.initialFriendCode});
   final PuzzleSession session;
   final String? initialFriendCode;
-  final void Function(String challengeId,String levelId) onPlay;
+  final void Function(String challengeId,String levelId,String mode) onPlay;
   final void Function(LevelSpec level) onSelectStage;
   @override State<FriendsArenaScreen> createState()=>_FriendsArenaScreenState();
 }
 class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
   Timer? _refreshTimer;
   Map<String,dynamic> _me={},_friends={},_challenges={};
-  bool _loading=true,_acting=false;
-  final Set<String> _displayedInviteIds={};
+  bool _loading=true,_acting=false,_refreshing=false;
   String? _error;
   final _id=TextEditingController();
   PuzzleSession get s=>widget.session;
@@ -104,13 +103,15 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
     super.initState();
     if(widget.initialFriendCode!=null)_id.text=widget.initialFriendCode!;
     unawaited(_reload());
-    _refreshTimer=Timer.periodic(const Duration(seconds:20),(_){
-      if(mounted&&!_acting&&!_loading)unawaited(_reload(silent:true));
+    _refreshTimer=Timer.periodic(const Duration(seconds:4),(_){
+      if(mounted&&s.foreground&&(ModalRoute.of(context)?.isCurrent??true)&&!_acting&&!_loading)unawaited(_reload(silent:true));
     });
   }
   @override void dispose(){_refreshTimer?.cancel();_id.dispose();super.dispose();}
   Future<void> _reload({bool silent=false}) async {
-    if(!silent)setState(()=>_loading=true);
+    if(_refreshing||!mounted)return;
+    _refreshing=true;
+    if(!silent&&_me.isEmpty)setState(()=>_loading=true);
     try {
       if(!s.authenticated||s.guest||s.offline){
         if(mounted)setState((){_error=s.tr(
@@ -124,36 +125,10 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
         _me=responses[0];_friends=responses[1];_challenges=responses[2];
         _loading=false;_error=null;
       });
-      // Arena screen also catches invites when it is the foreground route.
-      if(mounted){
-        final incoming=arr(responses[2]['challenges']).map(obj)
-          .where((challenge)=>challenge['state']=='pending' &&
-            number(challenge['opponent_id'])==number(s.player['id']) &&
-            !_displayedInviteIds.contains('${challenge['id']}')).toList();
-        if(incoming.isNotEmpty){
-          final invite=incoming.first;
-          _displayedInviteIds.add('${invite['id']}');
-          WidgetsBinding.instance.addPostFrameCallback((_)async{
-            if(!mounted)return;
-            final accepted=await showDialog<bool>(context:context,
-              builder:(ctx)=>AlertDialog(
-                title:Text(s.tr('⚔️ طلب تحدي جديد','⚔️ New challenge invitation')),
-                content:Text('${localized(invite['world_title'],s.arabic)} • '
-                  '${localized(invite['level_title'],s.arabic)}'),
-                actions:[
-                  TextButton(onPressed:()=>Navigator.pop(ctx,false),
-                    child:Text(s.tr('رفض التحدي','Decline'))),
-                  FilledButton(onPressed:()=>Navigator.pop(ctx,true),
-                    child:Text(s.tr('قبول التحدي','Accept'))),
-                ]));
-            if(accepted!=null&&mounted){
-              await _act(()=>s.api.post('social/challenges/${invite['id']}/'
-                '${accepted?'accept':'decline'}'));
-            }
-          });
-        }
-      }
+      // The app-wide live feed is the single owner of invitation dialogs
+      // and automatic navigation. This screen only renders fresh snapshots.
      }catch(e){if(mounted)setState(() { _loading=false;_error='$e'; });}
+    finally{_refreshing=false;}
   }
   Future<void> _act(Future<Map<String,dynamic>> Function() call) async {
     if(_acting)return;
@@ -279,11 +254,12 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
           if(pending&&me==number(c['creator_id']))TextButton(
             onPressed:_acting?null:()=>_act(()=>s.api.post('social/challenges/$id/cancel')),
             child:Text(s.tr('إلغاء','Cancel'))),
-          if(accepted)FilledButton.icon(
-            onPressed:_acting?null:()=>widget.onPlay(id,'${c['level_id']}'),
+          if(accepted&&c['mode']!='live')FilledButton.icon(
+            onPressed:_acting?null:()=>widget.onPlay(id,'${c['level_id']}','${c['mode']}'),
             icon:const Icon(Icons.play_arrow),
             label:Text(s.tr('العب التحدي','Play challenge'))),
-          if(accepted||state=='completed')TextButton.icon(
+          if(accepted&&c['mode']=='live')Text(s.tr('جارٍ فتح حلبة اللعب تلقائيًا…','Opening live arena automatically…'),style:const TextStyle(color:PQColors.gold,fontSize:12)),
+          if(state=='completed')TextButton.icon(
             onPressed:_acting?null:()=>_act(()=>s.api.get('social/challenges/$id')),
             icon:const Icon(Icons.refresh),label:Text(s.tr('تحديث','Refresh'))),
         ]),
