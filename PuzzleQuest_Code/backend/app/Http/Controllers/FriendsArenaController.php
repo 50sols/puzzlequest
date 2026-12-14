@@ -24,6 +24,11 @@ final class FriendsArenaController extends Controller {
         $d=$r->validate(['invisible'=>'sometimes|boolean']);
         return $this->noStore($this->arena->heartbeat($this->u($r),$d['invisible']??null));
     }
+    public function liveFeed(Request $r) {return $this->noStore($this->arena->liveFeed($this->u($r)));}
+    public function ready(Request $r,string $id) {
+        $d=$r->validate(['ack_start_at_ms'=>'nullable|integer|min:1']);
+        return $this->noStore($this->arena->ready($this->u($r),$id,isset($d['ack_start_at_ms'])?(int)$d['ack_start_at_ms']:null));
+    }
     public function challenges(Request $r) {return $this->noStore($this->arena->challenges($this->u($r)));}
     public function detail(Request $r,string $id) {return $this->noStore($this->arena->detail($this->u($r),$id));}
     public function create(Request $r) {
