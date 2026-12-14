@@ -257,7 +257,7 @@ jobs:
           unzip -t "$BUNDLE" >/dev/null
           mkdir -p dist-play
           SHORT="$(echo "$GITHUB_SHA" | cut -c 1-12)"
-          OUT="PuzzleQuest-Play-v$VERSION_NAME-code$VERSION_CODE-$SHORT.aab"
+          OUT="PuzzleQuest-Play-v$PLAY_VERSION_NAME-code$PLAY_VERSION_CODE-$SHORT.aab"
           cp "$BUNDLE" "dist-play/$OUT"
           (cd dist-play && sha256sum "$OUT" > SHA256SUMS.txt)
           python3 - <<'PY'
