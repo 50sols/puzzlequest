@@ -38,4 +38,10 @@ final class FriendsArenaController extends Controller {
     public function challengeDecline(Request $r,string $id) {return $this->noStore($this->arena->decision($this->u($r),$id,'decline'));}
     public function challengeCancel(Request $r,string $id) {return $this->noStore($this->arena->decision($this->u($r),$id,'cancel'));}
     public function start(Request $r,string $id) {return $this->noStore($this->arena->start($this->u($r),$id));}
+    public function liveHeartbeat(Request $r,string $id) {
+        return $this->noStore($this->arena->liveHeartbeat($this->u($r),$id));
+    }
+    public function forfeit(Request $r,string $id) {
+        return $this->noStore($this->arena->forfeit($this->u($r),$id));
+    }
 }

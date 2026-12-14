@@ -55,6 +55,82 @@ final class GameController extends Controller {
      * Read-only player wallet and paginated transactions. Only the authenticated
      * player can access these rows; never trust a user ID supplied by the app.
      */
+    /**
+     * A scope is a visibility boundary, not a client-supplied user selector.
+     * Totals are server-owned and count only earned credits, never spendable
+     * balance or gifted starter coins.
+     */
+    public function coinsLeaderboard(Request $r) {
+        $uid=$this->uid($r);
+        $data=$r->validate(['scope'=>'sometimes|in:global,country,friends']);
+        $scope=$data['scope']??'global';
+        $country=DB::table('users')->where('id',$uid)->value('country_code');
+        $query=DB::table('users')->join('wallets','users.id','=','wallets.user_id')
+            ->where('users.is_guest',false)->whereNotNull('users.email_verified_at')
+            ->where('users.status','active');
+        if($scope==='friends'){
+            $friends=DB::table('friendships')
+                ->where('user_low',$uid)->orWhere('user_high',$uid)->get();
+            $ids=$friends->map(fn($f)=>(int)($f->user_low==$uid?$f->user_high:$f->user_low))
+                ->push($uid)->unique()->all();
+            $query->whereIn('users.id',$ids);
+        }else{
+            $query->where('users.visibility','public');
+            if($scope==='country')$query->where('users.country_code',$country?:'--');
+        }
+        $me=clone $query;
+        $mine=$me->where('users.id',$uid)->value('wallets.lifetime_coins');
+        $rank=null;
+        if($mine!==null){
+            $higher=clone $query;
+            $rank=$higher->where(function($q)use($uid,$mine){
+                $q->where('wallets.lifetime_coins','>',$mine)
+                    ->orWhere(fn($tie)=>$tie->where('wallets.lifetime_coins',$mine)
+                        ->where('users.id','<',$uid));
+            })->count()+1;
+        }
+        $rows=$query->orderByDesc('wallets.lifetime_coins')->orderBy('users.id')
+            ->limit(100)->get(['users.id','users.name','users.avatar',
+                'users.country_code','wallets.lifetime_coins']);
+        return response()->json(['scope'=>$scope,'country_code'=>$country,
+            'me'=>['rank'=>$rank,'coins'=>$mine===null?null:(int)$mine],
+            'rows'=>$rows->map(fn($x)=>[
+                'player_id'=>$x->id,'name'=>$x->name,'avatar'=>$x->avatar,
+                'country_code'=>$x->country_code,'coins'=>(int)$x->lifetime_coins,
+            ])])->header('Cache-Control','private, no-store');
+    }
+
+    public function recentActivity(Request $r) {
+        $row=DB::table('ledger')->join('users','ledger.user_id','=','users.id')
+            ->where('users.visibility','public')->where('users.status','active')
+            ->where('users.is_guest',false)->whereNotNull('users.email_verified_at')
+            ->where(function($q){
+                $q->where('ledger.reference','like','first:%')
+                    ->orWhere('ledger.reference','like','mission:%')
+                    ->orWhere('ledger.reference','like','daily:%');
+            })->orderByDesc('ledger.created_at')->orderByDesc('ledger.id')
+            ->first(['users.name','ledger.reference','ledger.created_at']);
+        if(!$row)return response()->json(['event'=>null]);
+        $action=str_starts_with($row->reference,'first:')?'level':
+            (str_starts_with($row->reference,'mission:')?'mission':'daily');
+        return response()->json(['event'=>[
+            'player_name'=>$row->name,'type'=>$action,'created_at'=>$row->created_at,
+        ]])->header('Cache-Control','public, max-age=20');
+    }
+
+    public function appUpdatePolicy(Request $r) {
+        $platform=$r->validate(['platform'=>'sometimes|in:android,ios'])['platform']??'android';
+        $settings=app(\App\Services\Settings::class);
+        $code=(int)$settings->get($platform.'_min_version_code',0);
+        $url=$settings->get($platform.'_store_url',
+            $platform==='android'?
+            'https://play.google.com/store/apps/details?id=com.puzzlequest50sols.com':'');
+        return response()->json([
+            'platform'=>$platform,'min_version_code'=>max(0,$code),
+            'store_url'=>is_string($url)&&str_starts_with($url,'https://')?$url:'',
+            'configured_at'=>$settings->get($platform.'_version_configured_at'),
+        ])->header('Cache-Control','no-store');
+    }
     public function walletOverview(Request $r){
         $uid=$this->uid($r);
         $page=(int)($r->validate(['page'=>'sometimes|integer|min:1|max:1000'])['page']??1);
@@ -75,12 +151,15 @@ final class GameController extends Controller {
         $wallet=app(\App\Services\Wallet::class)->balance($uid);
         // Backfill eligibility for players who earned the 10-coin threshold
         // before this collectible was introduced.
-        if(app(\App\Services\Wallet::class)->earnedCoins($uid)>=10)
+        if(app(\App\Services\Wallet::class)->earnedCoins($uid)>=10000)
             DB::table('claims')->insertOrIgnore([
-                'user_id'=>$uid,'type'=>'achievement','reference'=>'crown_10_coins',
+                'user_id'=>$uid,'type'=>'achievement','reference'=>'crown_10000_coins',
                 'created_at'=>now()]);
         return response()->json([
             'wallet'=>$wallet,
+            'lifetime_coins'=>(int)app(\App\Services\Wallet::class)->earnedCoins($uid),
+            'rewarded_ads_watched'=>DB::table('reward_requests')->where('user_id',$uid)
+                ->where('state','granted')->count(),
             'achievements'=>DB::table('claims')->where('user_id',$uid)
                 ->where('type','achievement')->pluck('reference'),
             'claim_counts'=>$counts,

@@ -15,6 +15,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
         Route::post('google/challenge',[Auth::class,'challenge']);Route::post('google',[Auth::class,'google']);
         Route::post('account/recovery/request',[Account::class,'recoveryRequest']);Route::post('account/recovery/confirm',[Account::class,'recoveryConfirm']);
     });
+    Route::get('app/update-policy',[Game::class,'appUpdatePolicy']);
+    Route::get('activity/recent',[Game::class,'recentActivity']);
     Route::get('ads/config',[\App\Http\Controllers\AdConfigController::class,'show']);
     Route::get('ads/ssv',[Game::class,'ssv'])->middleware('throttle:ssv');
     Route::post('support/recovery/request',[\App\Http\Controllers\SupportRecoveryController::class,'request'])->middleware('throttle:identity');
@@ -27,7 +29,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
         Route::get('catalog',[Game::class,'catalog']);Route::get('attempts/{id}',[Game::class,'view']);Route::get('shop',[Game::class,'shop']);
         Route::get('rewards/daily',[Game::class,'daily']);
         Route::get('offline-downloads/{world}/status',
-            [\App\Http\Controllers\OfflineDownloadController::class,'status']);Route::get('missions',[Game::class,'missions']);Route::get('collections',[Game::class,'collections']);Route::get('village',[Game::class,'buildings']);Route::get('leaderboard/weekly',[Game::class,'leaderboard']);Route::get('ads/requests/{id}',[Game::class,'adStatus']);
+            [\App\Http\Controllers\OfflineDownloadController::class,'status']);Route::get('missions',[Game::class,'missions']);Route::get('collections',[Game::class,'collections']);Route::get('village',[Game::class,'buildings']);Route::get('leaderboard/weekly',[Game::class,'leaderboard']);Route::get('leaderboard/coins',[Game::class,'coinsLeaderboard']);Route::get('ads/requests/{id}',[Game::class,'adStatus']);
         Route::get('account/devices',[Account::class,'devices']);Route::get('account/exports',[Account::class,'exports']);Route::get('account/exports/{id}/download',[Account::class,'downloadExport']);
         $social=\App\Http\Controllers\FriendsArenaController::class;
         Route::get('social/me',[$social,'me']);
@@ -36,6 +38,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
         Route::get('social/friends',[$social,'friends']);
         Route::get('social/challenges',[$social,'challenges']);
         Route::get('social/challenges/{id}',[$social,'detail'])->whereUuid('id');
+        Route::post('social/challenges/{id}/heartbeat',[$social,'liveHeartbeat'])
+            ->whereUuid('id')->middleware('throttle:180,1');
         Route::get('inbox',[Account::class,'inbox']);Route::get('support/tickets',[Account::class,'tickets']);Route::get('support/tickets/{id}',[Account::class,'ticket']);Route::get('support/tickets/{id}/image',[Account::class,'ticketImage']);
         Route::middleware('operation')->group(function()use($social){
             Route::post('social/requests',[$social,'request'])->middleware('throttle:identity');
@@ -49,6 +53,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
             Route::post('social/challenges/{id}/decline',[$social,'challengeDecline'])->whereUuid('id');
             Route::post('social/challenges/{id}/cancel',[$social,'challengeCancel'])->whereUuid('id');
             Route::post('social/challenges/{id}/start',[$social,'start'])->whereUuid('id');
+            Route::post('social/challenges/{id}/forfeit',[$social,'forfeit'])->whereUuid('id');
             Route::post('account/register',[Auth::class,'register']);Route::post('account/merge',[Auth::class,'merge']);
             Route::post('account/google/link',[Auth::class,'linkGoogle']);
             Route::post('attempts',[Game::class,'start']);Route::post('attempts/{id}/clock',[Game::class,'clock']);Route::post('attempts/{id}/events',[Game::class,'eventsBatch']);

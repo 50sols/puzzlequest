@@ -10,7 +10,7 @@ final class Identity {
     public function __construct(private Wallet $wallet) {}
     public function profile(int $uid): array {
         $u=DB::table('users')->find($uid); if(!$u)Json::fail('unauthenticated',401);
-        return ['id'=>$u->id,'name'=>$u->name,'email'=>$u->is_guest?null:$u->email,'is_guest'=>(bool)$u->is_guest,'email_verified'=>(bool)$u->email_verified_at,'avatar'=>$u->avatar,'visibility'=>$u->visibility,'locale'=>$u->locale,'timezone'=>$u->timezone,'preferred_world'=>$u->preferred_world,'preferences'=>Json::read($u->preferences),'wallet'=>$this->wallet->balance($uid),'stars'=>(int)DB::table('progress')->where('user_id',$uid)->sum('best_stars')];
+        return ['id'=>$u->id,'name'=>$u->name,'email'=>$u->is_guest?null:$u->email,'is_guest'=>(bool)$u->is_guest,'email_verified'=>(bool)$u->email_verified_at,'avatar'=>$u->avatar,'visibility'=>$u->visibility,'country_code'=>$u->country_code,'locale'=>$u->locale,'timezone'=>$u->timezone,'preferred_world'=>$u->preferred_world,'preferences'=>Json::read($u->preferences),'wallet'=>$this->wallet->balance($uid),'stars'=>(int)DB::table('progress')->where('user_id',$uid)->sum('best_stars')];
     }
     public function eligible(object $u): void { if(!$u->is_guest&&!$u->email_verified_at)Json::fail('email_verification_required',403,['local_provisional_play_allowed'=>true]); }
     public function token(int $uid,array $device): array {

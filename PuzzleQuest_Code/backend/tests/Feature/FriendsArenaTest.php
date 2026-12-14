@@ -147,4 +147,46 @@ final class FriendsArenaTest extends TestCase {
             'device_name'=>'Guest','platform'=>'android','device_id'=>(string)Str::uuid()]);
         $this->getJson('/api/v1/social/me',$this->h($guest))->assertForbidden();
     }
+    public function test_declined_challenges_disappear_and_do_not_create_winner(): void {
+        $a=$this->player('Alpha');$b=$this->player('Beta');
+        $this->makeFriends($a,$b);
+        $id=$this->postJson('/api/v1/social/challenges',[
+            'friend_user_id'=>$b['player']['id'],
+            'level_id'=>'green_valley_house_001','mode'=>'live'
+        ],$this->h($a))->assertOk()->json('id');
+        $this->postJson("/api/v1/social/challenges/$id/decline",[],$this->h($b))
+            ->assertOk()->assertJsonPath('state','declined');
+        $this->getJson('/api/v1/social/challenges',$this->h($a))
+            ->assertJsonCount(0,'challenges');
+        $this->getJson('/api/v1/social/challenges',$this->h($b))
+            ->assertJsonCount(0,'challenges');
+        $this->assertNull(DB::table('friend_challenges')->where('id',$id)->value('winner_id'));
+        $this->assertSame(0,DB::table('friend_challenge_runs')
+            ->where('challenge_id',$id)->whereNotNull('attempt_id')->count());
+    }
+
+    public function test_live_exit_ends_with_a_server_verified_forfeit(): void {
+        $a=$this->player('Alpha');$b=$this->player('Beta');
+        $this->makeFriends($a,$b);
+        $id=$this->postJson('/api/v1/social/challenges',[
+            'friend_user_id'=>$b['player']['id'],
+            'level_id'=>'green_valley_house_001','mode'=>'live'
+        ],$this->h($a))->assertOk()->json('id');
+        $this->postJson("/api/v1/social/challenges/$id/accept",[],$this->h($b))
+            ->assertOk();
+        $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($a))
+            ->assertOk();
+        $this->postJson("/api/v1/social/challenges/$id/forfeit",[],$this->h($a))
+            ->assertOk()->assertJsonPath('state','completed')
+            ->assertJsonPath('finish_reason','forfeit')
+            ->assertJsonPath('winner_id',$b['player']['id']);
+        $this->postJson("/api/v1/social/challenges/$id/forfeit",[],$this->h($a))
+            ->assertStatus(409);
+        $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($b))
+            ->assertStatus(409);
+        $this->getJson("/api/v1/social/challenges/$id",$this->h($b))
+            ->assertJsonPath('participants.0.pieces_placed',0)
+            ->assertJsonPath('participants.0.pieces_total',16);
+        $this->assertDatabaseCount('ledger',2); // only starting grants
+    }
 }

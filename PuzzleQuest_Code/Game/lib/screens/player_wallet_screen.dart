@@ -34,6 +34,7 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
   late Future<Map<String,dynamic>> _future;
   final List<Map<String,dynamic>> _older=[];
   int? _nextPage;
+  int _walletTab=0;
   bool _moreBusy=false;
   String? _moreError;
   PuzzleSession get s=>widget.session;
@@ -225,85 +226,140 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
               'يعرض آخر رصيد محفوظ. سجل المحفظة والشارات يتطلب الاتصال وتحديث السيرفر.',
               'Showing last saved balance. History and badges need the updated server.'),
               style:const TextStyle(color:PQColors.muted))),
-          _title(s.tr('الأرصدة والأدوات','Balances & tools')),
-          LayoutBuilder(builder:(context,box){
-            final w=(box.maxWidth-10)/2;
-            return Wrap(spacing:10,runSpacing:10,children:[
-              SizedBox(width:w,child:_balance(Icons.monetization_on_rounded,
-                s.tr('العملات','Coins'),number(wallet['coins']))),
-              SizedBox(width:w,child:_balance(Icons.lightbulb_rounded,
-                s.tr('التلميحات','Hints'),number(wallet['hints']))),
-              SizedBox(width:w,child:_balance(Icons.shuffle_rounded,
-                s.tr('خلط القطع','Shuffles'),number(wallet['shuffle_uses']))),
-              SizedBox(width:w,child:_balance(Icons.image_rounded,
-                s.tr('معاينة الصورة','Image previews'),number(wallet['full_image_uses']))),
-            ]);
-          }),
+          SingleChildScrollView(
+            scrollDirection:Axis.horizontal,
+            padding:const EdgeInsets.only(top:12,bottom:8),
+            child:Row(children:[
+              for(final tab in [
+                (0,s.tr('الأرصدة','Balances')),
+                (1,s.tr('المقتنيات','Collection')),
+                (2,s.tr('المكافآت','Rewards')),
+                (3,s.tr('السجل','History')),
+              ])Padding(padding:const EdgeInsetsDirectional.only(end:7),
+                child:ChoiceChip(
+                  label:Text(tab.$2),selected:_walletTab==tab.$1,
+                  onSelected:(_)=>setState(()=>_walletTab=tab.$1))),
+            ]),
+          ),
+          if(_walletTab==0)...[
+            _title(s.tr('الأرصدة والأدوات','Balances & tools')),
+            LayoutBuilder(builder:(context,box){
+              final w=(box.maxWidth-10)/2;
+              return Wrap(spacing:10,runSpacing:10,children:[
+                SizedBox(width:w,child:_balance(Icons.monetization_on_rounded,
+                  s.tr('العملات الحالية','Current coins'),number(wallet['coins']))),
+                SizedBox(width:w,child:_balance(Icons.lightbulb_rounded,
+                  s.tr('التلميحات','Hints'),number(wallet['hints']))),
+                SizedBox(width:w,child:_balance(Icons.shuffle_rounded,
+                  s.tr('خلط القطع','Shuffles'),number(wallet['shuffle_uses']))),
+                SizedBox(width:w,child:_balance(Icons.image_rounded,
+                  s.tr('معاينة الصورة','Image previews'),number(wallet['full_image_uses']))),
+              ]);
+            }),
+            const SizedBox(height:10),
+            Row(children:[
+              Expanded(child:_stat(s.tr('إجمالي العملات التي جمعتها',
+                'Lifetime earned coins'),number(data['lifetime_coins']))),
+              const SizedBox(width:8),
+              Expanded(child:_stat(s.tr('إعلانات مكافأة تم التحقق منها',
+                'Verified rewarded ads'),number(data['rewarded_ads_watched']))),
+            ]),
+            const SizedBox(height:9),
+            _panel(Text(s.tr(
+              'ترتيبك يعتمد على العملات المكتسبة طوال اللعب، وليس رصيد العملات الحالي.',
+              'Rankings use all-time earned coins, not your spendable balance.'))),
+          ],
           if(ready&&!s.offline&&s.authenticated)...[
-            _title(s.tr('مقتنياتي وإنجازاتي','My collection & achievements')),
-            if(badges.contains('crown_10_coins'))
-              Padding(padding:const EdgeInsets.only(bottom:8),
-                child:_panel(Row(children:[
-                  const Text('👑',style:TextStyle(fontSize:35)),
-                  const SizedBox(width:12),
-                  Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
-                    children:[
-                      Text(s.tr('تاج العملات','Coin Collector Crown'),
-                        style:const TextStyle(fontWeight:FontWeight.bold)),
-                      Text(s.tr('مقتنى دائم عند جمع 10 عملات',
-                        'Permanent collectible for reaching 10 coins'),
-                        style:const TextStyle(color:PQColors.muted,fontSize:12)),
-                    ])),
-                  const Icon(Icons.verified_rounded,color:Color(0xFF61DB78)),
-                ]))),
-            Row(children:[
-              Expanded(child:_stat(s.tr('الصور','Pictures'),
-                number(data['pictures_collected']))),
-              const SizedBox(width:8),
-              Expanded(child:_stat(s.tr('النجوم','Stars'),
-                number(data['best_stars']))),
-            ]),
-            const SizedBox(height:8),
-            Row(children:[
-              Expanded(child:_stat(s.tr('المكافآت اليومية','Daily claims'),
-                number(counts['daily']))),
-              const SizedBox(width:8),
-              Expanded(child:_stat(s.tr('المهام','Missions'),
-                number(counts['mission']))),
-              const SizedBox(width:8),
-              Expanded(child:_stat(s.tr('الصناديق','Chests'),
-                number(counts['chest']))),
-            ]),
-            _title(s.tr('الصور التي جمعتها','Collected pictures')),
-            if(pictures.isEmpty)_panel(Text(s.tr(
-              'لم تجمع صورًا حتى الآن.','No pictures collected yet.'))),
-            for(final progress in pictures)_picture(progress),
-            _title(s.tr('الشارات المكتسبة','Earned badges')),
-            if(badges.isEmpty)_panel(Text(s.tr(
-              'لم تحصل على شارات حتى الآن.','No earned badges yet.')))
-            else Wrap(spacing:8,runSpacing:8,children:[
-              for(final badge in badges)Chip(
-                avatar:badge=='crown_10_coins'
-                  ?const Text('👑',style:TextStyle(fontSize:18))
-                  :const Icon(Icons.workspace_premium_rounded,
-                    color:PQColors.gold,size:18),
-                label:Text(badge.replaceAll('_',' ')),
-                side:const BorderSide(color:PQColors.gold),
-                backgroundColor:PQColors.surface),
-            ]),
-            _title(s.tr('سجل المكافآت والاستخدام','Rewards & spending history')),
-            if(history.isEmpty)_panel(Text(s.tr(
-              'لا توجد حركات مسجلة بعد.','No activity recorded yet.'))),
-            for(final row in history)_transaction(row),
-            if(_moreError!=null)Text(_moreError!,
-              style:const TextStyle(color:PQColors.danger)),
-            if(_nextPage!=null)OutlinedButton.icon(
-              onPressed:_moreBusy?null:_more,
-              icon:_moreBusy
-                ?const SizedBox(width:18,height:18,
-                    child:CircularProgressIndicator(strokeWidth:2))
-                :const Icon(Icons.expand_more),
-              label:Text(s.tr('عرض حركات أقدم','Load older activity'))),
+            if(_walletTab==1)...[
+              _title(s.tr('مقتنياتي وإنجازاتي','My collection & achievements')),
+              if(badges.contains('crown_10000_coins'))
+                Padding(padding:const EdgeInsets.only(bottom:8),
+                  child:_panel(Row(children:[
+                    const Text('👑',style:TextStyle(fontSize:35)),
+                    const SizedBox(width:12),
+                    Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+                      children:[
+                        Text(s.tr('تاج جامع العملات','Coin Collector Crown'),
+                          style:const TextStyle(fontWeight:FontWeight.bold)),
+                        Text(s.tr('مقتنى دائم عند جمع ١٠٬٠٠٠ عملة مكتسبة',
+                          'Permanent collectible for earning 10,000 coins'),
+                          style:const TextStyle(color:PQColors.muted,fontSize:12)),
+                      ])),
+                    const Icon(Icons.verified_rounded,color:Color(0xFF61DB78)),
+                  ]))),
+              Row(children:[
+                Expanded(child:_stat(s.tr('الصور','Pictures'),
+                  number(data['pictures_collected']))),
+                const SizedBox(width:8),
+                Expanded(child:_stat(s.tr('النجوم','Stars'),
+                  number(data['best_stars']))),
+              ]),
+              _title(s.tr('الصور التي جمعتها','Collected pictures')),
+              if(pictures.isEmpty)_panel(Text(s.tr(
+                'لم تجمع صورًا حتى الآن.','No pictures collected yet.'))),
+              for(final progress in pictures)_picture(progress),
+              _title(s.tr('الشارات المكتسبة','Earned badges')),
+              if(badges.isEmpty)_panel(Text(s.tr(
+                'لم تحصل على شارات حتى الآن.','No earned badges yet.')))
+              else Wrap(spacing:8,runSpacing:8,children:[
+                for(final badge in badges)Chip(
+                  avatar:badge=='crown_10000_coins'
+                    ?const Text('👑',style:TextStyle(fontSize:18))
+                    :const Icon(Icons.workspace_premium_rounded,
+                      color:PQColors.gold,size:18),
+                  label:Text(badge=='crown_10000_coins'
+                    ?s.tr('تاج ١٠٬٠٠٠ عملة','10,000 Coin Crown')
+                    :badge.replaceAll('_',' ')),
+                  side:const BorderSide(color:PQColors.gold),
+                  backgroundColor:PQColors.surface),
+              ]),
+            ],
+            if(_walletTab==2)...[
+              _title(s.tr('المكافآت والتحصيل','Rewards & claims')),
+              Row(children:[
+                Expanded(child:_stat(s.tr('المكافآت اليومية','Daily claims'),
+                  number(counts['daily']))),
+                const SizedBox(width:8),
+                Expanded(child:_stat(s.tr('المهام','Missions'),
+                  number(counts['mission']))),
+                const SizedBox(width:8),
+                Expanded(child:_stat(s.tr('الصناديق','Chests'),
+                  number(counts['chest']))),
+              ]),
+              const SizedBox(height:8),
+              Row(children:[
+                Expanded(child:_stat(s.tr('إعلانات المكافأة المؤكدة',
+                  'Verified rewarded ads'),number(data['rewarded_ads_watched']))),
+                const SizedBox(width:8),
+                Expanded(child:_stat(s.tr('العملات المكتسبة',
+                  'Coins earned'),number(data['lifetime_coins']))),
+              ]),
+              _title(s.tr('حركات المكافآت','Reward transactions')),
+              for(final entry in history.where((e){
+                final reference='${e['reference']??''}';
+                return ['ad:','first:','daily:','mission:','chest:']
+                    .any((prefix)=>reference.startsWith(prefix));
+              }))_transaction(entry),
+              if(_nextPage!=null)OutlinedButton.icon(
+                onPressed:_moreBusy?null:_more,
+                icon:const Icon(Icons.expand_more),
+                label:Text(s.tr('المزيد من المكافآت','Load more rewards'))),
+            ],
+            if(_walletTab==3)...[
+              _title(s.tr('سجل المكافآت والاستخدام','Rewards & spending history')),
+              if(history.isEmpty)_panel(Text(s.tr(
+                'لا توجد حركات مسجلة بعد.','No activity recorded yet.'))),
+              for(final row in history)_transaction(row),
+              if(_moreError!=null)Text(_moreError!,
+                style:const TextStyle(color:PQColors.danger)),
+              if(_nextPage!=null)OutlinedButton.icon(
+                onPressed:_moreBusy?null:_more,
+                icon:_moreBusy
+                  ?const SizedBox(width:18,height:18,
+                      child:CircularProgressIndicator(strokeWidth:2))
+                  :const Icon(Icons.expand_more),
+                label:Text(s.tr('عرض حركات أقدم','Load older activity'))),
+            ],
           ],
         ],
       ));

@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:image_picker/image_picker.dart' as picker;
 import 'package:flutter/material.dart';
+import 'package:country_picker/country_picker.dart';
 import 'package:flutter/services.dart';
 import '../core/api.dart';
 import '../core/ads_service.dart';
@@ -158,6 +159,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   int _tutorialStep = 0;
   bool _showEvents = false;
   bool _showBadges = false;
+  String _leaderboardScope='global';
+  bool _badgeGlow=false,_marqueeLeft=false;
+  Timer? _cosmeticTicker;
   int _homeWorldIndex=0;
   late final PageController _homeScenePages;
   late final PageController _homeCollectionPages;
@@ -359,6 +363,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             if (id==7) _completedHeaderArrow()
             else BackButton(onPressed: () => Navigator.maybePop(context)),
             Expanded(child: PQTopBar(session: s, title: _title())),
+            _languageIcon(),
           ]),
         ),
         Expanded(child:_body()),
@@ -392,6 +397,13 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     icon:const Icon(Icons.arrow_forward_rounded),
   );
 
+  Widget _languageIcon()=>IconButton(
+    key:const ValueKey('language-header-icon'),
+    tooltip:s.tr('تغيير اللغة','Change language'),
+    visualDensity:VisualDensity.compact,
+    onPressed:()=>s.setLanguage(!s.arabic),
+    icon:const Icon(Icons.language_rounded,color:PQColors.gold,size:22),
+  );
   Widget _villageHeader() => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 8),
     child: Row(children: [
@@ -401,6 +413,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         Expanded(child: Text(_title(), maxLines: 2, overflow: TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.titleSmall)),
       ])),
+      _languageIcon(),
       _villageHomeButton(),
       Expanded(child: Align(alignment: AlignmentDirectional.centerEnd,
         child: FittedBox(fit: BoxFit.scaleDown, child: Row(children: [
@@ -441,7 +454,34 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     return Expanded(child:InkWell(
       onTap:target==id?null:()=>_navigate(target),
       child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
-        if(target==42)Icon(Icons.groups_rounded,size:32*compact,color:PQColors.gold)
+        if(target==8)Stack(clipBehavior:Clip.none,children:[
+          Image.asset(art,width:32*compact,height:32*compact,fit:BoxFit.contain,
+            excludeFromSemantics:true),
+          if(s.authenticated&&!s.offline)
+          FutureBuilder<Map<String,dynamic>>(
+            future:_queries.putIfAbsent('missions',
+              ()=>s.fetch('missions','missions')),
+            builder:(context,snapshot){
+              final data=snapshot.data??s.cached('missions');
+              final pending=arr(data['missions']).map(obj)
+                .where((m)=>m['eligible']==true && m['claimed']!=true).length;
+              if(pending==0)return const SizedBox.shrink();
+              return PositionedDirectional(top:-6,end:-9,child:AnimatedOpacity(
+                opacity:_badgeGlow?1:.35,
+                duration:const Duration(milliseconds:550),
+                child:Container(
+                  constraints:const BoxConstraints(minWidth:19,minHeight:19),
+                  decoration:const BoxDecoration(
+                    color:Color(0xFFF9C74F),shape:BoxShape.circle),
+                  alignment:Alignment.center,
+                  padding:const EdgeInsets.all(2),
+                  child:Text('$pending',textDirection:TextDirection.ltr,
+                    style:const TextStyle(fontSize:10,fontWeight:FontWeight.w900,
+                      color:Color(0xFF21113C))),
+                )));
+            }),
+        ])
+        else if(target==42)Icon(Icons.groups_rounded,size:32*compact,color:PQColors.gold)
         else if(target==41)PlayerWalletIcon(size:32*compact)
         else Image.asset(art,width:32*compact,height:32*compact,fit:BoxFit.contain,
           excludeFromSemantics:true),
@@ -824,6 +864,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         ?(snapshot.data??s.cached('collections')):<String,dynamic>{};
       return Column(children:[
         Padding(padding:EdgeInsets.symmetric(horizontal:12*scale),child:_homeHeader(scale)),
+        SizedBox(height:math.max(17,22*scale),
+          child:_recentActivityTicker(scale)),
         SizedBox(height:5*scale),
         Padding(padding:EdgeInsets.symmetric(horizontal:12*scale),
           child:_villageProgress(scale,active,_progressFor(active,data))),
@@ -890,6 +932,38 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       ]);
     });
   });
+  Widget _recentActivityTicker(double scale){
+    if(!s.authenticated||s.offline)return const SizedBox.shrink();
+    return FutureBuilder<Map<String,dynamic>>(
+      future:_queries.putIfAbsent('activity/recent',
+        ()=>s.api.get('activity/recent')),
+      builder:(context,snapshot){
+        final event=obj(snapshot.data?['event']);
+        if(event.isEmpty)return const SizedBox.shrink();
+        final kind='${event['type']??''}';
+        final title=switch(kind){
+          'level'=>s.tr('أكمل مرحلة جديدة','completed a new stage'),
+          'mission'=>s.tr('حصل على مكافأة مهمة','claimed a mission reward'),
+          _=>s.tr('جمع مكافأة اليوم','claimed today’s reward'),
+        };
+        return Container(
+          clipBehavior:Clip.hardEdge,
+          decoration:BoxDecoration(
+            color:PQColors.gold.withValues(alpha:.12),
+            borderRadius:BorderRadius.circular(9)),
+          child:AnimatedSlide(
+            offset:Offset(_marqueeLeft?-.18:.18,0),
+            duration:const Duration(seconds:6),curve:Curves.linear,
+            child:Center(child:Text(
+              '✦ ${event['player_name']} · $title ✦',
+              maxLines:1,overflow:TextOverflow.ellipsis,
+              style:TextStyle(color:PQColors.gold,
+                fontSize:math.max(9,10*scale),fontWeight:FontWeight.bold))),
+          ),
+        );
+      },
+    );
+  }
   Widget _homeHeader(double scale){
     final avatar='${s.player['avatar']??''}';
     final avatarPath=avatar.isNotEmpty&&RegExp(r'^[a-z0-9_]+$').hasMatch(avatar)
@@ -930,6 +1004,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                 fontWeight:FontWeight.w800)),
         ],
       )),
+      _languageIcon(),
       IconButton(
         key:const ValueKey('home-ranking-button'),
         onPressed:()=>unawaited(_navigate(10)),
@@ -1162,8 +1237,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           child: Text(title ?? _title(), maxLines: 1, textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.headlineSmall
               ?.copyWith(fontWeight: FontWeight.w700))))),
-      if (s.authenticated) PositionedDirectional(end: 0, top: 0, bottom: 0,
-        child: _villageHomeButton()),
+      PositionedDirectional(end: 0, top: 0, bottom: 0,
+        child:Row(mainAxisSize:MainAxisSize.min,children:[
+          _languageIcon(),
+          if(s.authenticated) _villageHomeButton(),
+        ])),
     ])),
   );
 
@@ -1204,45 +1282,128 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     });
   }
   Widget _worlds() {
-    final catalog = {for (final world in s.worlds) obj(world)['id']: obj(world)};
-    final defaults = [
-      ('green_valley', 'green_valley', s.tr('الوادي الأخضر', 'Green Valley'), PQColors.purple),
-      ('snow_land', 'snow_land', s.tr('أرض الثلج', 'Snow Land'), const Color(0xFF8FBFFF)),
-      ('desert_ruins', 'desert_city', s.tr('أطلال الصحراء', 'Desert Ruins'), const Color(0xFFF7AA70)),
+    final catalog={for(final raw in s.worlds)
+      obj(raw)['id']:obj(raw)};
+    final fallbackCategories=[
+      {'id':'nature','title':{'ar':'الطبيعة والحدائق','en':'Nature & Gardens'}},
+      {'id':'winter','title':{'ar':'الثلوج والشتاء','en':'Snow & Winter'}},
+      {'id':'deserts','title':{'ar':'الصحاري والآثار','en':'Deserts & Wonders'}},
+      {'id':'magic','title':{'ar':'الممالك السحرية','en':'Magic Kingdoms'}},
+      {'id':'oceans','title':{'ar':'المحيطات والجزر','en':'Oceans & Islands'}},
+      {'id':'cities','title':{'ar':'المدن والمغامرات','en':'Cities & Adventures'}},
     ];
-    // Use the authoritative server order for worlds including newly
-    // published ones. Legacy placeholders remain visible while locked, and
-    // offline/bundled catalogs continue to show the original three worlds.
+    final categories=arr(s.catalogData['categories']).isNotEmpty
+      ?arr(s.catalogData['categories']).map(obj).toList()
+      :fallbackCategories;
+    final defaults=[
+      ('green_valley','green_valley',
+        s.tr('الوادي الأخضر','Green Valley'),PQColors.purple),
+      ('snow_land','snow_land',
+        s.tr('أرض الثلج','Snow Land'),const Color(0xFF8FBFFF)),
+      ('desert_ruins','desert_city',
+        s.tr('أطلال الصحراء','Desert Ruins'),const Color(0xFFF7AA70)),
+    ];
     final ordered=s.worlds.map(obj).toList()
       ..sort((a,b)=>number(a['position']).compareTo(number(b['position'])));
     final ids=ordered.isEmpty
       ?defaults.map((d)=>d.$1).toList()
       :<String>[
           for(final world in ordered)
-            if(world['id'] is String && (world['published']==true||
-              defaults.any((d)=>d.$1==world['id'])))
+            if(world['id'] is String&&(world['published']==true||
+                defaults.any((d)=>d.$1==world['id'])))
               world['id'] as String,
           for(final d in defaults)
             if(!ordered.any((w)=>w['id']==d.$1))d.$1,
         ];
     final cards=[
-      for(final id in ids)
-        if(defaults.any((d)=>d.$1==id))
-          defaults.firstWhere((d)=>d.$1==id)
+      for(final worldId in ids)
+        if(defaults.any((d)=>d.$1==worldId))
+          defaults.firstWhere((d)=>d.$1==worldId)
         else
-          (id,'__dynamic__',
-            localized(obj(catalog[id])['title'],s.arabic),PQColors.purple),
+          (worldId,'__dynamic__',
+            localized(obj(catalog[worldId])['title'],s.arabic),PQColors.purple),
     ];
+    String categoryFor(String worldId){
+      final published='${obj(catalog[worldId])['category_id']??''}';
+      if(published.isNotEmpty)return published;
+      if(worldId=='green_valley')return 'nature';
+      if(worldId=='snow_land')return 'winter';
+      if(worldId=='desert_ruins')return 'deserts';
+      return 'magic';
+    }
     return SingleChildScrollView(
-      key: const PageStorageKey('worlds-map'),
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-      child: Column(children: [
-        for (final (worldId, art, fallback, accent) in cards)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: _worldCard(worldId, art, fallback, accent, catalog[worldId]),
-          ),
+      key:const PageStorageKey('worlds-categories-grid'),
+      padding:const EdgeInsets.fromLTRB(12,10,12,24),
+      child:Column(children:[
+        for(var offset=0;offset<categories.length;offset+=2)
+          Padding(padding:const EdgeInsets.only(bottom:12),child:Row(
+            crossAxisAlignment:CrossAxisAlignment.start,children:[
+              for(var i=offset;i<offset+2;i++)...[
+                if(i>offset)const SizedBox(width:10),
+                Expanded(child:i>=categories.length?const SizedBox():
+                  _worldCategoryTile(categories[i],
+                    cards.where((card)=>categoryFor(card.$1)==
+                      '${categories[i]['id']}').toList(),catalog)),
+              ],
+            ])),
       ]),
+    );
+  }
+
+  Widget _worldCategoryTile(Map<String,dynamic> category,
+      List<(String,String,String,Color)> worlds,
+      Map<dynamic,dynamic> catalog){
+    final image='${category['image_url']??''}';
+    final title=localized(category['title'],s.arabic);
+    final photo=image.startsWith('https://')
+      ?Image.network(image,fit:BoxFit.cover,
+        errorBuilder:(_,__,___)=>Image.asset(
+          'assets/branding/logo.png',fit:BoxFit.contain))
+      :Image.asset('assets/branding/logo.png',fit:BoxFit.contain);
+    return Semantics(button:worlds.isNotEmpty,label:'$title • ${worlds.length}',
+      child:InkWell(
+        key:ValueKey('world-category-${category['id']}'),
+        borderRadius:BorderRadius.circular(16),
+        onTap:worlds.isEmpty?null:(){
+          showModalBottomSheet<void>(context:context,isScrollControlled:true,
+            showDragHandle:true,builder:(sheet)=>FractionallySizedBox(
+              heightFactor:.85,child:SafeArea(child:ListView(
+                padding:const EdgeInsets.all(14),children:[
+                  Text(title,textAlign:TextAlign.center,
+                    style:Theme.of(sheet).textTheme.titleLarge),
+                  const SizedBox(height:10),
+                  for(final world in worlds)
+                    Padding(padding:const EdgeInsets.only(bottom:12),
+                      child:_worldCard(world.$1,world.$2,world.$3,world.$4,
+                        catalog[world.$1] is Map?obj(catalog[world.$1]):null)),
+                ]))));
+        },
+        child:Container(
+          padding:const EdgeInsets.all(9),
+          decoration:BoxDecoration(
+            color:PQColors.surface,
+            border:Border.all(color:PQColors.gold.withValues(alpha:.55)),
+            borderRadius:BorderRadius.circular(16)),
+          child:Column(children:[
+            AspectRatio(aspectRatio:1.45,
+              child:ClipRRect(borderRadius:BorderRadius.circular(11),
+                child:photo)),
+            const SizedBox(height:6),
+            Text(title,textAlign:TextAlign.center,maxLines:2,
+              overflow:TextOverflow.ellipsis,
+              style:const TextStyle(fontSize:13,fontWeight:FontWeight.bold,
+                color:PQColors.gold)),
+            const SizedBox(height:4),
+            Text('${worlds.length} ${s.tr('عوالم','worlds')}',
+              style:const TextStyle(fontSize:10,color:PQColors.muted)),
+            if(worlds.isNotEmpty)
+              Text(worlds.map((w)=>w.$3).join('، '),
+                maxLines:2,overflow:TextOverflow.ellipsis,
+                textAlign:TextAlign.center,
+                style:const TextStyle(fontSize:10)),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -2252,16 +2413,74 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     )),
   );
 
-  Widget _leaderboard()=>_data('leaderboard/weekly',(data)=>_scroll(_stack([
-    PQSectionTitle(text:s.tr('الترتيب العالمي الأسبوعي','Weekly Global Leaderboard')),
-    PQCard(child:Text('${s.tr('بداية الموسم','Season starts')}: ${data['starts_at']??''}\n${s.tr('نهاية الموسم','Season ends')}: ${data['ends_at']??''}')),
-    for(final (index,row) in arr(data['rows']).indexed)
-      PQCard(child:ListTile(leading:CircleAvatar(backgroundColor:PQColors.gold,child:Text('${index+1}',style:const TextStyle(color:PQColors.background))),
-        title:Text('${obj(row)['name']??''}'),subtitle:Text('⭐ ${number(obj(row)['stars'])}'),
-        trailing:Text('${number(obj(row)['score'])}',style:const TextStyle(color:PQColors.gold)))),
-    if(arr(data['rows']).isEmpty)PQEmpty(text:s.tr('لا يوجد ترتيب منشور بعد','No leaderboard results yet')),
-    PQCard(child:Text(s.tr('الضيف والحساب الخاص لا يظهران في الترتيب العام.','Guest and private accounts are not listed publicly.'))),
-  ])));
+  Widget _leaderboard(){
+    final path='leaderboard/coins?scope=$_leaderboardScope';
+    final code='${s.player['country_code']??''}';
+    return Column(children:[
+      Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:6),
+        child:Wrap(spacing:5,alignment:WrapAlignment.center,children:[
+          for(final entry in [
+            ('global',s.tr('العالمي','Global')),
+            ('friends',s.tr('الأصدقاء','Friends')),
+            ('country',s.tr('الدولة','Country')),
+          ])ChoiceChip(label:Text(entry.$2),
+            selected:_leaderboardScope==entry.$1,
+            onSelected:(_)=>setState(()=>_leaderboardScope=entry.$1)),
+        ])),
+      if(_leaderboardScope=='country')Padding(
+        padding:const EdgeInsets.symmetric(horizontal:12),
+        child:OutlinedButton.icon(
+          onPressed:()=>showCountryPicker(context:context,
+            showPhoneCode:false,
+            onSelect:(country)async{
+              try{
+                await s.saveProfile({'country_code':country.countryCode});
+                if(mounted)_reload('leaderboard/coins?scope=country');
+              }catch(e){
+                if(mounted)_notice(s.tr(
+                  'تعذر حفظ الدولة، حاول مجددًا.',
+                  'Could not save country. Retry.'));
+              }
+            }),
+          icon:const Icon(Icons.public),
+          label:Text(code.isEmpty?s.tr('اختر دولتك','Select your country'):
+            '${s.tr('الدولة','Country')}: $code'),
+        )),
+      Expanded(child:_data(path,(data){
+        final rows=arr(data['rows']).map(obj).toList();
+        final me=obj(data['me']);
+        return _scroll(_stack([
+          PQSectionTitle(text:s.tr('ترتيب العملات المكتسبة طوال اللعبة',
+            'All-time earned coins leaderboard')),
+          PQCard(child:Text(
+            '${s.tr('ترتيبك','Your rank')}: '
+            '${me['rank']??'—'}  ·  🪙 ${number(me['coins'])}',
+            textAlign:TextAlign.center,
+            style:const TextStyle(color:PQColors.gold,fontWeight:FontWeight.bold))),
+          if(_leaderboardScope=='country'&&code.isEmpty)
+            PQCard(child:Text(s.tr('اختر دولة لعرض ترتيبها.',
+              'Choose your country to see country rankings.'))),
+          for(final (index,row) in rows.indexed)
+            PQCard(child:ListTile(
+              leading:CircleAvatar(backgroundColor:PQColors.gold,
+                child:Text('${index+1}',
+                  style:const TextStyle(color:PQColors.background))),
+              title:Text('${row['name']??''}',
+                maxLines:1,overflow:TextOverflow.ellipsis),
+              subtitle:Text('${row['country_code']??''}'),
+              trailing:Text('🪙 ${number(row['coins'])}',
+                textDirection:TextDirection.ltr,
+                style:const TextStyle(color:PQColors.gold,fontWeight:FontWeight.bold)),
+            )),
+          if(rows.isEmpty)PQEmpty(text:s.tr('لا يوجد لاعبون في هذا الترتيب بعد',
+            'No players in this ranking yet')),
+          PQCard(child:Text(s.tr(
+            'الترتيب العام يعرض الحسابات العامة فقط. الدولة يحددها اللاعب، ولا ندّعي التحقق منها من المتجر.',
+            'Public rankings respect account visibility. Country is player-selected, not verified from the store.'))),
+        ]));
+      })),
+    ]);
+  }
   String _offerTitle(String id) {
     switch(id) {
       case 'hint_pack': return s.tr('حزمة التلميحات','Hint pack');
@@ -2550,6 +2769,16 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           unawaited(_refreshWorldTask(world));
         }
       });
+      _cosmeticTicker=Timer.periodic(const Duration(seconds:6),(_){
+        if(!mounted)return;
+        setState((){
+          _badgeGlow=!_badgeGlow;
+          _marqueeLeft=!_marqueeLeft;
+          // Re-read changing server counters, never mint rewards locally.
+          _queries.remove('missions');
+          _queries.remove('activity/recent');
+        });
+      });
       _offlineTaskTimer=Timer.periodic(const Duration(seconds:15),(_){
         if(mounted && s.authenticated && !s.offline){
           unawaited(_refreshWorldTask(s.selectedWorldId));
@@ -2576,7 +2805,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     widget.session.removeListener(_onRecoveredSession);
     _nameField.dispose();_emailField.dispose();_passwordField.dispose();_confirmPasswordField.dispose();
-    _otpTicker?.cancel();_offlineTaskTimer?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();
+    _otpTicker?.cancel();_offlineTaskTimer?.cancel();
+    _cosmeticTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();
     _homeScenePages.dispose();
     _homeCollectionPages.dispose();
     _collectionWorldPages.dispose();

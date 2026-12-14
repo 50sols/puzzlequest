@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'core/models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -34,6 +37,129 @@ class PuzzleQuestApp extends StatefulWidget {
 
 class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObserver {
   Timer? _rewardRecoveryTimer;
+  Timer? _arenaInvitationTimer;
+  Timer? _updateCheckTimer;
+  bool _appUpdateStarted=false,_updateChecking=false,_updatePolicyFailed=false;
+  bool _updateRequired=false,_showingChallengeRequest=false;
+  String _appStoreUrl='';
+  final Set<String> _handledChallengeRequests={};
+
+  Future<void> _checkAppUpdate() async {
+    if(_updateChecking||!widget.session.ready||!mounted)return;
+    _updateChecking=true;
+    try{
+      final platform=Theme.of(context).platform==TargetPlatform.iOS?'ios':'android';
+      final info=await PackageInfo.fromPlatform();
+      final build=int.tryParse(info.buildNumber);
+      if(build==null)throw const FormatException('Invalid installed version code');
+      final policy=await widget.session.api.get('app/update-policy?platform=$platform');
+      final minBuild=number(policy['min_version_code']);
+      final url='${policy['store_url']??''}';
+      if(!mounted)return;
+      setState((){
+        _updateRequired=build<minBuild;
+        _appStoreUrl=url.startsWith('https://')?url:'';
+        _updatePolicyFailed=false;
+      });
+    }catch(_){
+      if(mounted)setState(()=>_updatePolicyFailed=true);
+    }finally{
+      _updateChecking=false;
+    }
+  }
+
+  Future<void> _pollChallengeInvitations() async {
+    final session=widget.session;
+    if(_showingChallengeRequest||_updateRequired||_updatePolicyFailed||
+       !session.ready||!_startupComplete||!session.authenticated||
+       session.guest||session.offline||!mounted)return;
+    try{
+      final result=await session.api.get('social/challenges');
+      final pending=arr(result['challenges']).map(obj).where((entry)=>
+        entry['state']=='pending' &&
+        number(entry['opponent_id'])==number(session.player['id']) &&
+        !_handledChallengeRequests.contains('${entry['id']}')).toList();
+      if(pending.isEmpty||!mounted)return;
+      final invite=pending.first;
+      final id='${invite['id']}';
+      _handledChallengeRequests.add(id);
+      _showingChallengeRequest=true;
+      final choice=await showDialog<bool>(
+        context:_navigator.currentContext!,barrierDismissible:false,
+        builder:(ctx)=>AlertDialog(
+          title:Text(session.tr('⚔️ تحدي بازل جديد','⚔️ New puzzle challenge')),
+          content:Column(mainAxisSize:MainAxisSize.min,children:[
+            Text(session.tr('لا يبدأ أي تحدٍ قبل قبولك.',
+              'Your match will not start until you accept.')),
+            const SizedBox(height:8),
+            Text('${localized(invite['world_title'],session.arabic)} • '
+              '${session.tr('المرحلة','Stage')} ${number(invite['level_number'])}',
+              textAlign:TextAlign.center),
+          ]),
+          actions:[
+            TextButton(onPressed:()=>Navigator.pop(ctx,false),
+              child:Text(session.tr('رفض وحذف','Decline and remove'))),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,true),
+              child:Text(session.tr('قبول','Accept'))),
+          ],
+        ));
+      if(choice!=null&&mounted){
+        try{
+          await session.api.post('social/challenges/$id/${choice?'accept':'decline'}');
+          if(choice&&mounted)await _navigator.currentState?.push(
+            MaterialPageRoute<void>(builder:(_)=>ScreenPage(
+              session:session,id:42)));
+        }catch(_){
+          // A different device may already have accepted/declined.
+        }
+      }
+    }catch(_){
+      // Invitation availability must never be fabricated while offline.
+    }finally{_showingChallengeRequest=false;}
+  }
+
+  Widget _updateOverlay(PuzzleSession session){
+    final blocked=_updateRequired||_updatePolicyFailed;
+    if(!blocked)return const SizedBox.shrink();
+    return Positioned.fill(child:ColoredBox(
+      color:const Color(0xEF100C28),
+      child:SafeArea(child:Center(child:ConstrainedBox(
+        constraints:const BoxConstraints(maxWidth:390),
+        child:Card(
+          margin:const EdgeInsets.all(24),
+          child:Padding(padding:const EdgeInsets.all(22),
+            child:Column(mainAxisSize:MainAxisSize.min,children:[
+              const Icon(Icons.system_update_rounded,color:Color(0xFFFFD166),size:58),
+              const SizedBox(height:12),
+              Text(_updateRequired?session.tr('تحديث إجباري للعبة',
+                    'Game update required'):
+                    session.tr('تعذر التحقق من إصدار اللعبة',
+                      'Unable to verify the game version'),
+                textAlign:TextAlign.center,style:const TextStyle(
+                  fontSize:20,fontWeight:FontWeight.bold)),
+              const SizedBox(height:10),
+              Text(_updateRequired?session.tr(
+                  'حدث PuzzleQuest من المتجر الرسمي للمتابعة.',
+                  'Update PuzzleQuest from the official store to continue playing.'):
+                  session.tr('الاتصال بالخادم مطلوب للتأكد من أن النسخة محدثة.',
+                    'Connect to the server to verify that your version is current.'),
+                textAlign:TextAlign.center),
+              const SizedBox(height:16),
+              if(_updateRequired&&_appStoreUrl.isNotEmpty)
+                FilledButton.icon(
+                  onPressed:()=>launchUrl(Uri.parse(_appStoreUrl),
+                    mode:LaunchMode.externalApplication),
+                  icon:const Icon(Icons.open_in_new),
+                  label:Text(session.tr('التحديث من المتجر','Update from store'))),
+              const SizedBox(height:7),
+              OutlinedButton.icon(
+                onPressed:_updateChecking?null:()=>_checkAppUpdate(),
+                icon:const Icon(Icons.refresh),
+                label:Text(session.tr('تحقق مجددًا','Check again'))),
+            ])),
+        ))))),
+    );
+  }
   static const MethodChannel _friendsChannel =
       MethodChannel('puzzlequest/friend_invites');
   String? _pendingFriendId;
@@ -69,6 +195,12 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     unawaited(_friendsChannel.invokeMethod<String>('initialInvite').then((code){
       if(code!=null)_acceptFriendInvite(code);
     }).catchError((Object _) {}));
+    _arenaInvitationTimer=Timer.periodic(const Duration(seconds:12),(_){
+      if(_inForeground)unawaited(_pollChallengeInvitations());
+    });
+    _updateCheckTimer=Timer.periodic(const Duration(minutes:10),(_){
+      if(_inForeground)unawaited(_checkAppUpdate());
+    });
     _rewardRecoveryTimer=Timer.periodic(const Duration(seconds:20),(_){
       if(_inForeground)unawaited(
         RewardedAdsService.reconcilePendingInBackground(widget.session));
@@ -79,11 +211,16 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
   }
   @override void didChangeAppLifecycleState(AppLifecycleState state){
     _inForeground=state==AppLifecycleState.resumed;
-    if(_inForeground)unawaited(
-      RewardedAdsService.reconcilePendingInBackground(widget.session));
+    if(_inForeground){
+      unawaited(RewardedAdsService.reconcilePendingInBackground(widget.session));
+      unawaited(_checkAppUpdate());
+      unawaited(_pollChallengeInvitations());
+    }
   }
   @override void dispose(){
     _rewardRecoveryTimer?.cancel();
+    _arenaInvitationTimer?.cancel();
+    _updateCheckTimer?.cancel();
     _friendsChannel.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -134,6 +271,12 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
           });
         });
       }
+      if(session.ready&&!_appUpdateStarted){
+        _appUpdateStarted=true;
+        WidgetsBinding.instance.addPostFrameCallback((_){
+          if(mounted)unawaited(_checkAppUpdate());
+        });
+      }
       if(session.ready && _startupComplete && PushService.enabledInBuild && !_firstLaunchChecked){
         _firstLaunchChecked=true;
         WidgetsBinding.instance.addPostFrameCallback((_){
@@ -163,10 +306,13 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     // never unmount the paid ad. The layout reserves space below every route.
     builder:(context,child)=>Directionality(
       textDirection:session.arabic?TextDirection.rtl:TextDirection.ltr,
-      child:PersistentBannerLayout(
-        body:PQBackdrop(child:child??const SizedBox()),
-        footer:showFooterBanner ? AppFooterBanner(session:session) : null,
-      ),
+      child:Stack(children:[
+        PersistentBannerLayout(
+          body:PQBackdrop(child:child??const SizedBox()),
+          footer:showFooterBanner ? AppFooterBanner(session:session) : null,
+        ),
+        _updateOverlay(session),
+      ]),
     ),
     home:ScreenPage(
       key: ValueKey(session.ready && _startupComplete
