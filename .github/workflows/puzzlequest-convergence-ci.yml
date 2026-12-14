@@ -180,6 +180,9 @@ jobs:
           assert "--github-env \"$GITHUB_ENV\"" in workflow
           assert 'play-aab-code-' in workflow
           assert 'python3 tool/play_versioning.py' in workflow
+          assert 'OUT="PuzzleQuest-Play-v$PLAY_VERSION_NAME-code$PLAY_VERSION_CODE-$SHORT.aab"' in workflow
+          import re
+          assert not re.search(r'\$VERSION_(?:NAME|CODE)(?!_OVERRIDE)', workflow), 'Stale Play version shell variable'
           assert 'PUSH_CONFIGURED=$PUSH_CONFIGURED' in workflow
           assert 'android/app/google-services.json' in workflow
           print('Publisher floor, automatic Play versioning and push release policy validated')
