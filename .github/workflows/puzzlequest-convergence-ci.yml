@@ -128,7 +128,7 @@ jobs:
           PY
 
   flutter:
-    name: Flutter 1.2.20+28 Firebase Push production opt-in and gameplay
+    name: Flutter Firebase Push production opt-in and gameplay
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -164,17 +164,25 @@ jobs:
         run: |
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
-          grep -q '^version: 1.2.20+28$' pubspec.yaml
+          python3 -m unittest discover -s tool -p 'test_play_versioning.py'
           grep -q 'pub-3218037275900725' android/app/build.gradle.kts
           python3 - <<'PY'
+          import json
           from pathlib import Path
+          from tool.play_versioning import allocate
+          pubspec=Path('pubspec.yaml').read_text()
+          state=json.loads(Path('release/play-store-version.json').read_text())
+          assert state['play_console_confirmed']['version_code_at_least'] >= 29
+          fresh=allocate(state,pubspec,[])
+          assert fresh['version_code'] >= 30
           workflow=Path('../../.github/workflows/puzzlequest-play-aab.yml').read_text()
           assert "github.event_name == 'push' && 'true' || inputs.enable_push" in workflow
-          assert "github.event_name == 'push' && '1.2.20'" in workflow
-          assert "github.event_name == 'push' && '28'" in workflow
-          assert "PUSH_CONFIGURED=$PUSH_CONFIGURED" in workflow
-          assert "android/app/google-services.json" in workflow
-          print("Play production push build flag is pinned to true on release commit")
+          assert "--github-env \"$GITHUB_ENV\"" in workflow
+          assert 'play-aab-code-' in workflow
+          assert 'python3 tool/play_versioning.py' in workflow
+          assert 'PUSH_CONFIGURED=$PUSH_CONFIGURED' in workflow
+          assert 'android/app/google-services.json' in workflow
+          print('Publisher floor, automatic Play versioning and push release policy validated')
           PY
 
       - name: Flutter analysis
