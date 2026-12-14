@@ -11,6 +11,9 @@ Route::get('/f/{code}',function(string $code){
         ->header('X-Content-Type-Options','nosniff')
         ->header('Referrer-Policy','no-referrer');
 })->where('code','[0-9]{10}')->middleware('throttle:60,1');
+Route::get('/world-categories/{id}/image',
+    [\App\Http\Controllers\WorldCategoryController::class,'image'])
+    ->where('id','[a-z][a-z0-9_-]*')->middleware('throttle:api');
 Route::get('/health',function(){try{DB::select('SELECT 1');$ready=is_file(storage_path('installed.lock'));return response()->json(['application'=>$ready?'ready':'not_installed','database'=>'reachable','version'=>app(\App\Services\Updates::class)->version()],$ready?200:503);}catch(\Throwable $e){return response()->json(['application'=>'unavailable'],503);}});
 // Public app-ads.txt must be plain text and accessible without an admin session.
 Route::get('/app-ads.txt', function () {
@@ -20,7 +23,13 @@ Route::get('/app-ads.txt', function () {
     ]);
 });
 Route::get('/admin/login',[AdminController::class,'login']);Route::post('/admin/login',[AdminController::class,'authenticate'])->middleware('throttle:admin-login');
-Route::middleware('administrator')->group(function(){Route::get('/admin',[AdminController::class,'page']);Route::get('/admin/module/{module}',[AdminController::class,'page'])->whereNumber('module');Route::post('/admin/module/{module}',[AdminController::class,'action'])->whereNumber('module');Route::get('/admin/visual-studio',[\App\Http\Controllers\VisualStudioController::class,'index']);
+Route::middleware('administrator')->group(function(){
+    $categories=\App\Http\Controllers\WorldCategoryController::class;
+    Route::get('/admin/world-categories',[$categories,'index']);
+    Route::post('/admin/world-categories',[$categories,'save']);
+    Route::post('/admin/world-categories/assign',[$categories,'assign']);
+    Route::post('/admin/world-categories/update-policy',[$categories,'updatePolicy']);
+Route::get('/admin',[AdminController::class,'page']);Route::get('/admin/module/{module}',[AdminController::class,'page'])->whereNumber('module');Route::post('/admin/module/{module}',[AdminController::class,'action'])->whereNumber('module');Route::get('/admin/visual-studio',[\App\Http\Controllers\VisualStudioController::class,'index']);
 Route::get('/admin/visual-studio/bulk',[\App\Http\Controllers\WorldBulkController::class,'index']);
 Route::get('/admin/visual-studio/bulk/template',[\App\Http\Controllers\WorldBulkController::class,'template']);
 Route::get('/admin/visual-studio/bulk/prompt',[\App\Http\Controllers\WorldBulkController::class,'prompt']);

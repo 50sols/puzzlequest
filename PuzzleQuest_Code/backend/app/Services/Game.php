@@ -82,6 +82,7 @@ final class Game {
                 ->where('published',true)->whereNotNull('active_revision_id')->count();
             return [
                 'id'=>$w->id,'title'=>Json::read($w->title),
+                'category_id'=>$w->category_id,
                 'position'=>$clientPosition,'canonical_position'=>(int)$w->position,
                 'published'=>(bool)$w->published,
                 'playable_level_count'=>$w->published?$playableCount:0,
@@ -94,7 +95,15 @@ final class Game {
         });
         $levels=[];foreach(DB::table('levels')->where('published',true)->orderBy('world_id')->orderBy('position')->get()as$l){$rev=DB::table('content_revisions')->where('id',$l->active_revision_id)->first();if(!$rev)continue;$v=Json::read($rev->payload);$hashes=$v['hashes'];$files=[];foreach($hashes as$f=>$hash)$files[$f]=['url'=>secure_url('api/v1/content/'.$l->id.'/'.$rev->revision.'/'.$f),'sha256'=>$hash];$levels[]=['id'=>$l->id,'world_id'=>$l->world_id,'display_code'=>$l->display_code,'position'=>$l->position,'title'=>Json::read($l->title),'revision'=>$rev->revision,'revision_id'=>$rev->id,'piece_count'=>$v['piece_count'],'level_time_limit_seconds'=>self::standardTimeLimit((int)$v['piece_count']),'three_star_seconds'=>min((int)$v['three_star_seconds'],(int)(self::standardTimeLimit((int)$v['piece_count'])*.6)),'two_star_seconds'=>min((int)$v['two_star_seconds'],(int)(self::standardTimeLimit((int)$v['piece_count'])*.8)),'schema_version'=>1,'assets'=>$files,'unlocked'=>$uid?$this->unlocked($uid,$l):false];}
         $studio=app(\App\Services\StudioDocuments::class)->publicCatalog();
-        $catalog=['schema_version'=>1,'worlds'=>$worlds,'levels'=>$levels,'generated_at'=>now()->toIso8601String(),
+        $categories=DB::table('world_categories')->where('published',true)
+            ->orderBy('position')->get()->map(fn($category)=>[
+                'id'=>$category->id,'title'=>Json::read($category->title),
+                'position'=>(int)$category->position,
+                'image_url'=>$category->image_path
+                    ?secure_url('world-categories/'.$category->id.'/image'):null
+            ]);
+        $catalog=['schema_version'=>1,'worlds'=>$worlds,'categories'=>$categories,
+            'levels'=>$levels,'generated_at'=>now()->toIso8601String(),
             'studio_content'=>$studio['items'],'studio_assets'=>$studio['assets']];
         $bytes=Json::encode($catalog);$key=config('puzzlequest.catalog_signing_key');
         return ['catalog'=>$catalog,'canonical_base64'=>base64_encode($bytes),'sha256'=>hash('sha256',$bytes),'signature'=>$key?base64_encode(sodium_crypto_sign_detached($bytes,base64_decode($key))):null,'signature_algorithm'=>$key?'Ed25519':null,'public_key'=>$key?base64_encode(sodium_crypto_sign_publickey_from_secretkey(base64_decode($key))):null];
@@ -153,10 +162,6 @@ final class Game {
     }
     public function eventBatch(int $uid,string $id,array $events): array {
         $a=$this->owned($uid,$id);if($a->offline||$a->state!=='playing')Json::fail('attempt_not_playing',409);
-        $challengeId=DB::table('friend_challenge_runs')->where('attempt_id',$id)->value('challenge_id');
-        if($challengeId && DB::table('friend_challenges')->where('id',$challengeId)
-            ->where('state','accepted')->doesntExist())
-            Json::fail('challenge_already_finished',409);
         $snapshot=Json::read($a->snapshot);$elapsed=$this->elapsed($a);
         if($elapsed>=$this->effectiveLimitMs($a,$snapshot)){
             // Freeze the attempt at its limit so the player can purchase extra
