@@ -554,7 +554,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> refreshCatalog() async {
     if (!authenticated) return;
     final result = await api.get('catalog');
-    _readCatalog(result);
+    final incoming=obj(result['catalog']);
+    final previous=Map<String,dynamic>.of(catalogData)..remove('generated_at');
+    final next=Map<String,dynamic>.of(incoming)..remove('generated_at');
+    if(jsonEncode(previous)!=jsonEncode(next)){_readCatalog(result);}
     offline=false;
     // Puzzles must not bulk-download on catalog refresh; the user must
     // unlock and explicitly start one offline-world download through SSV.
