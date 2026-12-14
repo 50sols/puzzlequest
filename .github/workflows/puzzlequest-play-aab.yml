@@ -1,8 +1,7 @@
 name: PuzzleQuest | Play Store Signed AAB
 
-# Manual dispatch remains supported. One guarded main push builds v1.2.20/code28
-# with verified real Android Firebase, consent-gated FCM; no auto Play upload.
-# as a signed, reviewable artifact ONLY; no automatic Google Play publishing.
+# Manual dispatch allocates a unique versionCode from the publisher floor and
+# successful signed-AAB tags. Builds reserve codes, but never upload to Play Console.
 on:
   push:
     branches: [main]
@@ -14,13 +13,13 @@ on:
         type: string
       version_name:
         description: "SemVer versionName"
-        required: true
-        default: "1.2.20"
+        required: false
+        default: ""
         type: string
       version_code:
-        description: "Unused Google Play versionCode"
-        required: true
-        default: "28"
+        description: "Optional unused versionCode override (normally auto-allocated)"
+        required: false
+        default: ""
         type: string
       enable_push:
         description: "Enable real FCM only after device/backend QA"
@@ -34,7 +33,7 @@ on:
         type: boolean
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: puzzlequest-play-upload-${{ github.repository }}
@@ -42,15 +41,13 @@ concurrency:
 
 jobs:
   signed-aab:
-    if: "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release(puzzlequest): signed Play 1.2.20 code28 Firebase Push')) }}"
+    if: "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release(puzzlequest): signed Play')) }}"
     name: Exact-SHA QA and signed original-package AAB
     runs-on: ubuntu-latest
     timeout-minutes: 65
     environment: play-production
     env:
       PLAY_EXPECTED_SHA: ${{ github.event_name == 'push' && github.sha || inputs.expected_sha }}
-      PLAY_VERSION_NAME: ${{ github.event_name == 'push' && '1.2.20' || inputs.version_name }}
-      PLAY_VERSION_CODE: ${{ github.event_name == 'push' && '28' || inputs.version_code }}
       PLAY_PUSH_CONFIGURED: ${{ github.event_name == 'push' && 'true' || inputs.enable_push }}
       PLAY_LIVE_ADS: ${{ github.event_name == 'push' || inputs.enable_paid_ads }}
     defaults:
@@ -61,6 +58,19 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Test and allocate next unused Google Play version
+        env:
+          VERSION_NAME_OVERRIDE: ${{ inputs.version_name || '' }}
+          VERSION_CODE_OVERRIDE: ${{ inputs.version_code || '' }}
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tool -p 'test_play_versioning.py'
+          python3 tool/play_versioning.py \
+            --version-name "$VERSION_NAME_OVERRIDE" \
+            --version-code "$VERSION_CODE_OVERRIDE" \
+            --github-env "$GITHUB_ENV"
 
       - name: Guard source SHA and version
         env:
@@ -284,6 +294,22 @@ jobs:
           path: PuzzleQuest_Code/Game/dist-play/
           retention-days: 30
           if-no-files-found: error
+
+      - name: Reserve successful signed AAB code in repository tags
+        uses: actions/github-script@v7
+        env:
+          PLAY_CODE: ${{ env.PLAY_VERSION_CODE }}
+        with:
+          script: |
+            const code = process.env.PLAY_CODE;
+            if (!/^[1-9][0-9]*$/.test(code)) throw new Error('Invalid Play code');
+            await github.rest.git.createRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: `refs/tags/play-aab-code-${code}`,
+              sha: context.sha,
+            });
+            core.info(`Reserved Play AAB versionCode ${code} for commit ${context.sha}`);
 
       - name: Wipe temporary signing material
         if: always()
