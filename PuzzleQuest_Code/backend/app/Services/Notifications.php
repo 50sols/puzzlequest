@@ -17,6 +17,35 @@ final class Notifications {
     public function inbox(int $uid,string $logical,string $category,array $title,array $body,array $target): void {
         DB::table('inbox')->insertOrIgnore(['id'=>(string)Str::uuid(),'user_id'=>$uid,'logical_id'=>$logical,'category'=>$category,'title'=>Json::encode($title),'body'=>Json::encode($body),'target'=>Json::encode($target),'expires_at'=>now()->addDays($category==='account_security'?180:90),'created_at'=>now()]);
     }
+    /** Player-initiated, consent-gated transactional challenge notification.
+     * Queue inside the match transaction; dispatch only after the response.
+     * The existing notification scheduler retries provider-not-configured rows. */
+    public function arenaInvite(int $uid,string $challengeId,bool $accepted=false): void {
+        $campaign=(string)Str::uuid();
+        $title=['ar'=>'ساحة الأصدقاء','en'=>'Friends Arena'];
+        $body=$accepted
+            ?['ar'=>'قبل صديقك التحدي! افتح اللعبة للاستعداد.','en'=>'Your friend accepted! Open the game to get ready.']
+            :['ar'=>'صديقك أرسل لك تحدي بازل جديد.','en'=>'Your friend invited you to a puzzle challenge.'];
+        DB::table('push_campaigns')->insert([
+            'id'=>$campaign,'category'=>'events','title'=>Json::encode($title),
+            'body'=>Json::encode($body),'target'=>Json::encode(['screen'=>'friends_arena',
+                'challenge_id'=>$challengeId,'arena_kind'=>$accepted?'accepted':'invitation']),
+            'audience'=>Json::encode(['user_ids'=>[$uid]]),'state'=>'scheduled',
+            'critical'=>false,'expires_at'=>now()->addMinutes($accepted?10:60),
+            'created_at'=>now(),'updated_at'=>now()]);
+        DB::table('push_deliveries')->insert([
+            'id'=>(string)Str::uuid(),'campaign_id'=>$campaign,'user_id'=>$uid,
+            'original_due_at'=>now(),'due_at'=>now(),'state'=>'pending',
+            'created_at'=>now(),'updated_at'=>now()]);
+        DB::afterCommit(function()use($campaign){
+            app()->terminating(function()use($campaign){
+                try{$this->dispatchDue(1,$campaign);}catch(\Throwable $e){
+                    // Pending records remain available to the scheduler.
+                    report($e);
+                }
+            });
+        });
+    }
     public function schedule(object $campaign): int {
         if(!in_array($campaign->category,self::CATEGORIES,true))Json::fail('unsupported_notification_category');
         if($campaign->critical)Json::fail('critical_security_is_system_generated_only',403);
@@ -54,6 +83,18 @@ final class Notifications {
                 return ['suppress','promotion_world_unavailable'];
         }
         if(!DB::table('push_devices')->where('user_id',$u->id)->where('active',true)->where('permission',true)->exists())return ['suppress','no_permitted_device'];
+        $target=Json::read($campaign->target);
+        if($campaign->category==='events' && in_array($target['arena_kind']??null,['invitation','accepted'],true)){
+            $challenge=DB::table('friend_challenges')->where('id',$target['challenge_id']??'')->first();
+            $accepted=$target['arena_kind']==='accepted';
+            if(!$challenge||now()->gte($challenge->expires_at)||
+                $challenge->state!==($accepted?'accepted':'pending')||
+                (int)($accepted?$challenge->creator_id:$challenge->opponent_id)!==(int)$u->id)
+                return ['suppress','arena_challenge_no_longer_pending'];
+            // Transactional player-to-player invitation, not a bulk/promotional
+            // campaign. OS Do Not Disturb and the explicit Push preference apply.
+            return ['send',null];
+        }
         if($campaign->critical&&$campaign->category==='account_security')return ['send',null];
         if(!$u->timezone)return ['suppress','missing_timezone'];
         if(!$delivery->original_due_at||CarbonImmutable::parse($delivery->original_due_at)->diffInSeconds(now())>21600)return ['suppress','late_more_than_six_hours'];
@@ -64,15 +105,20 @@ final class Notifications {
     private function payloadData(object $campaign): array {
         $target=Json::read($campaign->target);
         $data=['logical_id'=>$campaign->id,'screen'=>$target['screen']];
+        if($campaign->category==='events' && isset($target['arena_kind'],$target['challenge_id'])){
+            $data['challenge_id']=$target['challenge_id'];$data['arena_kind']=$target['arena_kind'];
+        }
         if($campaign->category==='promotion'){
             $data['world_id']=$target['world_id'];
             $data['image_url']=$this->worldImages->resolve($target['world_id']);
         }
         return $data;
     }
-    public function dispatchDue(int $limit=50): array {
+    public function dispatchDue(int $limit=50,?string $campaignId=null): array {
         $stats=['sent'=>0,'suppressed'=>0,'deferred'=>0,'failed'=>0];
-        foreach(DB::table('push_deliveries')->where('state','pending')->where('due_at','<=',now())->orderBy('due_at')->limit($limit)->get()as$row){
+        $due=DB::table('push_deliveries')->where('state','pending')->where('due_at','<=',now());
+        if($campaignId!==null)$due->where('campaign_id',$campaignId);
+        foreach($due->orderBy('due_at')->limit($limit)->get()as$row){
             $claimed=DB::transaction(function()use($row,&$stats){$u=DB::table('users')->where('id',$row->user_id)->lockForUpdate()->first();$d=DB::table('push_deliveries')->where('id',$row->id)->lockForUpdate()->first();$c=DB::table('push_campaigns')->where('id',$d->campaign_id)->first();if(!$u||!$c||$d->state!=='pending')return null;[$action,$reason]=$this->decision($d,$c,$u);
                 if($action==='suppress'){DB::table('push_deliveries')->where('id',$d->id)->update(['state'=>'suppressed','reason'=>$reason,'updated_at'=>now()]);$stats['suppressed']++;return null;}
                 if($action==='defer'){DB::table('push_deliveries')->where('id',$d->id)->update(['due_at'=>$reason,'reason'=>'quiet_hours','updated_at'=>now()]);$stats['deferred']++;return null;}
