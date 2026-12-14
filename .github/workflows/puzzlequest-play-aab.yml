@@ -75,8 +75,6 @@ jobs:
       - name: Guard source SHA and version
         env:
           EXPECTED_SHA: ${{ env.PLAY_EXPECTED_SHA }}
-          VERSION_NAME: ${{ env.PLAY_VERSION_NAME }}
-          VERSION_CODE: ${{ env.PLAY_VERSION_CODE }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -85,8 +83,8 @@ jobs:
           expected=os.environ["EXPECTED_SHA"].strip().lower()
           assert re.fullmatch(r"[0-9a-f]{40}",expected)
           assert actual==expected==os.environ["GITHUB_SHA"],"Ref moved since review"
-          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",os.environ["VERSION_NAME"])
-          code=os.environ["VERSION_CODE"]
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",os.environ["PLAY_VERSION_NAME"])
+          code=os.environ["PLAY_VERSION_CODE"]
           assert re.fullmatch(r"[1-9][0-9]*",code) and int(code)<2100000000
           print("Exact reviewed SHA and version validated")
           PY
@@ -233,15 +231,13 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          VERSION_NAME: ${{ env.PLAY_VERSION_NAME }}
-          VERSION_CODE: ${{ env.PLAY_VERSION_CODE }}
           PUSH_CONFIGURED: ${{ env.PLAY_PUSH_CONFIGURED }}
           LIVE_ADS: ${{ env.PLAY_LIVE_ADS }}
         run: |
           set -euo pipefail
           echo "playStoreRelease=true" >> android/gradle.properties
           flutter build appbundle --release --no-pub \
-            --build-name="$VERSION_NAME" --build-number="$VERSION_CODE" \
+            --build-name="$PLAY_VERSION_NAME" --build-number="$PLAY_VERSION_CODE" \
             --dart-define="PUSH_CONFIGURED=$PUSH_CONFIGURED" \
             --dart-define="ADS_TEST_MODE=false" \
             --dart-define="ADMOB_CONFIGURED=$LIVE_ADS"
@@ -250,8 +246,6 @@ jobs:
         env:
           META_APP_ID: ${{ secrets.META_APP_ID }}
           META_CLIENT_TOKEN: ${{ secrets.META_CLIENT_TOKEN }}
-          VERSION_NAME: ${{ env.PLAY_VERSION_NAME }}
-          VERSION_CODE: ${{ env.PLAY_VERSION_CODE }}
           PUSH_CONFIGURED: ${{ env.PLAY_PUSH_CONFIGURED }}
           LIVE_ADS: ${{ env.PLAY_LIVE_ADS }}
         run: |
@@ -273,7 +267,7 @@ jobs:
             "product":"PuzzleQuest","type":"SIGNED_PLAY_AAB_NOT_YET_UPLOADED",
             "git_sha":os.environ["GITHUB_SHA"],"github_run_id":os.environ["GITHUB_RUN_ID"],
             "package_id":"com.puzzlequest50sols.com","target_sdk":36,
-            "version_name":os.environ["VERSION_NAME"],"version_code":int(os.environ["VERSION_CODE"]),
+            "version_name":os.environ["PLAY_VERSION_NAME"],"version_code":int(os.environ["PLAY_VERSION_CODE"]),
             "upload_key":"publisher-managed; secret material excluded",
             "firebase_project":"puzzlequest50sols",
             "push_enabled":os.environ["PUSH_CONFIGURED"]=="true",
@@ -297,11 +291,9 @@ jobs:
 
       - name: Reserve successful signed AAB code in repository tags
         uses: actions/github-script@v7
-        env:
-          PLAY_CODE: ${{ env.PLAY_VERSION_CODE }}
         with:
           script: |
-            const code = process.env.PLAY_CODE;
+            const code = process.env.PLAY_VERSION_CODE;
             if (!/^[1-9][0-9]*$/.test(code)) throw new Error('Invalid Play code');
             await github.rest.git.createRef({
               owner: context.repo.owner,
