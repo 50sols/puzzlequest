@@ -53,5 +53,12 @@
 <label>Minimum Android Version Code<input type="number" min="0" name="min_version_code" value="{{ $minAndroid }}" required></label>
 <label>رابط Google Play<input type="url" name="store_url" value="{{ $androidUrl }}" required></label>
 <button>تفعيل السياسة</button></form></section>
+<section><h2>الغرف الصوتية للتحديات المباشرة</h2>
+<p>الصوت اختياري بين اللاعبين، ولا يُسجل على السيرفر. لتحسين الاتصال بين شبكات مختلفة، أضف خادم TURN متوافقًا مع coturn REST API. عند عدم ضبطه يستخدم التطبيق STUN وقد يتعذر الاتصال عبر بعض الشبكات.</p>
+<form method="post" action="/admin/world-categories/voice-policy">@csrf
+<label>TURN URL<input name="turn_url" value="{{ $arenaTurnUrl }}" placeholder="turns:turn.example.com:5349?transport=tcp"></label>
+<label>Shared secret (اتركه فارغاً للحفاظ على الحالي)<input name="turn_secret" type="password" autocomplete="new-password" minlength="16"></label>
+<p>{{ $arenaTurnConfigured?'مفتاح TURN محفوظ ومشفّر':'لم يُضبط مفتاح TURN' }}</p>
+<label><input type="checkbox" name="clear_turn" value="1">إزالة إعداد TURN</label><button>حفظ إعدادات الصوت</button></form></section>
 @endif
 </main></body></html>
