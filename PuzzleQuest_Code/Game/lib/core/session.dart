@@ -103,7 +103,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _friendsPresenceTimer;
   Future<void> heartbeatFriendsPresence() async {
     if(!_foreground || !authenticated || offline || guest || player['email_verified']!=true) return;
-    try {await api.post('social/presence',{});} catch (_) {
+    try {await api.post('social/presence',{},false);} catch (_) {
       // Presence is best effort. Never fake an online server confirmation.
     }
   }
@@ -112,8 +112,41 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   int recoveryEpoch=0;
   final Set<String> _activeGameplayAttempts={};
   int _mountedGameplayScreens=0;
-  void enterGameplay()=>_mountedGameplayScreens++;
-  void leaveGameplay(){if(_mountedGameplayScreens>0)_mountedGameplayScreens--;}
+  Object? _gameplayOwner;
+  String? activeGameplayChallenge;
+  Future<bool> Function()? _prepareGameplayExit;
+  bool get gameplayMounted=>_mountedGameplayScreens>0;
+  bool get foreground=>_foreground;
+  int arenaNotificationEpoch=0;
+  void noteArenaNotification(){arenaNotificationEpoch++;notifyListeners();}
+  void enterGameplay({Object? owner,String? challengeId,Future<bool> Function()? prepareExit}){
+    _mountedGameplayScreens++;_gameplayOwner=owner;
+    activeGameplayChallenge=challengeId;_prepareGameplayExit=prepareExit;
+  }
+  void leaveGameplay({Object? owner}){
+    if(_mountedGameplayScreens>0)_mountedGameplayScreens--;
+    if(identical(owner,_gameplayOwner)){
+      _gameplayOwner=null;activeGameplayChallenge=null;_prepareGameplayExit=null;
+    }
+  }
+  Future<bool> prepareForLiveChallenge() async {
+    if(activeGameplayChallenge!=null)return false;
+    return await _prepareGameplayExit?.call()??true;
+  }
+  bool _liveRefreshBusy=false;
+  DateTime _lastLiveCatalog=DateTime.fromMillisecondsSinceEpoch(0);
+  Future<void> refreshVisibleSession({bool catalog=false}) async {
+    if(_liveRefreshBusy||!_foreground||!authenticated||offline||busy||gameplayMounted)return;
+    _liveRefreshBusy=true;
+    try{
+      await refreshPlayer();
+      if(catalog&&DateTime.now().difference(_lastLiveCatalog)>=const Duration(seconds:15)){
+        _lastLiveCatalog=DateTime.now();
+        await refreshCatalog();
+      }
+    }catch(_){/* Retain the last verified state during transport errors. */}
+    finally{_liveRefreshBusy=false;}
+  }
 
   void registerGameplayAttempt(String id)=>_activeGameplayAttempts.add(id);
   void unregisterGameplayAttempt(String id)=>_activeGameplayAttempts.remove(id);
@@ -134,7 +167,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
         unawaited(recoverOnline());
       }
     });
-    _friendsPresenceTimer=Timer.periodic(const Duration(seconds:45),(_){
+    _friendsPresenceTimer=Timer.periodic(const Duration(seconds:15),(_){
       if(_foreground)unawaited(heartbeatFriendsPresence());
     });
     unawaited(heartbeatFriendsPresence());
