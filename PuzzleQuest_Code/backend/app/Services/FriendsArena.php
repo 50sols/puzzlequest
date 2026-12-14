@@ -323,6 +323,7 @@ final class FriendsArena {
             'world_title'=>$world?Json::read($world->title):null,
             'level_title'=>$level?Json::read($level->title):null,
             'display_code'=>$level?->display_code,
+            'level_number'=>$level?->position,
             'finish_reason'=>$row->finish_reason,
             'revision_id'=>$row->revision_id,'mode'=>$row->mode,
             'state'=>$row->state,'creator_id'=>$row->creator_id,

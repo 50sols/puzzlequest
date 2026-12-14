@@ -231,7 +231,7 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
     final accepted=state=='accepted';
     final scores=participants.map((p)=>'${obj(p['player'])['name']}: ${p['score']??'—'}').join(' | ');
     final label='${localized(c['world_title'],s.arabic)} · '
-      '${localized(c['level_title'],s.arabic)}';
+      '${s.tr('المرحلة','Stage')} ${number(c['level_number'])}';
 
     return Card(color:const Color(0xFF211340),margin:const EdgeInsets.only(bottom:8),
       child:Padding(padding:const EdgeInsets.all(10),child:Column(

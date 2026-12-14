@@ -93,7 +93,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
               'Your match will not start until you accept.')),
             const SizedBox(height:8),
             Text('${localized(invite['world_title'],session.arabic)} • '
-              '${localized(invite['level_title'],session.arabic)}',
+              '${session.tr('المرحلة','Stage')} ${number(invite['level_number'])}',
               textAlign:TextAlign.center),
           ]),
           actions:[

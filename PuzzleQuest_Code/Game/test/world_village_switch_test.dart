@@ -57,7 +57,12 @@ void main() {
     await tester.pump();
     expect(find.text('Complete all levels in the previous world'),findsNothing);
     expect(find.text('Snow Land'),findsOneWidget);
-    final snow=find.text('Snow Land');
+    // Worlds are now grouped as two category tiles per row. Open the
+    // winter category before selecting the actual published world card.
+    await tester.tap(find.byKey(const ValueKey('world-category-winter')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:550));
+    final snow=find.text('Snow Land').last;
     await tester.ensureVisible(snow);
     await tester.tap(snow);
     await tester.pump();

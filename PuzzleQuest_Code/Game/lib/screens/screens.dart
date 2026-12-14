@@ -363,6 +363,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             if (id==7) _completedHeaderArrow()
             else BackButton(onPressed: () => Navigator.maybePop(context)),
             Expanded(child: PQTopBar(session: s, title: _title())),
+            _languageIcon(),
           ]),
         ),
         Expanded(child:_body()),

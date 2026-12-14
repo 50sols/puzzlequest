@@ -19,7 +19,7 @@ void main() {
     expect(PuzzleGameplayPolicy.skipAdsRequired(16),16);
     expect(PuzzleGameplayPolicy.skipAdsRequired(32),30);
     expect(PuzzleGameplayPolicy.skipAdsRequired(64),50);
-    expect(PuzzleGameplayPolicy.hasCoinCrown(9),isFalse);
-    expect(PuzzleGameplayPolicy.hasCoinCrown(10),isTrue);
+    expect(PuzzleGameplayPolicy.hasCoinCrown(9999),isFalse);
+    expect(PuzzleGameplayPolicy.hasCoinCrown(10000),isTrue);
   });
 }
