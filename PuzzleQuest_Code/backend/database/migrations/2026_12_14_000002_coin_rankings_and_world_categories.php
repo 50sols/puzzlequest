@@ -21,7 +21,7 @@ return new class extends Migration {
             $table->timestamps();
         });
         Schema::table('worlds',function(Blueprint $table) {
-            $table->string('category_id',36)->nullable()->index();
+            $table->string('category_id',36)->default('magic')->index();
         });
         $categories=[
             ['nature','الطبيعة والحدائق','Nature & Gardens'],
