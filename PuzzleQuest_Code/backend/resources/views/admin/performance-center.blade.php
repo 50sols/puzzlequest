@@ -17,6 +17,16 @@
 @php($record=$scheduled[$task]??[])
 <tr><td>{{ $ar?$names[1]:$names[0] }}</td><td>{{ ($ar?['started'=>'بدأ / لم تسجل نهاية','success'=>'نجح','failure'=>'فشل']:['started'=>'Started / no finish recorded','success'=>'Success','failure'=>'Failure'])[$record['status']??'']??'—' }}</td>@foreach(['started_at','last_success_at','last_failure_at'] as $key)<td>{{ isset($record[$key])?gmdate('Y-m-d H:i:s',(int)$record[$key]):'—' }}</td>@endforeach<td>{{ $record['duration_seconds']??'—' }}</td></tr>
 @endforeach</tbody></table></div></section>
+<section><h2>{{ $ar?'حالة الطابور ونتائج الوظائف':'Queue backlog and job outcomes' }}</h2>
+<p>{{ $ar?'قياسات طابور قاعدة البيانات فقط. السجلات المحجوزة لا تمثل عدد العمال؛ والحجز الذي تجاوز مهلة الإعادة ليس دليلًا على توقف العامل. أحداث التنفيذ المرصودة قد تتداخل عند الفشل وإعادة المحاولة، وليست تعدادًا مضمونًا.':'Database queue only. Reserved rows are not worker count; expired reservations are retry candidates, not proof of worker failure. Observed lifecycle events can overlap on retries/failures and are not guaranteed exhaustive.' }}</p>
+<div class="cards">
+@foreach(['ready'=>['Ready','جاهزة'],'delayed'=>['Delayed','مؤجلة'],'reserved'=>['Reserved','محجوزة'],'retry_due'=>['Retry due','جاهزة لإعادة المحاولة'],'oldest_ready_seconds'=>['Oldest ready age (s)','عمر أقدم مهمة جاهزة (ثانية)']] as $key=>$names)
+<article><small>{{ $ar?$names[1]:$names[0] }}</small><strong>{{ $queueBacklog[$key]??'—' }}</strong></article>@endforeach
+</div><p>{{ $ar?'أحداث مرصودة خلال آخر':'Observed events within last' }} {{ $minutes }} {{ $ar?'دقيقة (تشمل الدقيقة الحالية الجزئية)':'min (includes partial current minute)' }} · {{ $ar?'دقائق بها بيانات':'Observed minutes' }}: {{ $queueEvents['observed_minutes'] }}</p>
+<div class="cards">
+@foreach(['started'=>['Attempts started','محاولات بدأت'],'processed'=>['Processed, not released','تنفيذ دون إعادة'],'released'=>['Released','أعيدت للطابور'],'exception'=>['Exceptions','استثناءات'],'failed'=>['Failed events','أحداث فشل نهائي'],'mean_ms'=>['Mean observed execution (ms)','متوسط زمن التنفيذ المرصود (ms)'],'max_ms'=>['Max observed execution (ms)','أقصى زمن تنفيذ مرصود (ms)']] as $key=>$names)
+<article><small>{{ $ar?$names[1]:$names[0] }}</small><strong>{{ $queueEvents[$key]??'—' }}</strong></article>@endforeach
+</div></section>
 @if($capacityView)
 <section><h2>{{ $ar?'السعة الفعلية والتخطيط':'Capacity and planning' }}</h2>
 <p>{{ $ar?'السعة لا تُستنتج من عدد المسجلين أو الذاكرة وحدها. العدد الآمن أدناه يعتمد على اختبار حمل ممثل على نفس حساب الاستضافة وإصدار التطبيق والسياسة، مدخل بواسطة المالك؛ لا يشغل النظام اختبار حمل تلقائيًا.':'Capacity cannot be inferred from registrations or memory alone. The planning envelope below requires an operator-reported representative load test on the same hosting account, version and policy. No automatic load is generated.' }}</p>

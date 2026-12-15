@@ -81,6 +81,34 @@ final class ReadPerformanceContractTest extends TestCase {
         $this->assertNull($controller::compareWindows($previous,$current)['routes']['api/v1/missions']['before_p95']);
     }
 
+    public function test_queue_backlog_and_worker_lifecycle_are_measured_without_payloads(): void {
+        $old=app()->storagePath();$temp=sys_get_temp_dir().'/pq-queue-metrics-'.Str::uuid();
+        app()->useStoragePath($temp);
+        try{
+            $metrics=\App\Services\PerformanceMetrics::class;$now=time();
+            config(['queue.default'=>'database','queue.connections.database.retry_after'=>90]);
+            foreach([[null,$now-50],[null,$now+60],[$now-5,$now-10],[$now-100,$now-120]] as [$reserved,$available])
+                DB::table('jobs')->insert(['queue'=>'default','payload'=>'private-test-payload','attempts'=>0,
+                    'reserved_at'=>$reserved,'available_at'=>$available,'created_at'=>$now-200]);
+            $backlog=$metrics::queueBacklog($now);
+            $this->assertSame(4,$backlog['total']);$this->assertSame(1,$backlog['ready']);
+            $this->assertSame(1,$backlog['delayed']);$this->assertSame(2,$backlog['reserved']);
+            $this->assertSame(1,$backlog['retry_due']);$this->assertSame(50,$backlog['oldest_ready_seconds']);
+            $this->assertNull($metrics::queueReport()['processed']);
+            $job=\Mockery::mock(\Illuminate\Contracts\Queue\Job::class);
+            $job->shouldReceive('hasFailed')->andReturn(false);
+            $job->shouldReceive('isReleased')->andReturn(false);
+            event(new \Illuminate\Queue\Events\JobProcessing('database',$job));
+            event(new \Illuminate\Queue\Events\JobProcessed('database',$job));
+            event(new \Illuminate\Queue\Events\JobFailed('database',$job,new \RuntimeException('private-test-exception')));
+            event(new \Illuminate\Queue\Events\JobProcessing('sync',$job));
+            $report=$metrics::queueReport();
+            $this->assertSame(1,$report['started']);$this->assertSame(1,$report['processed']);$this->assertSame(1,$report['failed']);
+            $this->assertSame(1,$report['timed']);$this->assertNotNull($report['mean_ms']);
+            foreach(glob($temp.'/app/private/pq-performance/*.json') as $file)$this->assertStringNotContainsString('private-test',file_get_contents($file));
+        }finally{app()->useStoragePath($old);\Illuminate\Support\Facades\File::deleteDirectory($temp);}
+    }
+
     public function test_activity_candidate_is_revalidated_for_privacy_and_name_changes(): void {
         $id=$this->player('Public player');
         app(Wallet::class)->change($id,'daily:read-contract',['coins'=>1]);

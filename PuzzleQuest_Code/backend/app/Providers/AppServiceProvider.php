@@ -23,6 +23,36 @@ class AppServiceProvider extends ServiceProvider
             if($event->time>=100)$sample['slow']++;
             $request->attributes->set('pq_sql_sample',$sample);
         });}catch(\Throwable $e){/* Installer and health checks must still work. */}
+        // Observe real database queue attempts in the worker process. No job ID,
+        // class, payload, exception text or per-job history is persisted.
+        try{
+            $started=null;$jobId=null;
+            $database=static fn($event)=>config('queue.connections.'.$event->connectionName.'.driver')==='database';
+            \Illuminate\Support\Facades\Event::listen(\Illuminate\Queue\Events\JobProcessing::class,
+                static function($event)use(&$started,&$jobId,$database){
+                    if(!$database($event))return;
+                    $started=hrtime(true);$jobId=spl_object_id($event->job);
+                    \App\Services\PerformanceMetrics::queueEvent('started');
+                });
+            \Illuminate\Support\Facades\Event::listen(\Illuminate\Queue\Events\JobProcessed::class,
+                static function($event)use(&$started,&$jobId,$database){
+                    if(!$database($event))return;
+                    $ms=$started!==null&&$jobId===spl_object_id($event->job)?(hrtime(true)-$started)/1e6:null;
+                    if(!$event->job->hasFailed())\App\Services\PerformanceMetrics::queueEvent($event->job->isReleased()?'released':'processed',$ms);
+                    $started=null;$jobId=null;
+                });
+            \Illuminate\Support\Facades\Event::listen(\Illuminate\Queue\Events\JobExceptionOccurred::class,
+                static function($event)use(&$started,&$jobId,$database){
+                    if(!$database($event))return;
+                    $ms=$started!==null&&$jobId===spl_object_id($event->job)?(hrtime(true)-$started)/1e6:null;
+                    \App\Services\PerformanceMetrics::queueEvent('exception',$ms);
+                    $started=null;$jobId=null;
+                });
+            \Illuminate\Support\Facades\Event::listen(\Illuminate\Queue\Events\JobFailed::class,
+                static function($event)use($database){
+                    if($database($event))\App\Services\PerformanceMetrics::queueEvent('failed');
+                });
+        }catch(\Throwable $e){/* Monitoring registration must not block boot. */}
         RateLimiter::for('api',fn($r)=>Limit::perMinute(180)->by(hash('sha256',$r->bearerToken()?:$r->ip())));
         RateLimiter::for('identity',fn($r)=>Limit::perMinute(12)->by($r->ip()));
         RateLimiter::for('ssv',fn($r)=>Limit::perMinute(600)->by($r->ip()));

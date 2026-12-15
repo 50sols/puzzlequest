@@ -52,6 +52,67 @@ final class PerformanceMetrics {
         }
         return $result;
     }
+    /** Actual database-worker lifecycle events, one bounded private slot/minute. */
+    public static function queueEvent(string $event,?float $elapsedMs=null): void {
+        if(!in_array($event,['started','processed','released','exception','failed'],true))return;
+        try{
+            $dir=storage_path('app/private/pq-performance');
+            if(!is_dir($dir)&&!@mkdir($dir,0700,true)&&!is_dir($dir))return;
+            $minute=intdiv(time(),60);
+            $fp=@fopen($dir.'/queue-'.($minute%self::MINUTES).'.json','c+');
+            if(!$fp)return;
+            try{
+                if(!flock($fp,LOCK_EX|LOCK_NB))return;
+                $row=json_decode(stream_get_contents($fp,4096)?:'',true);
+                if(!is_array($row)||($row['minute']??null)!==$minute)$row=['minute'=>$minute];
+                $row[$event]=($row[$event]??0)+1;
+                if($elapsedMs!==null&&is_finite($elapsedMs)&&$elapsedMs>=0){
+                    $row['timed']=($row['timed']??0)+1;
+                    $row['elapsed_ms']=($row['elapsed_ms']??0)+$elapsedMs;
+                    $row['max_ms']=max($row['max_ms']??0,$elapsedMs);
+                }
+                $data=json_encode($row,JSON_THROW_ON_ERROR);
+                rewind($fp);ftruncate($fp,0);fwrite($fp,$data);fflush($fp);
+            }finally{flock($fp,LOCK_UN);fclose($fp);}
+        }catch(\Throwable $e){/* Telemetry cannot change job outcome. */}
+    }
+    public static function queueReport(int $minutes=15): array {
+        $minutes=max(1,min(self::MINUTES,$minutes));$now=intdiv(time(),60);
+        $sum=['observed_minutes'=>0,'started'=>0,'processed'=>0,'released'=>0,'exception'=>0,'failed'=>0,'timed'=>0,'elapsed_ms'=>0.0,'max_ms'=>null];
+        // Include the current partial minute for recent lifecycle visibility.
+        for($minute=$now-$minutes+1;$minute<=$now;$minute++){
+            $fp=@fopen(storage_path('app/private/pq-performance/queue-'.($minute%self::MINUTES).'.json'),'r');
+            if(!$fp)continue;
+            try{
+                if(!flock($fp,LOCK_SH|LOCK_NB))continue;
+                $row=json_decode(stream_get_contents($fp,4096)?:'',true);
+                if(!is_array($row)||($row['minute']??null)!==$minute)continue;
+                $sum['observed_minutes']++;
+                foreach(['started','processed','released','exception','failed','timed','elapsed_ms'] as $key)$sum[$key]+=$row[$key]??0;
+                if(isset($row['max_ms']))$sum['max_ms']=max($sum['max_ms']??0,$row['max_ms']);
+            }finally{flock($fp,LOCK_UN);fclose($fp);}
+        }
+        $sum['mean_ms']=$sum['timed']?round($sum['elapsed_ms']/$sum['timed'],2):null;
+        if(!$sum['observed_minutes'])foreach(['started','processed','released','exception','failed'] as $key)$sum[$key]=null;
+        unset($sum['elapsed_ms']);return $sum;
+    }
+    /** One query, no payloads; reserved beyond retry_after is eligible for retry, not proof of worker death. */
+    public static function queueBacklog(?int $now=null): ?array {
+        if(config('queue.default')!=='database')return null;
+        $now??=time();$retry=max(1,(int)config('queue.connections.database.retry_after',90));
+        try{
+            $row=\Illuminate\Support\Facades\DB::connection(config('queue.connections.database.connection'))
+                ->table(config('queue.connections.database.table','jobs'))
+                ->selectRaw('COUNT(*) AS total, SUM(CASE WHEN reserved_at IS NULL AND available_at <= ? THEN 1 ELSE 0 END) AS ready',[$now])
+                ->selectRaw('SUM(CASE WHEN reserved_at IS NULL AND available_at > ? THEN 1 ELSE 0 END) AS delayed',[$now])
+                ->selectRaw('SUM(CASE WHEN reserved_at IS NOT NULL THEN 1 ELSE 0 END) AS reserved')
+                ->selectRaw('SUM(CASE WHEN reserved_at IS NOT NULL AND reserved_at <= ? THEN 1 ELSE 0 END) AS retry_due',[$now-$retry])
+                ->selectRaw('MIN(CASE WHEN reserved_at IS NULL AND available_at <= ? THEN available_at END) AS oldest_ready',[$now])
+                ->first();
+            return ['total'=>(int)$row->total,'ready'=>(int)$row->ready,'delayed'=>(int)$row->delayed,'reserved'=>(int)$row->reserved,
+                'retry_due'=>(int)$row->retry_due,'oldest_ready_seconds'=>$row->oldest_ready===null?null:max(0,$now-(int)$row->oldest_ready),'retry_after'=>$retry];
+        }catch(\Throwable $e){return null;}
+    }
     public function record(string $route,int $status,float $ms,?array $sql=null,bool $sampled=false,bool $authenticated=false,?string $version=null,?bool $cacheHit=null): void {
         if(!preg_match('~^api/v1/[A-Za-z0-9_/{}/.-]{1,120}$~D',$route))return;
         if(!$sampled&&random_int(1,self::SAMPLE_EVERY)!==1)return;

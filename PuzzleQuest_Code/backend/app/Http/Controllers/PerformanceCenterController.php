@@ -21,8 +21,7 @@ final class PerformanceCenterController extends Controller {
         $capacity=self::capacity(is_array($baseline)?$baseline:[], $liveRows,$active,self::version(),PerformancePolicy::current(),PerformancePolicy::client()['mode'],time());
         $comparison=!$capacityView&&$minutes<=30?self::compareWindows($metrics->report($minutes,$minutes),$rows):null;
         $versions=[];foreach($rows as $row)foreach($row['versions']??[] as $v=>$n){if(!isset($versions[$v])&&count($versions)>=32)$v='other';$versions[$v]=($versions[$v]??0)+$n;}arsort($versions);
-        $queue=null;$failed=null;
-        try{$queue=DB::table('jobs')->count();}catch(\Throwable $e){}
+        $backlog=PerformanceMetrics::queueBacklog();$queue=$backlog['total']??null;$failed=null;
         try{$failed=DB::table('failed_jobs')->count();}catch(\Throwable $e){}
         return response()->view('admin.performance-center',[
             'rows'=>$rows,'minutes'=>$minutes,'policy'=>PerformancePolicy::current(),
@@ -30,7 +29,7 @@ final class PerformanceCenterController extends Controller {
             'client'=>PerformancePolicy::client(),'autoState'=>config('puzzlequest.performance_auto',[]),'queue'=>$queue,'ar'=>($d['lang']??'ar')==='ar',
             'opcache'=>function_exists('opcache_get_status')?(bool)(@opcache_get_status(false)['opcache_enabled']??false):null,
             'sampleEvery'=>PerformanceMetrics::SAMPLE_EVERY,
-            'failed'=>$failed,'runtime'=>self::runtime(),'scheduled'=>PerformanceMetrics::scheduledReport(),'history'=>$capacityView?[]:$metrics->history($minutes),
+            'failed'=>$failed,'runtime'=>self::runtime(),'scheduled'=>PerformanceMetrics::scheduledReport(),'queueBacklog'=>$backlog,'queueEvents'=>PerformanceMetrics::queueReport($minutes),'history'=>$capacityView?[]:$metrics->history($minutes),
             'resourceSnapshot'=>$capacityView?$settings->get('hosting_resource_snapshot',[]):[],
             'providerSnapshot'=>$capacityView?$settings->get('hosting_provider_snapshot',[]):[],
         ])->header('Cache-Control','private, no-store');
