@@ -25,6 +25,29 @@ final class ReadPerformanceContractTest extends TestCase {
         return $id;
     }
 
+    public function test_scheduled_outcome_telemetry_is_bounded_and_does_not_expose_output(): void {
+        $old=app()->storagePath();$temp=sys_get_temp_dir().'/pq-scheduler-test-'.Str::uuid();
+        app()->useStoragePath($temp);
+        try{
+            $metrics=\App\Services\PerformanceMetrics::class;
+            $this->assertNull($metrics::scheduledReport()['queue_worker']);
+            $metrics::scheduledOutcome('queue_worker','started');
+            $this->assertSame('started',$metrics::scheduledReport()['queue_worker']['status']);
+            $metrics::scheduledOutcome('queue_worker','failure');
+            $this->assertSame('failure',$metrics::scheduledReport()['queue_worker']['status']);
+            $this->assertArrayHasKey('last_failure_at',$metrics::scheduledReport()['queue_worker']);
+            $metrics::scheduledOutcome('queue_worker','started');
+            $metrics::scheduledOutcome('queue_worker','success');
+            $row=$metrics::scheduledReport()['queue_worker'];
+            $this->assertSame('success',$row['status']);
+            $this->assertArrayHasKey('last_success_at',$row);
+            $this->assertArrayHasKey('last_failure_at',$row);
+            $metrics::scheduledOutcome('../unexpected','failure');
+            $this->assertCount(3,$metrics::scheduledReport());
+            $this->assertCount(1,glob($temp.'/app/private/pq-performance/*.json'));
+        }finally{app()->useStoragePath($old);\Illuminate\Support\Facades\File::deleteDirectory($temp);}
+    }
+
     public function test_activity_candidate_is_revalidated_for_privacy_and_name_changes(): void {
         $id=$this->player('Public player');
         app(Wallet::class)->change($id,'daily:read-contract',['coins'=>1]);

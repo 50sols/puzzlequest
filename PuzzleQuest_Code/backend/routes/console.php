@@ -27,6 +27,12 @@ Artisan::command('pq:tick',function(){
     // Backups are never silently pruned by the minute scheduler. Owner review protects recovery dependencies.
     $this->info('Housekeeping completed; Push transport runs through the database queue.');return 0;
 })->purpose('Privacy retention, stale sessions/entitlements and queued notification dispatch');
-Schedule::command('pq:tick')->everyMinute()->withoutOverlapping(10)->evenInMaintenanceMode();
-Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3 --timeout=45')->everyMinute()->withoutOverlapping(10);
-Schedule::command('queue:prune-failed --hours=24')->daily();
+// Observe actual scheduled command outcomes, not merely cron heartbeat.
+$observeSchedule=static function($event,string $task){
+    return $event->before(static fn()=>\App\Services\PerformanceMetrics::scheduledOutcome($task,'started'))
+        ->onSuccess(static fn()=>\App\Services\PerformanceMetrics::scheduledOutcome($task,'success'))
+        ->onFailure(static fn()=>\App\Services\PerformanceMetrics::scheduledOutcome($task,'failure'));
+};
+$observeSchedule(Schedule::command('pq:tick')->everyMinute()->withoutOverlapping(10)->evenInMaintenanceMode(),'housekeeping');
+$observeSchedule(Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3 --timeout=45')->everyMinute()->withoutOverlapping(10),'queue_worker');
+$observeSchedule(Schedule::command('queue:prune-failed --hours=24')->daily(),'failed_job_prune');

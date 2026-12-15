@@ -10,6 +10,48 @@ final class PerformanceMetrics {
     public const BUCKETS=[10,25,50,100,250,500,1000,2500,5000,10000,30000];
     private function directory(): string {return storage_path('app/private/pq-performance');}
     private function slot(int $minute): string {return $this->directory().'/'.($minute%self::MINUTES).'.json';}
+    /** Fixed allowlist; store no command output, arguments, exception text or secrets. */
+    private const SCHEDULE_TASKS=['housekeeping','queue_worker','failed_job_prune'];
+    public static function scheduledOutcome(string $task,string $status): void {
+        if(!in_array($task,self::SCHEDULE_TASKS,true)||!in_array($status,['started','success','failure'],true))return;
+        try{
+            $dir=storage_path('app/private/pq-performance');
+            if(!is_dir($dir)&&!@mkdir($dir,0700,true)&&!is_dir($dir))return;
+            $fp=@fopen($dir.'/schedule-'.$task.'.json','c+');
+            if(!$fp)return;
+            try{
+                if(!flock($fp,LOCK_EX|LOCK_NB))return;
+                $row=json_decode(stream_get_contents($fp,4096)?:'',true);
+                if(!is_array($row))$row=[];
+                $now=time();
+                if($status==='started')$row['started_at']=$now;
+                else{
+                    $row['finished_at']=$now;
+                    $row['duration_seconds']=isset($row['started_at'])&&$row['started_at']<=$now?$now-$row['started_at']:null;
+                    if($status==='success')$row['last_success_at']=$now;
+                    else $row['last_failure_at']=$now;
+                }
+                $row['status']=$status;
+                $data=json_encode($row,JSON_THROW_ON_ERROR);
+                rewind($fp);ftruncate($fp,0);fwrite($fp,$data);fflush($fp);
+            }finally{flock($fp,LOCK_UN);fclose($fp);}
+        }catch(\Throwable $e){/* Diagnostics never interrupt scheduled work. */}
+    }
+    public static function scheduledReport(): array {
+        $result=[];
+        foreach(self::SCHEDULE_TASKS as $task){
+            $result[$task]=null;
+            $fp=@fopen(storage_path('app/private/pq-performance/schedule-'.$task.'.json'),'r');
+            if(!$fp)continue;
+            try{
+                if(!flock($fp,LOCK_SH|LOCK_NB))continue;
+                $row=json_decode(stream_get_contents($fp,4096)?:'',true);
+                if(!is_array($row)||!in_array($row['status']??null,['started','success','failure'],true))continue;
+                $result[$task]=array_intersect_key($row,array_flip(['status','started_at','finished_at','duration_seconds','last_success_at','last_failure_at']));
+            }finally{flock($fp,LOCK_UN);fclose($fp);}
+        }
+        return $result;
+    }
     public function record(string $route,int $status,float $ms,?array $sql=null,bool $sampled=false,bool $authenticated=false,?string $version=null,?bool $cacheHit=null): void {
         if(!preg_match('~^api/v1/[A-Za-z0-9_/{}/.-]{1,120}$~D',$route))return;
         if(!$sampled&&random_int(1,self::SAMPLE_EVERY)!==1)return;

@@ -32,7 +32,7 @@ final class PerformanceCenterController extends Controller {
             'client'=>PerformancePolicy::client(),'autoState'=>config('puzzlequest.performance_auto',[]),'queue'=>$queue,'ar'=>($d['lang']??'ar')==='ar',
             'opcache'=>function_exists('opcache_get_status')?(bool)(@opcache_get_status(false)['opcache_enabled']??false):null,
             'sampleEvery'=>PerformanceMetrics::SAMPLE_EVERY,
-            'failed'=>$failed,'runtime'=>self::runtime(),'history'=>$capacityView?[]:$metrics->history($minutes),
+            'failed'=>$failed,'runtime'=>self::runtime(),'scheduled'=>PerformanceMetrics::scheduledReport(),'history'=>$capacityView?[]:$metrics->history($minutes),
             'resourceSnapshot'=>$capacityView?$settings->get('hosting_resource_snapshot',[]):[],
         ])->header('Cache-Control','private, no-store');
     }
