@@ -9,8 +9,8 @@ Artisan::command('pq:install {--email=} {--name=Owner}',function(){
 })->purpose('Install an explicitly configured database; no default owner credentials');
 Artisan::command('pq:backup',function(){try{$this->line(Json::encode(app(\App\Services\Backups::class)->create()));return 0;}catch(\Throwable $e){$this->error('Backup failed; no successful backup was recorded.');return 1;}});
 Artisan::command('pq:tick',function(){
-    if(app()->isDownForMaintenance())return 0;
     \App\Services\Updates::schedulerHeartbeat();
+    if(app()->isDownForMaintenance()){app(\App\Services\Updates::class)->runQueuedRecovery();return 0;}
     if(app(\App\Services\Updates::class)->runQueued())return 0;
     \App\Jobs\DispatchPushBatch::dispatch();
     try{\App\Services\PerformancePolicy::tick(app(\App\Services\Settings::class),app(\App\Services\PerformanceMetrics::class));}catch(\Throwable $e){/* Never block scheduled housekeeping for optional telemetry. */}
@@ -27,6 +27,6 @@ Artisan::command('pq:tick',function(){
     // Backups are never silently pruned by the minute scheduler. Owner review protects recovery dependencies.
     $this->info('Housekeeping completed; Push transport runs through the database queue.');return 0;
 })->purpose('Privacy retention, stale sessions/entitlements and queued notification dispatch');
-Schedule::command('pq:tick')->everyMinute()->withoutOverlapping(10);
+Schedule::command('pq:tick')->everyMinute()->withoutOverlapping(10)->evenInMaintenanceMode();
 Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3 --timeout=45')->everyMinute()->withoutOverlapping(10);
 Schedule::command('queue:prune-failed --hours=24')->daily();

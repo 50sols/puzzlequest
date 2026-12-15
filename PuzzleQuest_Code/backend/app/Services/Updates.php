@@ -136,16 +136,107 @@ final class Updates {
         $current=$this->maintenanceFingerprint();
         return $current!==null&&is_string($journal['maintenance']??null)&&hash_equals($journal['maintenance'],$current);
     }
+    private function resumePhase(object $row,array $j): bool {
+        $phase=$j['phase']??null;$version=$this->version();
+        return ($j['protocol']??null)===2
+            &&in_array($phase,['backup_complete','files','migrated'],true)
+            &&in_array($row->state,['backing_up','installing','recovery_required'],true)
+            &&is_string($j['backup_path']??null)&&preg_match('~^backups/[0-9]{8}-[0-9]{6}-[a-f0-9-]{36}\.pqb$~D',$j['backup_path'])
+            &&is_string($j['backup_sha256']??null)&&preg_match('/^[a-f0-9]{64}$/D',$j['backup_sha256'])
+            &&($row->backup_path===null||$row->backup_path===$j['backup_path'])
+            &&($version===($j['from']??null)||($phase==='migrated'&&$version===$row->version));
+    }
+    private function validateStaged(object $row,array $j): array {
+        $archive=Storage::disk('local')->path($row->archive_path);$stage=Storage::disk('local')->path('updates/'.$row->id);
+        if(!is_file($archive)||is_link($archive)||!hash_equals($row->sha256,hash_file('sha256',$archive)))throw new \RuntimeException('Release archive changed');
+        $bytes=file_get_contents($stage.'/release.json');$signature=base64_decode(trim(file_get_contents($stage.'/release.sig')),true);
+        $key=base64_decode(app(Settings::class)->get('release_public_key')?:config('puzzlequest.release_public_key')?:'',true);
+        if(!is_string($bytes)||!is_string($key)||strlen($key)!==SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES||!is_string($signature)||strlen($signature)!==SODIUM_CRYPTO_SIGN_BYTES||!sodium_crypto_sign_verify_detached($signature,$bytes,$key))throw new \RuntimeException('Recovery signature rejected');
+        $manifest=Json::read($bytes);
+        if(($manifest['deployment_layout']??null)!=='cpanel_fixed_subdomain_v1'||($manifest['version']??null)!==$row->version||($manifest['from_version']??null)!==($j['from']??null)||version_compare(PHP_VERSION,$manifest['php_min'],'<'))throw new \RuntimeException('Recovery manifest mismatch');
+        foreach($manifest['files']as$file=>$hash){$this->allowed($file);$source=$stage.'/payload/'.$file;if(is_link($source)||!is_file($source)||!hash_equals($hash,hash_file('sha256',$source)))throw new \RuntimeException('Staged payload changed');}
+        return [$manifest,$stage];
+    }
+    private function validateRecoveryBackup(array $j): void {
+        $backup=Storage::disk('local')->path($j['backup_path']);
+        if(is_link($backup)||!is_file($backup)||!hash_equals($j['backup_sha256'],hash_file('sha256',$backup)))throw new \RuntimeException('Recovery backup missing or changed');
+    }
+    private function applyPayload(string $id,array $manifest,string $stage,bool $resume=false): void {
+        foreach($manifest['files']as$file=>$hash){
+            $target=$this->destination($file);
+            // Unique per-release temporary file lets a confirmed resume safely
+            // remove only its own abandoned partial copy.
+            $temp=$target.'.pq-updating-'.$id;
+            if(is_link($temp)||is_dir($temp))throw new \RuntimeException('Unsafe update temporary path');
+            if(is_file($temp)){
+                if(!$resume||!unlink($temp))throw new \RuntimeException('Update temporary path already exists');
+            }
+            // Preserve the previous safety guard against legacy partial writes.
+            if(file_exists($target.'.pq-updating')||is_link($target.'.pq-updating'))throw new \RuntimeException('Legacy partial update requires review');
+            if(is_file($target)&&hash_equals($hash,hash_file('sha256',$target)))continue;
+            $in=fopen($stage.'/payload/'.$file,'rb');if(!$in)throw new \RuntimeException('Cannot read staged payload');
+            $out=fopen($temp,'xb');if(!$out){fclose($in);throw new \RuntimeException('Cannot stage update file');}
+            try{
+                try{if(stream_copy_to_stream($in,$out)===false||!fflush($out))throw new \RuntimeException('Cannot write staged update file');if(function_exists('fsync')&&!fsync($out))throw new \RuntimeException('Cannot sync staged update file');}
+                finally{fclose($in);fclose($out);}
+                if(!hash_equals($hash,hash_file('sha256',$temp))||!rename($temp,$target))throw new \RuntimeException('Cannot safely replace '.$file);
+            }finally{if(is_file($temp)&&!is_link($temp))unlink($temp);}
+            if(function_exists('opcache_invalidate'))opcache_invalidate($target,true);
+        }
+    }
+    private function finishInstall(string $id,array $manifest,array &$journal): void {
+        foreach($manifest['files']as$file=>$hash){$target=$this->destination($file);if(!is_file($target)||!hash_equals($hash,hash_file('sha256',$target)))throw new \RuntimeException('Installed payload verification failed');}
+        if(Artisan::call('optimize:clear')!==0)throw new \RuntimeException('Cache rebuild failed');
+        DB::select('SELECT 1');
+        if($this->version()!==$manifest['version'])$this->recordVersion($manifest['version']);
+        if(DB::table('system_releases')->where('id',$id)->whereIn('state',['installing','recovery_required'])->update(['state'=>'installed','error'=>null,'updated_at'=>now()])!==1)throw new \RuntimeException('Cannot persist installed state');
+        $journal['phase']='complete';$this->checkpoint($id,$journal);
+        if(Artisan::call('up')!==0||app()->isDownForMaintenance())throw new \RuntimeException('Could not exit maintenance');
+        @unlink($this->checkpointPath($id));
+    }
+    /** Process only an explicit, owner-authorized safe resume. No automatic retry. */
+    public function runQueuedRecovery(): bool {
+        if(!app()->runningInConsole()||!app()->isDownForMaintenance())return false;
+        $lock=fopen(storage_path('framework/update-operation.lock'),'c+');
+        if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);return false;}
+        $selected=null;
+        try{
+            $rows=DB::table('system_releases')->whereIn('state',['backing_up','installing','recovery_required'])->orderByDesc('updated_at')->limit(10)->get();
+            foreach($rows as$row){$j=$this->readCheckpoint($row->id);if($j&&($j['resume_requested']??false)===true){if($selected!==null)return false;$selected=[$row,$j];}}
+            if($selected===null)return false;
+            [$row,$j]=$selected;
+            if(count($rows)!==1||!$this->ownsMaintenance($j)||($j['archive_sha256']??null)!==$row->sha256||($j['target']??null)!==$row->version||!$this->resumePhase($row,$j))throw new \RuntimeException('Resume evidence no longer valid');
+            // Consume authorization before doing any work. After a second crash,
+            // the owner must review the newly recorded phase and confirm again.
+            $j['resume_requested']=false;$this->checkpoint($row->id,$j);
+            [$manifest,$stage]=$this->validateStaged($row,$j);$this->validateRecoveryBackup($j);
+            DB::table('system_releases')->where('id',$row->id)->update(['state'=>'installing','backup_path'=>$j['backup_path'],'error'=>null,'updated_at'=>now()]);
+            if($j['phase']!=='migrated'){
+                $j['phase']='files';$this->checkpoint($row->id,$j);
+                $this->applyPayload($row->id,$manifest,$stage,true);
+                $j['phase']='migrating';$this->checkpoint($row->id,$j);
+                if(Artisan::call('migrate',['--force'=>true])!==0)throw new \RuntimeException('Migration interrupted; isolated recovery required');
+                $j['phase']='migrated';$this->checkpoint($row->id,$j);
+            }
+            $this->finishInstall($row->id,$manifest,$j);
+            return true;
+        }catch(\Throwable $e){
+            if($selected!==null){[$row,$j0]=$selected;$j=$this->readCheckpoint($row->id)??$j0;$j['resume_requested']=false;try{$this->checkpoint($row->id,$j);}catch(\Throwable $ignored){}
+                DB::table('system_releases')->where('id',$row->id)->update(['state'=>'recovery_required','error'=>'Resume stopped. Review the recorded phase; never repeat an uncertain migration.','updated_at'=>now()]);}
+            return $selected!==null;
+        }finally{flock($lock,LOCK_UN);fclose($lock);}
+    }
     /** A legacy row without a durable checkpoint is never assumed safe. */
     public function recoveryOptions(): array {
         if(!app()->isDownForMaintenance()||$this->operationBusy()!==false)return [];
-        $rows=DB::table('system_releases')->whereIn('state',['backing_up','failed','installed','recovery_required'])->orderByDesc('updated_at')->limit(10)->get();
+        $rows=DB::table('system_releases')->whereIn('state',['backing_up','installing','failed','installed','recovery_required'])->orderByDesc('updated_at')->limit(10)->get();
         $result=[];
         foreach($rows as $row){
             $j=$this->readCheckpoint($row->id);
             if(!$j||!$this->ownsMaintenance($j)||($j['archive_sha256']??null)!==$row->sha256||($j['target']??null)!==$row->version)continue;
             if(($j['phase']??null)==='pre_apply'&&in_array($row->state,['backing_up','failed','recovery_required'],true)&&$row->backup_path===null&&($j['from']??null)===$this->version())$result[$row->id]='cancel_pre_apply';
             if(($j['phase']??null)==='complete'&&in_array($row->state,['installed','recovery_required'],true)&&$row->backup_path&&$row->version===$this->version())$result[$row->id]='finish';
+            if(self::schedulerReady()&&$this->resumePhase($row,$j)&&!($j['resume_requested']??false))$result[$row->id]='resume';
         }
         // Never guess which operation owns maintenance when checkpoints disagree.
         return count($result)===1?$result:[];
@@ -164,11 +255,17 @@ final class Updates {
             if(!$row||!$j||!$this->ownsMaintenance($j)||($j['archive_sha256']??null)!==$row->sha256||($j['target']??null)!==$row->version)throw new \RuntimeException('No trusted update checkpoint; use isolated recovery');
             if(DB::table('system_releases')->where('id','!=',$id)->whereIn('state',['queued','backing_up','installing','recovery_required'])->exists())throw new \RuntimeException('Another release needs review');
             DB::select('SELECT 1');
+            if($action==='resume'&&self::schedulerReady()&&$this->resumePhase($row,$j)&&!($j['resume_requested']??false)){
+                $j['resume_requested']=true;$this->checkpoint($id,$j);
+                DB::table('system_releases')->where('id',$id)->update(['state'=>'recovery_required','error'=>'Owner confirmed safe phase resume; waiting for scheduler.','updated_at'=>now()]);
+                return ['action'=>'resume','version'=>$this->version(),'queued'=>true];
+            }
             if($action==='cancel_pre_apply'&&($j['phase']??null)==='pre_apply'&&in_array($row->state,['backing_up','failed','recovery_required'],true)&&$row->backup_path===null&&($j['from']??null)===$this->version()){
                 DB::table('system_releases')->where('id',$id)->update(['state'=>'failed','error'=>'Owner cancelled interrupted update before apply. Verify a new package before retrying.','updated_at'=>now()]);
             }elseif($action==='finish'&&($j['phase']??null)==='complete'&&in_array($row->state,['installed','recovery_required'],true)&&$row->backup_path&&$row->version===$this->version()){
                 $archive=Storage::disk('local')->path($row->archive_path);$stage=Storage::disk('local')->path('updates/'.$id);
                 $backup=Storage::disk('local')->path($row->backup_path);
+                if(($j['protocol']??null)===2)$this->validateRecoveryBackup($j);
                 if(!is_file($backup)||is_link($backup)||!is_file($archive)||!hash_equals($row->sha256,hash_file('sha256',$archive)))throw new \RuntimeException('Recovery evidence missing');
                 $bytes=file_get_contents($stage.'/release.json');$signature=base64_decode(trim(file_get_contents($stage.'/release.sig')),true);$key=base64_decode(app(Settings::class)->get('release_public_key')?:config('puzzlequest.release_public_key')?:'',true);
                 if(!is_string($bytes)||!is_string($key)||strlen($key)!==SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES||!is_string($signature)||strlen($signature)!==SODIUM_CRYPTO_SIGN_BYTES||!sodium_crypto_sign_verify_detached($signature,$bytes,$key))throw new \RuntimeException('Recovery signature rejected');
@@ -193,18 +290,22 @@ final class Updates {
         $lock=fopen(storage_path('framework/update-operation.lock'),'c+');if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);throw new \RuntimeException('Another system operation is running');}$maintenance=false;$backup=null;$applyStarted=false;$claimed=false;
         try{$r=DB::table('system_releases')->where('id',$id)->first();if(!$r||$r->state!==($queued?'queued':'verified'))throw new \RuntimeException('Release not verified');if($queued&&!app()->runningInConsole())throw new \RuntimeException('Queued apply requires scheduler');if(app()->isDownForMaintenance())throw new \RuntimeException('Recovery or maintenance is active');if(!$queued&&DB::table('system_releases')->whereIn('state',['queued','backing_up','installing','recovery_required'])->exists())throw new \RuntimeException('Another update is pending or requires recovery');$archive=Storage::disk('local')->path($r->archive_path);if(!hash_equals($r->sha256,hash_file('sha256',$archive)))throw new \RuntimeException('Verified ZIP changed');
             $stage=Storage::disk('local')->path('updates/'.$id);$bytes=file_get_contents($stage.'/release.json');$signature=base64_decode(trim(file_get_contents($stage.'/release.sig')),true);$public=base64_decode(app(Settings::class)->get('release_public_key')?:config('puzzlequest.release_public_key')?:'',true);if(!is_string($bytes)||!is_string($public)||strlen($public)!==SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES||!is_string($signature)||strlen($signature)!==SODIUM_CRYPTO_SIGN_BYTES||!sodium_crypto_sign_verify_detached($signature,$bytes,$public))throw new \RuntimeException('Staged signature rejected');$manifest=Json::read($bytes);if(($manifest['deployment_layout']??null)!=='cpanel_fixed_subdomain_v1')throw new \RuntimeException('Unsupported deployment layout for cPanel subdomain');if($manifest['from_version']!==$this->version())throw new \RuntimeException('Installed version changed after verification');foreach($manifest['files']as$file=>$hash)if(!hash_equals($hash,hash_file('sha256',$stage.'/payload/'.$file)))throw new \RuntimeException('Staged payload changed');
-            $journal=['from'=>$manifest['from_version'],'target'=>$manifest['version'],'archive_sha256'=>$r->sha256,'phase'=>'pre_apply'];
+            $journal=['protocol'=>2,'from'=>$manifest['from_version'],'target'=>$manifest['version'],'archive_sha256'=>$r->sha256,'phase'=>'pre_apply','resume_requested'=>false];
             $this->checkpoint($id,$journal);
             DB::table('system_releases')->where('id',$id)->update(['state'=>'backing_up','error'=>null,'updated_at'=>now()]);$claimed=true;
             if(Artisan::call('down',['--retry'=>60])!==0)throw new \RuntimeException('Cannot activate maintenance');
             $maintenance=true;$journal['maintenance']=$this->maintenanceFingerprint();$this->checkpoint($id,$journal);$backup=$this->backups->createForUpdate();
-            // Commit the recovery checkpoint before touching any installed file.
+            // Commit the authenticated backup reference before touching files.
+            $journal['backup_path']=$backup['path'];$journal['backup_sha256']=$backup['sha256'];$journal['phase']='backup_complete';$this->checkpoint($id,$journal);
             if(DB::table('system_releases')->where('id',$id)->where('state','backing_up')->update(['state'=>'installing','backup_path'=>$backup['path'],'updated_at'=>now()])!==1)throw new \RuntimeException('Cannot persist apply checkpoint');
-            $journal['phase']='apply';$this->checkpoint($id,$journal);$applyStarted=true;
-            foreach($manifest['files']as$file=>$hash){$this->allowed($file);$target=$this->destination($file);$temp=$target.'.pq-updating';if(is_link($temp)||is_file($temp)||!copy($stage.'/payload/'.$file,$temp)||!hash_equals($hash,hash_file('sha256',$temp))||!rename($temp,$target)){if(is_file($temp))unlink($temp);throw new \RuntimeException('Cannot safely replace '.$file);}if(function_exists('opcache_invalidate'))opcache_invalidate($target,true);}
+            $journal['phase']='files';$this->checkpoint($id,$journal);$applyStarted=true;
+            $this->applyPayload($id,$manifest,$stage);
+            // An uncertain migration is intentionally not restartable.
+            $journal['phase']='migrating';$this->checkpoint($id,$journal);
             if(Artisan::call('migrate',['--force'=>true])!==0)throw new \RuntimeException('Migration failed; restore database from the recorded backup, do not guess a down migration');
-            if(Artisan::call('optimize:clear')!==0)throw new \RuntimeException('Cache rebuild failed');DB::select('SELECT 1');
-            $this->recordVersion($manifest['version']);if(DB::table('system_releases')->where('id',$id)->where('state','installing')->update(['state'=>'installed','error'=>null,'updated_at'=>now()])!==1)throw new \RuntimeException('Cannot persist installed state');$journal['phase']='complete';$this->checkpoint($id,$journal);if(Artisan::call('up')!==0)throw new \RuntimeException('Could not exit maintenance');$maintenance=false;@unlink($this->checkpointPath($id));return ['installed'=>true,'version'=>$manifest['version'],'backup'=>$backup];
+            $journal['phase']='migrated';$this->checkpoint($id,$journal);
+            $this->finishInstall($id,$manifest,$journal);$maintenance=false;
+            return ['installed'=>true,'version'=>$manifest['version'],'backup'=>$backup];
         }catch(\Throwable $e){
             // Only the process that entered maintenance may undo its own pre-apply
             // failure. An interrupted process or any attempted apply stays fail-closed.

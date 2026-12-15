@@ -244,13 +244,13 @@ final class AdminController extends Controller {
     public function updateStatus(Request $r){$this->allow($r,11);$updates=app(Updates::class);$records=DB::table('system_releases')->orderByDesc('created_at')->limit(10)->get(['id','version','state','backup_path','updated_at','error']);return response()->view('admin.update-status',['records'=>$records,'version'=>$updates->version(),'busy'=>$updates->operationBusy(),'scheduler'=>Updates::schedulerReady(),'maintenance'=>app()->isDownForMaintenance(),'recovery_options'=>$updates->recoveryOptions()])->header('Cache-Control','private, no-store');}
     public function recoverUpdate(Request $r){
         $this->allow($r,11,true);$admin=$r->attributes->get('admin');
-        $d=$r->validate(['id'=>'required|uuid','action'=>'required|in:cancel_pre_apply,finish','password'=>'required|string|max:256','confirm'=>'required|accepted']);
+        $d=$r->validate(['id'=>'required|uuid','action'=>'required|in:cancel_pre_apply,finish,resume','password'=>'required|string|max:256','confirm'=>'required|accepted']);
         if(!Hash::check($d['password'],$admin->password))return redirect('/admin/system-update-status')->withErrors(['recovery'=>'كلمة المرور غير صحيحة']);
         try{
             $this->settings->audit($admin->id,'update.recovery_requested',$d['id'],['action'=>$d['action']]);
             $result=app(Updates::class)->recoverInterrupted($d['id'],$d['action']);
             $this->settings->audit($admin->id,'update.recovery_completed',$d['id'],$result);
-            return redirect('/admin/system-update-status')->with('success','تم إنهاء مرحلة الاسترجاع بأمان.');
+            return redirect('/admin/system-update-status')->with('success',($result['queued']??false)?'تم تأكيد الاستئناف؛ ينتظر المجدول.':'تم إنهاء مرحلة الاسترجاع بأمان.');
         }catch(\Throwable $e){return redirect('/admin/system-update-status')->withErrors(['recovery'=>'لم يتم إنهاء الاسترجاع؛ راجع الحالة. لا تعِد تطبيق التحديث.']);}
     }
     public function downloadBackup(Request $r,string $name){abort_unless($r->attributes->get('admin')->role==='owner',403);abort_unless(preg_match('/^[A-Za-z0-9-]+\.pqb$/D',$name)&&Storage::disk('local')->exists('backups/'.$name),404);return Storage::disk('local')->download('backups/'.$name);}
