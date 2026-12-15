@@ -228,9 +228,11 @@ final class FriendsArena {
         },3);
         return $this->detail($u,$id);
     }
-    public function createChallenge(object $u,int $other,string $level,string $mode): array {
+    public function createChallenge(object $u,int $other,?string $level,string $mode): array {
         $this->enabled();$uid=$this->requirePlayer($u);
         if(!$this->friendship($uid,$other))Json::fail('friendship_required',403);
+        $rev=null;
+        if($mode!=='general'){
         $stage=DB::table('levels')->join('worlds','levels.world_id','=','worlds.id')
             ->where('levels.id',$level)->where('levels.published',true)->where('worlds.published',true)
             ->select('levels.*')->first();
@@ -238,6 +240,7 @@ final class FriendsArena {
         $rev=DB::table('content_revisions')->where('id',$stage->active_revision_id)
             ->where('level_id',$level)->whereNotNull('published_at')->first();
         if(!$rev)Json::fail('stage_revision_unavailable',409);
+        }else{$level=null;}
         $pending=DB::table('friend_challenges')->where('creator_id',$uid)
             ->whereIn('state',['pending','accepted'])->where('expires_at','>',now())->count();
         if($pending>=15)Json::fail('too_many_open_challenges',429);
@@ -248,9 +251,11 @@ final class FriendsArena {
         if($existing)Json::fail('challenge_already_open',409);
         $id=(string)Str::uuid();
         DB::transaction(function()use($id,$uid,$other,$level,$rev,$mode){
+            DB::table('users')->whereIn('id',[$uid,$other])->orderBy('id')->lockForUpdate()->get();
+            if(DB::table('friend_challenges')->where(fn($q)=>$q->where(fn($p)=>$p->where('creator_id',$uid)->where('opponent_id',$other))->orWhere(fn($p)=>$p->where('creator_id',$other)->where('opponent_id',$uid))))->whereIn('state',['pending','accepted'])->where('expires_at','>',now())->exists())Json::fail('challenge_already_open',409);
             DB::table('friend_challenges')->insert([
                 'id'=>$id,'creator_id'=>$uid,'opponent_id'=>$other,
-                'level_id'=>$level,'revision_id'=>$rev->id,'mode'=>$mode,
+                'level_id'=>$level,'revision_id'=>$rev?->id,'mode'=>$mode,
                 'state'=>'pending','expires_at'=>$mode==='live'?now()->addMinute():now()->addDay(),
                 'created_at'=>now(),'updated_at'=>now()]);
             foreach([$uid,$other] as $player)DB::table('friend_challenge_runs')->insert([
@@ -278,11 +283,49 @@ final class FriendsArena {
         }
         return $count;
     }
+    /** Same best-per-stage score as the weekly leaderboard, but restricted
+     * to server-verified online normal attempts started and finished inside
+     * this accepted match window. Replays never accumulate extra score. */
+    private function generalScore(object $row,int $uid): array {
+        $best=DB::table('attempts')->where('user_id',$uid)->where('state','completed')
+            ->where('rank_verified',true)->where('offline',false)
+            ->where('created_at','>=',$row->accepted_at)->where('completed_at','>=',$row->accepted_at)
+            ->where('completed_at','<=',$row->expires_at)
+            ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('friend_challenge_runs')->whereColumn('friend_challenge_runs.attempt_id','attempts.id'))
+            ->get(['level_id','score','rating','elapsed_ms','completed_at'])
+            ->groupBy('level_id')->map(fn($attempts)=>$attempts->sort(fn($a,$b)=>($b->score<=>$a->score)?:($b->rating<=>$a->rating)?:($a->elapsed_ms<=>$b->elapsed_ms)?:strcmp($a->completed_at,$b->completed_at))->first());
+        return ['score'=>(int)$best->sum('score'),'rating'=>(int)$best->sum('rating'),
+            'elapsed_ms'=>(int)$best->sum('elapsed_ms'),'stages'=>$best->count()];
+    }
+    private function settleGeneral(string $id): object {
+        return DB::transaction(function()use($id){
+            $row=DB::table('friend_challenges')->where('id',$id)->lockForUpdate()->first();
+            if($row->mode!=='general'||$row->state!=='accepted'||now()->lt($row->expires_at))return $row;
+            $a=$this->generalScore($row,(int)$row->creator_id);
+            $b=$this->generalScore($row,(int)$row->opponent_id);
+            // Existing score/rating/elapsed ordering, no additional rewards.
+            $cmp=($a['score']<=>$b['score'])?:($a['rating']<=>$b['rating'])?:($b['elapsed_ms']<=>$a['elapsed_ms']);
+            $winner=$cmp===0?null:($cmp>0?$row->creator_id:$row->opponent_id);
+            foreach([$row->creator_id=>$a,$row->opponent_id=>$b] as $uid=>$result){
+                DB::table('friend_challenge_runs')->where('challenge_id',$id)->where('user_id',$uid)
+                    ->update(['state'=>'completed','score'=>$result['score'],'rating'=>min(255,$result['rating']),
+                        'elapsed_ms'=>$result['elapsed_ms'],'finished_at'=>now(),'updated_at'=>now()]);
+            }
+            DB::table('friend_challenges')->where('id',$id)->update([
+                'state'=>'completed','winner_id'=>$winner,'finish_reason'=>'score','finished_at'=>now(),'updated_at'=>now()]);
+            return DB::table('friend_challenges')->where('id',$id)->first();
+        },3);
+    }
+    public function expireGeneralChallenges(): void {
+        foreach(DB::table('friend_challenges')->where('mode','general')->where('state','accepted')
+            ->where('expires_at','<=',now())->orderBy('expires_at')->limit(100)->pluck('id') as $id)$this->settleGeneral($id);
+    }
     public function challenge(int $uid,string $id,bool $lock=false): object {
         $q=DB::table('friend_challenges')->where('id',$id)
             ->where(fn($q)=>$q->where('creator_id',$uid)->orWhere('opponent_id',$uid));
         $row=$lock?$q->lockForUpdate()->first():$q->first();
         if(!$row)Json::fail('challenge_not_found',404);
+        if($row->mode==='general'&&$row->state==='accepted'&&now()->gte($row->expires_at))return $this->settleGeneral($id);
         if($row->expires_at && now()->gte($row->expires_at) &&
             in_array($row->state,['pending','accepted'],true)){
             // If exactly one competitor completed the verified puzzle before
@@ -334,10 +377,12 @@ final class FriendsArena {
         foreach($runs as $run){
             $attempt=$run->attempt_id?DB::table('attempts')->where('id',$run->attempt_id)
                 ->first(['placed']):null;
+            $general=$row->mode==='general'&&$row->state==='accepted'?$this->generalScore($row,(int)$run->user_id):null;
             $players[]=[
             'player'=>$this->summary((int)$run->user_id),
-            'state'=>$run->state,'score'=>$run->score,
-            'elapsed_ms'=>$run->elapsed_ms,'rating'=>$run->rating,
+            'state'=>$run->state,'score'=>$general['score']??$run->score,
+            'elapsed_ms'=>$general['elapsed_ms']??$run->elapsed_ms,'rating'=>$general['rating']??$run->rating,
+            'stages_completed'=>$general['stages']??null,
             'finished_at'=>$run->finished_at,
             'pieces_placed'=>$attempt?count(Json::read($attempt->placed)):0,
             'pieces_total'=>$totalPieces,
@@ -420,6 +465,7 @@ final class FriendsArena {
         return DB::transaction(function()use($u,$uid,$id){
             $row=$this->challenge($uid,$id,true);
             if($row->state!=='accepted')Json::fail('challenge_not_ready',409);
+            if($row->mode==='general')Json::fail('general_challenge_uses_normal_gameplay',409);
             if(!$this->friendship((int)$row->creator_id,(int)$row->opponent_id))
                 Json::fail('friendship_required',403);
             $current=DB::table('levels')->where('id',$row->level_id)->value('active_revision_id');
