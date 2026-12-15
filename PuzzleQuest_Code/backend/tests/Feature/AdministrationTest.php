@@ -183,11 +183,18 @@ final class AdministrationTest extends TestCase {
             $this->withSession(['admin_id'=>$owner])->get('/admin/system-update-status')->assertOk()->assertSee('migrating')->assertSee($digest)->assertSee($name);
             $this->post($route,array_replace($payload,['password'=>'incorrect']))->assertRedirect('/admin/system-update-status')->assertSessionHasErrors('recovery');
             $this->post('/admin/system-update-backup/'.Str::uuid(),$payload)->assertRedirect('/admin/system-update-status')->assertSessionHasErrors('recovery');
-            $this->post($route,$payload)->assertOk()->assertDownload($name);
+            // Check the service independently so that a validation failure is
+            // not obscured by the controller's safe redirect.
+            $this->assertSame(['path'=>$relative,'sha256'=>$digest],$updates->recoveryBackup($id));
+            $this->post($route,$payload)->assertOk()->assertDownload($name)->assertHeader('Content-Type','application/octet-stream');
+            $this->assertDatabaseHas('audits',['admin_id'=>$owner,'action'=>'update.recovery_backup_download','subject'=>$id]);
             $lock=fopen(storage_path('framework/update-operation.lock'),'c+');
             $this->assertTrue(flock($lock,LOCK_EX|LOCK_NB));
             try{$this->post($route,$payload)->assertRedirect('/admin/system-update-status')->assertSessionHasErrors('recovery');}
             finally{flock($lock,LOCK_UN);fclose($lock);}
+            // Preserve the production password throttle: use the next minute
+            // for the sixth attempt, rather than disabling it in this test.
+            $this->travel(61)->seconds();
             file_put_contents($disk->path($relative),'changed');
             $this->post($route,$payload)->assertRedirect('/admin/system-update-status')->assertSessionHasErrors('recovery');
             $this->assertSame([], $updates->recoveryOptions());

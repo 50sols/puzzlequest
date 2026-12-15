@@ -247,11 +247,26 @@ final class AdminController extends Controller {
         $this->allow($r,11,true);$admin=$r->attributes->get('admin');
         $d=$r->validate(['password'=>'required|string|max:256','confirm'=>'required|accepted']);
         if(!Hash::check($d['password'],$admin->password))return redirect('/admin/system-update-status')->withErrors(['recovery'=>'كلمة المرور غير صحيحة']);
+        $stage='verify';
         try{
             $backup=app(Updates::class)->recoveryBackup($id);
+            // Local encrypted archive, not user-supplied MIME or a remote disk.
+            // BinaryFileResponse avoids a second MIME probe on opaque PQB bytes.
+            $stage='response';
+            $path=Storage::disk('local')->path($backup['path']);
+            $response=response()->download($path,basename($backup['path']),[
+                'Content-Type'=>'application/octet-stream',
+                'Cache-Control'=>'private, no-store',
+            ]);
+            $stage='audit';
             $this->settings->audit($admin->id,'update.recovery_backup_download',$id,['sha256'=>$backup['sha256']]);
-            return Storage::disk('local')->download($backup['path'],basename($backup['path']),['Cache-Control'=>'private, no-store']);
-        }catch(\Throwable $e){return redirect('/admin/system-update-status')->withErrors(['recovery'=>'تعذر التحقق من النسخة المرتبطة بالتحديث. لا تستخدم نسخة غير موثقة.']);}
+            return $response;
+        }catch(\Throwable $e){
+            // Log only the fixed operation stage and exception class, not the
+            // private filesystem path, password, archive or exception message.
+            \Illuminate\Support\Facades\Log::warning('pq.recovery.backup_download_refused',['stage'=>$stage,'exception'=>get_class($e)]);
+            return redirect('/admin/system-update-status')->withErrors(['recovery'=>'تعذر تنزيل النسخة الموثقة ('.$stage.'). لا تستخدم نسخة غير موثقة.']);
+        }
     }
     public function recoverUpdate(Request $r){
         $this->allow($r,11,true);$admin=$r->attributes->get('admin');
