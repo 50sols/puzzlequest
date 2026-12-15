@@ -6,6 +6,14 @@ import '../core/models.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 
+/// A generation race is recoverable: the next room snapshot supplies the
+/// current generation. Actual loss of consent/authorization must close audio.
+bool isTerminalVoiceError(ApiException error) {
+  if(error.status==401||error.status==403)return true;
+  if(error.status!=409)return false;
+  return !const {'voice_peer_not_ready','voice_signal_already_sent'}.contains(error.message);
+}
+
 /// Optional, private two-player audio. Microphone access is requested only by
 /// the Join tap, starts muted, and is released on background/exit.
 class ArenaVoicePanel extends StatefulWidget {
@@ -45,7 +53,8 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
     _connected=false;
     if(pc!=null){
       pc.onIceCandidate=null;pc.onConnectionState=null;
-      try{await pc.close();await pc.dispose();}catch(_){}
+      try{await pc.close();}catch(_){}
+      try{await pc.dispose();}catch(_){}
     }
   }
   Future<void> _leave({bool inform=true,bool repaint=true}) async {
@@ -61,10 +70,9 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
     final stream=_local;_local=null;
     // Release the actual microphone immediately, even when the API is down.
     if(stream!=null){
-      for(final track in stream.getTracks()){
-        track.enabled=false;
-        try{await track.stop();}catch(_){}
-      }
+      final tracks=stream.getTracks();
+      for(final track in tracks){try{track.enabled=false;}catch(_){}}
+      for(final track in tracks){try{await track.stop();}catch(_){}}
       try{await stream.dispose();}catch(_){}
     }
     await _closePeer();
@@ -165,14 +173,20 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
   }
   Future<void> _openPeer(Map<String,dynamic> state,int generation) async {
     final stream=_local;if(stream==null)return;
+    final epoch=_epoch,bearer=_voiceBearer;
     final pc=await createPeerConnection({
       'iceServers':arr(state['ice_servers']).map(obj).toList(),
       'sdpSemantics':'unified-plan',
     });
-    if(!_joined||generation!=_generation){await pc.close();await pc.dispose();return;}
+    if(!_stillCurrent(epoch,bearer)||!s.foreground||!_joined||generation!=_generation){
+      try{await pc.close();}catch(_){}
+      try{await pc.dispose();}catch(_){}
+      return;
+    }
     _pc=pc;_connectingSince=DateTime.now();
+    bool current()=>_stillCurrent(epoch,bearer)&&s.foreground&&_joined&&_pc==pc&&generation==_generation;
     pc.onConnectionState=(value){
-      if(!mounted||_pc!=pc)return;
+      if(!current())return;
       setState((){
         _connected=value==RTCPeerConnectionState.RTCPeerConnectionStateConnected;
         _failed=value==RTCPeerConnectionState.RTCPeerConnectionStateFailed||value==RTCPeerConnectionState.RTCPeerConnectionStateDisconnected;
@@ -182,16 +196,19 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
     pc.onIceCandidate=(candidate){
       final c=candidate.candidate;
       if(c==null||c.isEmpty||candidate.sdpMLineIndex==null)return;
-      if(_pc!=pc||generation!=_generation||_outgoingIce.length>=80)return;
+      if(!current()||_outgoingIce.length>=80)return;
       _outgoingIce.add({'candidate':c,'sdpMid':candidate.sdpMid??'','sdpMLineIndex':candidate.sdpMLineIndex!});
       unawaited(_flushIce());
     };
     for(final track in stream.getAudioTracks()){
+      if(!current())return;
       await pc.addTrack(track,stream);
     }
-    if(state['initiator']==true){
+    if(current()&&state['initiator']==true){
       final offer=await pc.createOffer({'offerToReceiveAudio':true,'offerToReceiveVideo':false});
+      if(!current())return;
       await pc.setLocalDescription(offer);
+      if(!current())return;
       await _send('offer',{'sdp':offer.sdp??''},generation);
     }
   }
@@ -256,10 +273,13 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       await _restartIfNeeded();
     }catch(error){
       if(!_stillCurrent(epoch,bearer)||!_joined)return;
-      if(error is ApiException&&const {401,403,409}.contains(error.status)){
+      if(error is ApiException&&isTerminalVoiceError(error)){
         _failed=true;_failureReason='closed';
         await _leave(inform:false);return;
       }
+      // A stale signaling generation is not a loss of user consent. Let
+      // the next poll adopt the new generation rather than leaving the room.
+      if(error is ApiException&&error.status==409&&error.message=='voice_peer_not_ready')return;
       if(mounted)setState((){_failed=true;_failureReason='signaling';});
       try{await _restartIfNeeded();}catch(_){}
     }finally{_polling=false;}
