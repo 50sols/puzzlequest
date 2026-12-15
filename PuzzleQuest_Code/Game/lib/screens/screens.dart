@@ -568,7 +568,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     case 31:return _tutorial();case 32:return _village();case 33:return _daily();
     case 34:return _achievements();case 35:return _inbox();case 36:return _support();
     case 37:return _connection();case 38:return _adUnavailable();case 39:return _systemStates();
-    case 40:return _consent();case 41:return PlayerWalletScreen(session:s);
+    case 40:return _consent();case 41:return PlayerWalletScreen(session:s,
+      onOpenPicture:_openCompletedPicture);
     case 42:return FriendsArenaScreen(
       session:s,initialFriendCode:widget.extra['friend_code']?.toString(),
       onPlay:(challengeId,levelId,mode)=>unawaited(_openArenaAttempt(challengeId,levelId,mode)),
@@ -2321,7 +2322,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           ])PQCard(child:PQTrophyBadge(title:entry[1],criterion:entry[0],
               earned:arr(data['achievements']).contains(entry[0]))),
         ]))
-      else
+      else ...[
+        Padding(padding:const EdgeInsets.symmetric(horizontal:16,vertical:4),
+          child:Text(s.tr('افتح أي صورة مكتسبة واختر تعيين خلفية للشاشة الرئيسية أو شاشة القفل أو كليهما.',
+            'Open any collected picture and choose a wallpaper for Home, Lock screen or both.'),
+            textAlign:TextAlign.center,style:Theme.of(context).textTheme.bodySmall)),
         Expanded(child:PageView.builder(
           key:const ValueKey('collection-world-carousel'),
           controller:_collectionWorldPages,
@@ -2388,19 +2393,25 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             );
           },
         )),
+      ],
     ]);
   });
 
+  bool _wallpaperBusy=false;
   Future<void> _setCompletedWallpaper(LevelSpec level,String target) async {
-    if(!Platform.isAndroid)return;
+    if(!Platform.isAndroid||_wallpaperBusy||s.reauthenticationRequired)return;
+    _wallpaperBusy=true;
+    final token=s.api.token;
     try {
       final store=ContentStore();
       late final Uint8List bytes;
       try { bytes=await store.master(level); }
       finally { store.dispose(); }
       if(bytes.length>20*1024*1024)throw const FormatException('Wallpaper is too large');
-      await const MethodChannel('puzzlequest/wallpaper').invokeMethod<bool>(
+      if(!mounted||token!=s.api.token||s.reauthenticationRequired)return;
+      final applied=await const MethodChannel('puzzlequest/wallpaper').invokeMethod<bool>(
         'setWallpaper',{'png':bytes,'target':target});
+      if(applied!=true)throw StateError('Wallpaper not applied');
       if(!mounted)return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content:Text(s.tr('تم تعيين الخلفية','Wallpaper updated'))));
@@ -2408,7 +2419,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       if(!mounted)return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content:Text(s.tr('تعذر تعيين الخلفية','Could not set wallpaper'))));
-    }
+    } finally { _wallpaperBusy=false; }
   }
 
   Future<void> _shareCompletedWallpaper(LevelSpec level) async {
@@ -2434,7 +2445,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   Future<void> _openCompletedPicture(LevelSpec level) async {
     await showDialog<void>(context:context,builder:(ctx)=>Dialog(
       backgroundColor:PQColors.surface,
-      child:Padding(padding:const EdgeInsets.all(16),child:Column(
+      child:SingleChildScrollView(child:Padding(padding:const EdgeInsets.all(16),child:Column(
         mainAxisSize:MainAxisSize.min,children:[
           Text(s.tr('صورة المرحلة ${level.code}','Level ${level.code} picture'),
             style:Theme.of(ctx).textTheme.titleMedium),
@@ -2447,21 +2458,25 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             Navigator.pop(ctx);
             unawaited(_shareCompletedWallpaper(level));
           },icon:const Icon(Icons.wallpaper),
-            label:Text(s.tr('حفظ أو تعيين كخلفية','Save or set as wallpaper'))),
+            label:Text(s.tr('مشاركة أو حفظ الصورة','Share or save picture'))),
           if(Platform.isAndroid) ...[
             const SizedBox(height:8),
+            Text(s.tr('تعيين كخلفية للهاتف','Set as phone wallpaper'),
+              style:Theme.of(ctx).textTheme.titleSmall),
+            Text(s.tr('اختر الشاشة التي تريد تغيير خلفيتها.','Choose which screen to change.'),
+              textAlign:TextAlign.center),
             Wrap(spacing:8,runSpacing:8,alignment:WrapAlignment.center,children:[
               for(final target in ['home','lock','both'])
                 OutlinedButton(onPressed:(){
                   Navigator.pop(ctx);
                   unawaited(_setCompletedWallpaper(level,target));
                 },child:Text(target=='home'?s.tr('الرئيسية','Home'):
-                  target=='lock'?s.tr('القفل','Lock'):s.tr('الاثنتان','Both'))),
+                  target=='lock'?s.tr('شاشة القفل','Lock screen'):s.tr('كلاهما','Both'))),
             ]),
           ],
           TextButton(onPressed:()=>Navigator.pop(ctx),
             child:Text(s.tr('إغلاق','Close'))),
-        ])),
+        ]))),
       ));
   }
 
