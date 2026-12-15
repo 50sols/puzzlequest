@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'content.dart';
 import 'models.dart';
 
@@ -21,6 +22,33 @@ class WorldContentDownloads extends ChangeNotifier {
   final Map<String,WorldDownloadState> _states={};
   final Map<String,Future<void>> _jobs={};
   bool _disposed=false;
+  String? _owner;
+  int _ownerGeneration=0;
+  String _stamp(List<LevelSpec> levels){
+    final ids=levels.map((l)=>'${l.id}:${l.revision}').toList()..sort();
+    return ids.join('|');
+  }
+  String _packKey(String owner,String world)=>'pq.offline_pack.$owner.$world';
+  Future<void> restore(String? owner,List<LevelSpec> catalog) async {
+    if(_owner!=owner){_owner=owner;_ownerGeneration++;_states.clear();_warmedCatalogKey=null;}
+    if(_disposed||owner==null)return;
+    final generation=_ownerGeneration;
+    final prefs=await SharedPreferences.getInstance();
+    if(_disposed||generation!=_ownerGeneration)return;
+    var changed=false;
+    final worlds=catalog.where((l)=>l.published).map((l)=>l.worldId).toSet();
+    for(final world in worlds){
+      if(_jobs.containsKey(world))continue;
+      final levels=catalog.where((l)=>l.published&&l.worldId==world).toList();
+      final stored=prefs.getString(_packKey(owner,world));
+      final finished=stored==_stamp(levels);
+      final old=_states[world];
+      if(finished&&old?.finished!=true){_states[world]=const WorldDownloadState(done:1,total:1,finished:true);changed=true;}
+      if(!finished&&old?.finished==true){_states.remove(world);changed=true;}
+    }
+    if(changed&&!_disposed)notifyListeners();
+  }
+  void clearOwner(){_owner=null;_ownerGeneration++;_states.clear();_warmedCatalogKey=null;}
   String? _warmedCatalogKey;
 
   /// Sequentially warm every published remote stage, including masters and
@@ -77,12 +105,15 @@ class WorldContentDownloads extends ChangeNotifier {
   }
 
   Future<void> _download(String id,List<LevelSpec> levels) async {
+    final generation=_ownerGeneration;
+    final owner=_owner;
     final total=levels.fold<int>(0,(sum,l)=>
       sum+(l.downloadable?l.pieceCount*2+1:1));
     var done=0;
     _update(id,WorldDownloadState(total:total,running:true));
     try {
       for(final level in levels){
+        if(_disposed||generation!=_ownerGeneration)return;
         if(!level.downloadable) {
           // Bundled puzzles ship within the APK and are already offline.
           done++;
@@ -98,6 +129,7 @@ class WorldContentDownloads extends ChangeNotifier {
         done++;
         _update(id,WorldDownloadState(done:done,total:total,running:true));
         for(final piece in manifest.pieces){
+          if(_disposed||generation!=_ownerGeneration)return;
           await _store.bytes(level,piece.imagePath);
           done++;
           _update(id,WorldDownloadState(done:done,total:total,running:true));
@@ -106,10 +138,15 @@ class WorldContentDownloads extends ChangeNotifier {
           _update(id,WorldDownloadState(done:done,total:total,running:true));
         }
       }
+      if(_disposed||generation!=_ownerGeneration)return;
+      if(owner!=null&&id!='__all__'){
+        await (await SharedPreferences.getInstance()).setString(_packKey(owner,id),_stamp(levels));
+      }
+      if(_disposed||generation!=_ownerGeneration)return;
       _update(id,WorldDownloadState(done:total,total:total,finished:true));
     }catch(_){
       // Preserve the verified partial cache for next retry. No false 100%.
-      _update(id,WorldDownloadState(done:done,total:total,
+      if(generation==_ownerGeneration)_update(id,WorldDownloadState(done:done,total:total,
         error:'download_failed'));
     }
   }
