@@ -87,10 +87,10 @@ void main(){
       onTimeout:()=>throw StateError('startAll first run timed out; requests=$requests, state=${prefetch.stateFor('__all__').done}/${prefetch.stateFor('__all__').total}'));
     expect(prefetch.stateFor('__all__').finished,isTrue);
     expect(prefetch.stateFor('__all__').percent,100);
-    expect(requests,4);
+    expect(requests,2,reason:'identical verified SHA-256 assets are downloaded once across stages');
     await prefetch.startAll(stages).timeout(const Duration(seconds:8),
       onTimeout:()=>throw StateError('startAll same catalog retry timed out'));
-    expect(requests,4);
+    expect(requests,2,reason:'identical verified SHA-256 assets are downloaded once across stages');
     // Process recreation uses the same immutable verified files.
     final another=WorldContentDownloads(store:ContentStore(cacheRoot:dir,
       client:MockClient((req)async{
@@ -101,7 +101,7 @@ void main(){
     addTearDown(another.dispose);
     await another.startAll(stages).timeout(const Duration(seconds:8),
       onTimeout:()=>throw StateError('startAll after fresh session timed out; requests=$requests'));
-    expect(requests,4);
+    expect(requests,2,reason:'identical verified SHA-256 assets are downloaded once across stages');
     expect(stages.last.unlocked,isFalse);
   });
 

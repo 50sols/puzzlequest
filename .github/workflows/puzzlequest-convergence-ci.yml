@@ -80,6 +80,13 @@ jobs:
           php -l database/migrations/2026_12_14_000003_synchronized_live_arena.php
           php -l app/Http/Controllers/CatalogVisibilityController.php
           php -l database/migrations/2026_12_15_000001_general_challenges.php
+          php -l app/Services/PerformancePolicy.php
+          php -l app/Services/PerformanceMetrics.php
+          php -l app/Http/Controllers/PerformanceCenterController.php
+          php -l app/Http/Middleware/PlayerAuth.php
+          php -l app/Services/Rewards.php
+          php -l app/Services/Settings.php
+          php -l app/Providers/AppServiceProvider.php
           php -l routes/api.php
           php -l routes/web.php
           php artisan test
@@ -101,7 +108,10 @@ jobs:
           assert installed['guzzlehttp/psr7']=='3.6.1'
           policy=json.loads(Path('composer.json').read_text())['config']['policy']['advisories']['ignore-id']
           assert set(policy)=={'PKSA-4hy6-m98j-dz9f','PKSA-8qx3-n5y5-vvnd'}
-          assert set(spec['files'])==set(["app/Http/Controllers/CatalogVisibilityController.php","app/Http/Controllers/FriendsArenaController.php","app/Http/Controllers/GameController.php","app/Http/Middleware/SecurityHeaders.php","app/Services/ArenaVoice.php","app/Services/FriendsArena.php","app/Services/Game.php","config/puzzlequest.php","database/migrations/2026_12_15_000001_general_challenges.php","resources/views/admin/catalog-visibility.blade.php","resources/views/admin/module.blade.php","routes/console.php","routes/web.php"])
+          expected=["app/Http/Controllers/CatalogVisibilityController.php","app/Http/Controllers/FriendsArenaController.php","app/Http/Controllers/GameController.php","app/Http/Controllers/PerformanceCenterController.php","app/Http/Middleware/PlayerAuth.php","app/Http/Middleware/SecurityHeaders.php","app/Providers/AppServiceProvider.php","app/Services/Ads.php","app/Services/ArenaVoice.php","app/Services/FriendsArena.php","app/Services/Game.php","app/Services/PerformanceMetrics.php","app/Services/PerformancePolicy.php","app/Services/Rewards.php","app/Services/Settings.php","config/puzzlequest.php","database/migrations/2026_12_15_000001_general_challenges.php","resources/views/admin/catalog-visibility.blade.php","resources/views/admin/module.blade.php","resources/views/admin/performance-center.blade.php","routes/api.php","routes/console.php","routes/web.php"]
+          assert len(spec['files'])==len(set(spec['files']))
+          assert set(spec['files'])==set(expected)
+          assert all(Path(f).is_file() and not Path(f).is_symlink() and '..' not in Path(f).parts for f in spec['files'])
           assert spec['migrations']==["2026_12_15_000001_general_challenges"]
           assert not any(f.startswith(('storage/','.env')) for f in spec['files'])
           assert Path('VERSION').read_text().strip()=='1.0.37'
@@ -130,7 +140,7 @@ jobs:
                   m=json.loads(payload)
                   assert m['from_version']=='1.0.36' and m['version']=='1.0.37'
                   assert m['git_sha']==env['GITHUB_SHA']
-                  assert len(m['files'])==13 and m['migrations']==spec_migrations
+                  assert m['migrations']==spec_migrations
                   assert m['dependencies']['composer']=='unchanged'
                   assert set(m['files'])==set(json.loads(pathlib.Path('release/update-files.json').read_text())['files'])
                   for f,digest in m['files'].items():

@@ -173,7 +173,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     _recentPublicAttempt=now;
     _recentPublicLoading=true;
     try{
-      final data=await s.api.get('activity/recent');
+      final data=await s.api.get('activity/recent',background:true);
       if(mounted)setState((){_recentPublicEvent=obj(data['event']);_recentPublicVerified=DateTime.now();});
     }catch(_){/* Keep the last verified public event briefly, not an empty row. */}
     finally{_recentPublicLoading=false;}
@@ -195,7 +195,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       if(!mounted||s.api.token!=bearer||!s.foreground||!(ModalRoute.of(context)?.isCurrent??true))return;
       final paths=List<String>.of(_queries.keys);
       final fresh=await Future.wait(paths.map((path)async{
-        try{return MapEntry(path,await s.fetch(path,path));}catch(_){return MapEntry<String,Map<String,dynamic>?>(path,null);}
+        try{return MapEntry(path,await s.fetch(path,path,background:true));}catch(_){return MapEntry<String,Map<String,dynamic>?>(path,null);}
       }));
       if(mounted&&s.api.token==bearer&&(ModalRoute.of(context)?.isCurrent??true))setState((){
         for(final entry in fresh){if(entry.value!=null&&_queries.containsKey(entry.key))_queries[entry.key]=Future.value(entry.value!);}

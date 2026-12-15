@@ -12,12 +12,12 @@ void main(){
           onPressed:()=>taps++,child:const Text('Play')))),
       ));
       await tester.pumpWidget(page(true));
-      expect(find.byType(CircularProgressIndicator),findsOneWidget);
+      expect(find.byType(LinearProgressIndicator),findsOneWidget);
       expect(find.text('Opening stages...'),findsOneWidget);
       await tester.tap(find.text('Play'),warnIfMissed:false);
       expect(taps,0);
       await tester.pumpWidget(page(false));
-      expect(find.byType(CircularProgressIndicator),findsNothing);
+      expect(find.byType(LinearProgressIndicator),findsNothing);
       await tester.tap(find.text('Play'));
       expect(taps,1);
     });

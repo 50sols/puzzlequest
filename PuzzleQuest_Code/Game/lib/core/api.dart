@@ -54,7 +54,7 @@ class ApiClient {
     'missions','activity/recent','collections','village','shop','catalog','me','status',
   };
 
-  Future<Map<String,dynamic>> get(String path) {
+  Future<Map<String,dynamic>> get(String path, {bool background=false}) {
     final key = url(path).toString();
     final generation = _sessionGeneration;
     final existing = _reads[key];
@@ -86,7 +86,7 @@ class ApiClient {
     },onError:(Object error){
       if(generation == _sessionGeneration && error is ApiException &&
           (error.status == 429 || (_optionalReads.contains(path) &&
-           const {0,502,503,504}.contains(error.status)))){
+           (const {502,503,504}.contains(error.status)||(background&&error.status==0))))){
         if(_readBackoff.length >= 256){
           _readBackoff.remove(_readBackoff.keys.first);
         }

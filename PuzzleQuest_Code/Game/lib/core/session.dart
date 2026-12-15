@@ -62,7 +62,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       serverReachable=result['service']=='PuzzleQuest';
       if(serverReachable==true)_applyPerformancePolicy(result['performance']);
     } catch (_) { serverReachable=false; }
-    finally { _statusChecking=false; if(before!=serverReachable)notifyListeners(); }
+    finally { _statusChecking=false; if(!_disposed&&before!=serverReachable)notifyListeners(); }
   }
 
   bool reduceMotion = false, soundEnabled = true, hapticsEnabled = true;
@@ -283,7 +283,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   /// Single-flight reconnect. Re-reads all server-owned mission/reward data,
   /// then notifies existing routes to replace old FutureBuilder snapshots.
   Future<bool> recoverOnline() async {
-    if(_recovering || !authenticated || !_foreground || reauthenticationRequired)return false;
+    if(_disposed || _recovering || !authenticated || !_foreground || reauthenticationRequired)return false;
     final bearer=api.token!;
     _recovering=true;
     try{
@@ -308,15 +308,17 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
           // The specific screen reports a server error; other screens can recover.
         }catch(_){}
       }
-      if(api.token!=bearer)return false;
+      if(_disposed||api.token!=bearer)return false;
       if(!offline){
         await _flushPendingAvatar();
         unawaited(syncStoredNotificationChoice());
       }
+      if(_disposed||api.token!=bearer)return false;
       recoveryEpoch++;
       notifyListeners();
       return !offline;
     }on ApiException catch(error){
+      if(_disposed||api.token!=bearer)return false;
       if(error.status==0)offline=true;
       if(error.status==401 || error.status==403)reauthenticationRequired=true;
       status=error.message;
@@ -327,19 +329,20 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   }
   bool isStale(String key) => _staleResponses.contains(key);
   Future<void>? _connectionProbe;
-  void reportTransportError(Object error){
-    if(error is! ApiException||!const {0,502,503,504}.contains(error.status)||!authenticated||offline)return;
-    if(_connectionProbe!=null)return;
+  Future<void> reportTransportError(Object error) async {
+    if(_disposed||error is! ApiException||!const {0,502,503,504}.contains(error.status)||!authenticated||offline)return;
+    if(_connectionProbe!=null){await _connectionProbe;return;}
     final bearer=api.token;
     _connectionProbe=()async{
       try{await api.get('me');}
       on ApiException catch(e){
-        if(api.token!=bearer)return;
+        if(_disposed||api.token!=bearer)return;
         if(const {0,502,503,504}.contains(e.status)){offline=true;_useBundledLevels();}
         else if(e.status==401||e.status==403){reauthenticationRequired=true;notifyListeners();}
       }catch(_){}
       finally{_connectionProbe=null;}
     }();
+    await _connectionProbe;
   }
 
 
@@ -689,25 +692,31 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     for (final level in levels) { if (level.id == id) return level; }
     return null;
   }
-  Future<Map<String,dynamic>> fetch(String key,String endpoint) async {
+  Future<Map<String,dynamic>> fetch(String key,String endpoint,{bool background=false}) async {
     const safeCache={'missions','collections','village','shop','rewards/daily','leaderboard/weekly'};
     // A previous network outage must not prevent the next real GET.
     // In particular, missions and daily rewards need to recover after reconnect.
     final bearer=api.token;
     try {
-      final data=await api.get(endpoint);
+      final data=await api.get(endpoint,background:background);
       if(api.token!=bearer)throw const ApiException(401,'Session changed');
       final changed=jsonEncode(_cache[key])!=jsonEncode(data);
       if(safeCache.contains(key)&&changed){
         _cache[key]=data;
         await _secure.write(key:'puzzlequest.cache.$key',value:jsonEncode(data));
       }
+      if(_disposed||api.token!=bearer)throw const ApiException(401,'Session changed');
+      final wasOffline=offline;
+      // An authenticated success proves this API is reachable again; retain
+      // catalog recovery as a separate concern.
+      if(offline){offline=false;status=null;}
       final wasStale=_staleResponses.remove(key);
-      if(changed||wasStale)notifyListeners();
+      if(changed||wasStale||wasOffline)notifyListeners();
       return data;
     }on ApiException catch(e){
       if(api.token!=bearer)throw const ApiException(401,'Session changed');
-      reportTransportError(e);
+      await reportTransportError(e);
+      if(_disposed||api.token!=bearer)throw const ApiException(401,'Session changed');
       // Never reuse private cached data after authentication or authorization
       // failures. Restrict stale fallback to transport / temporary server faults.
       final temporarilyUnavailable = e.status==0 ||
@@ -844,8 +853,9 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     return pushRegistrationState=='registered';
   }
+  bool _disposed=false;
   @override
-  void dispose() { _statusTimer?.cancel(); _recoveryTimer?.cancel(); _friendsPresenceTimer?.cancel();
+  void dispose() { _disposed=true; _statusTimer?.cancel(); _recoveryTimer?.cancel(); _friendsPresenceTimer?.cancel();
     if(_watchingRecovery)WidgetsBinding.instance.removeObserver(this);
     _pushService?.dispose();worldDownloads.dispose();_artworkPrefetch.dispose();api.dispose();super.dispose();}
 }
