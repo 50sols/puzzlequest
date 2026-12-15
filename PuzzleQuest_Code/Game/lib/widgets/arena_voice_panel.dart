@@ -23,6 +23,11 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
   bool _busy=false,_polling=false,_connected=false,_remoteDescription=false;
   bool _closing=false,_failed=false;
   int _generation=-1,_cursor=0,_epoch=0;
+  int _reconnects=0;
+  DateTime? _connectingSince;
+  DateTime? _lastRestart;
+  final List<Map<String,dynamic>> _outgoingIce=[];
+  bool _sendingIce=false;
   PuzzleSession get s=>widget.session;
   String get _endpoint=>'social/challenges/${widget.challengeId}/voice';
   @override void initState(){
@@ -31,7 +36,7 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
   }
   Future<void> _closePeer() async {
     final pc=_pc;_pc=null;
-    _pendingIce.clear();_remoteDescription=false;
+    _pendingIce.clear();_outgoingIce.clear();_remoteDescription=false;
     _connected=false;
     if(pc!=null){
       pc.onIceCandidate=null;pc.onConnectionState=null;
@@ -64,7 +69,7 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
   }
   Future<void> _join() async {
     if(_busy||_joined||_closing||s.offline)return;
-    setState((){_busy=true;_failed=false;});
+    setState((){_busy=true;_failed=false;_reconnects=0;_lastRestart=null;});
     final epoch=++_epoch;
     try{
       // No camera capture and no microphone request before this explicit tap.
@@ -105,6 +110,28 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       'after':_cursor,
     });
   }
+  Future<void> _flushIce() async {
+    if(_sendingIce||!_joined||_closing)return;
+    _sendingIce=true;
+    final gen=_generation;
+    try{
+      while(_outgoingIce.isNotEmpty&&_joined&&!_closing&&gen==_generation){
+        final item=_outgoingIce.first;
+        await _send('ice',item,gen);
+        if(gen!=_generation||_outgoingIce.isEmpty||!identical(_outgoingIce.first,item))break;
+        _outgoingIce.removeAt(0);
+      }
+    }catch(_){/* Keep the candidate until the next poll/restart. */}
+    finally{_sendingIce=false;}
+  }
+  Future<void> _restartIfNeeded() async {
+    if(!_joined||!_peerJoined||_closing||_connected||_generation<0||_reconnects>=3)return;
+    final now=DateTime.now();
+    if(!_failed&&(_connectingSince==null||now.difference(_connectingSince!)<const Duration(seconds:12)))return;
+    if(_lastRestart!=null&&now.difference(_lastRestart!)<Duration(seconds:4*(1<<_reconnects)))return;
+    _lastRestart=now;_reconnects++;
+    await s.api.post(_endpoint,{'action':'restart','generation':_generation});
+  }
   Future<void> _openPeer(Map<String,dynamic> state,int generation) async {
     final stream=_local;if(stream==null)return;
     final pc=await createPeerConnection({
@@ -112,21 +139,21 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       'sdpSemantics':'unified-plan',
     });
     if(!_joined||generation!=_generation){await pc.close();await pc.dispose();return;}
-    _pc=pc;
+    _pc=pc;_connectingSince=DateTime.now();
     pc.onConnectionState=(value){
       if(!mounted||_pc!=pc)return;
       setState((){
         _connected=value==RTCPeerConnectionState.RTCPeerConnectionStateConnected;
-        _failed=value==RTCPeerConnectionState.RTCPeerConnectionStateFailed;
+        _failed=value==RTCPeerConnectionState.RTCPeerConnectionStateFailed||value==RTCPeerConnectionState.RTCPeerConnectionStateDisconnected;
+        if(_connected){_reconnects=0;_connectingSince=null;}
       });
     };
     pc.onIceCandidate=(candidate){
       final c=candidate.candidate;
       if(c==null||c.isEmpty||candidate.sdpMLineIndex==null)return;
-      unawaited(_send('ice',{
-        'candidate':c,'sdpMid':candidate.sdpMid??'',
-        'sdpMLineIndex':candidate.sdpMLineIndex!,
-      },generation).catchError((Object _){if(mounted&&_joined)setState(()=>_failed=true);}));
+      if(_pc!=pc||generation!=_generation||_outgoingIce.length>=80)return;
+      _outgoingIce.add({'candidate':c,'sdpMid':candidate.sdpMid??'','sdpMLineIndex':candidate.sdpMLineIndex!});
+      unawaited(_flushIce());
     };
     for(final track in stream.getAudioTracks()){
       await pc.addTrack(track,stream);
@@ -185,8 +212,11 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
         }
         _cursor=number(signal['id']);
       }
+      unawaited(_flushIce());
+      await _restartIfNeeded();
     }catch(_){
       if(mounted&&_joined)setState(()=>_failed=true);
+      try{await _restartIfNeeded();}catch(_){}
     }finally{_polling=false;}
   }
   Future<void> _toggleMute() async {
