@@ -69,7 +69,7 @@ elseif($action==='prepare'){
 }elseif($action==='fail_upgrade'){
     $updates=app(\App\Services\Updates::class);
     $verified=$updates->verify($argv[3]);
-    $obstruction=$base.'/routes/web.php.pq-updating';
+    $obstruction=$base.'/resources/views/admin/performance-center.blade.php.pq-updating';
     file_put_contents($obstruction,'test obstruction');
     $failed=false;
     try{$updates->install($verified['id']);}catch(\RuntimeException $e){$failed=true;}

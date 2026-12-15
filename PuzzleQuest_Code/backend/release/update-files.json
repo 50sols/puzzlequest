@@ -1,40 +1,30 @@
 {
-  "from_version": "1.0.36",
-  "version": "1.0.37",
+  "from_version": "1.0.37",
+  "version": "1.0.38",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
   "files": [
-    "app/Http/Controllers/CatalogVisibilityController.php",
-    "app/Http/Controllers/FriendsArenaController.php",
+    "app/Http/Controllers/AdminController.php",
     "app/Http/Controllers/GameController.php",
     "app/Http/Controllers/PerformanceCenterController.php",
     "app/Http/Middleware/PlayerAuth.php",
     "app/Http/Middleware/SecurityHeaders.php",
     "app/Providers/AppServiceProvider.php",
-    "app/Services/Ads.php",
-    "app/Services/ArenaVoice.php",
-    "app/Services/FriendsArena.php",
+    "app/Services/Backups.php",
     "app/Services/Game.php",
+    "app/Services/Identity.php",
     "app/Services/PerformanceMetrics.php",
-    "app/Services/PerformancePolicy.php",
     "app/Services/Rewards.php",
-    "app/Services/Settings.php",
+    "app/Services/Updates.php",
     "config/puzzlequest.php",
-    "database/migrations/2026_12_15_000001_general_challenges.php",
-    "resources/views/admin/catalog-visibility.blade.php",
     "resources/views/admin/module.blade.php",
-    "resources/views/admin/performance-center.blade.php",
-    "routes/api.php",
-    "routes/console.php",
-    "routes/web.php"
+    "resources/views/admin/performance-center.blade.php"
   ],
-  "notes": "Stability and performance: bounded live setup, general challenge, pinned puzzle content, catalog visibility and device recovery. Preserve live player data. Existing unstarted live lobbies are cancelled neutrally on upgrade.",
+  "notes": "Production incident follow-up: bounded mission read cache, privacy-revalidated activity candidate, sampled client versions/cache metrics, streamed backup and update state.",
   "supported_from_versions": [
-    "1.0.36"
+    "1.0.37"
   ],
-  "migrations": [
-    "2026_12_15_000001_general_challenges"
-  ],
+  "migrations": [],
   "include_production_vendor": false
 }

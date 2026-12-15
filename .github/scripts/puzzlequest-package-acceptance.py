@@ -60,7 +60,7 @@ require $_SERVER['DOCUMENT_ROOT'].'/index.php';
         raise
 def restore_failure(root, base_setup, update, public):
     failed=root/'failed'
-    proc,log,get=install(failed,base_setup,'pq_failed',18083,'1.0.36')
+    proc,log,get=install(failed,base_setup,'pq_failed',18083,'1.0.37')
     try:
         before=call_probe(failed,'prepare',public)
         app=failed/'puzzlequest_app'
@@ -69,7 +69,7 @@ def restore_failure(root, base_setup, update, public):
         result=call_probe(failed,'fail_upgrade',update,backup)
         check(result['recovery_required'] and result['maintenance'],'Failed upgrade did not remain in recovery state')
         check(sha(app/'.env')==before_env,'Failed upgrade changed environment')
-        check((app/'VERSION').read_text().strip()=='1.0.36','Failed update advanced version')
+        check((app/'VERSION').read_text().strip()=='1.0.37','Failed update advanced version')
         recovered=root/'recovered'
         recovered.mkdir()
         with zipfile.ZipFile(base_setup) as z:z.extractall(recovered)
@@ -78,7 +78,7 @@ def restore_failure(root, base_setup, update, public):
         with zipfile.ZipFile(backup) as z:
             check(z.testzip() is None,'Recovery archive damaged')
             metadata=json.loads(z.read('backup.json'))
-            check(metadata['version']=='1.0.36','Wrong backup version')
+            check(metadata['version']=='1.0.37','Wrong backup version')
             for entry in z.infolist():
                 if not entry.filename.startswith('files/') or entry.is_dir():continue
                 rel=pathlib.PurePosixPath(entry.filename.removeprefix('files/'))
@@ -96,7 +96,7 @@ def restore_failure(root, base_setup, update, public):
         for relative in ['storage/installed.lock','storage/app/private/ci-upload-marker.txt']:
             target=recovered_app/relative;target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(app/relative,target)
-        (recovered_app/'VERSION').write_text('1.0.36\n')
+        (recovered_app/'VERSION').write_text('1.0.37\n')
         call_probe(recovered,'restore_db',backup)
         after=call_probe(recovered,'inspect',before['player_id'])
         check(after['profile']==before['profile'],'Recovered player/wallet/progress mismatch')
@@ -112,13 +112,13 @@ def main():
     with tempfile.TemporaryDirectory(prefix='pq-package-ci-') as tmp:
         root=pathlib.Path(tmp)
         fresh=root/'fresh'
-        proc,log,get=install(fresh,setup,'pq_fresh',18081,'1.0.37')
+        proc,log,get=install(fresh,setup,'pq_fresh',18081,'1.0.38')
         try:
             info=call_probe(fresh,'inspect')
             check(info['owner']==1 and info['worlds']>0 and info['levels']>0,'Missing initial seed/owner')
         finally: proc.terminate();proc.wait(timeout=10);log.close()
         old=root/'upgrade'
-        proc,log,get=install(old,base_setup,'pq_upgrade',18082,'1.0.36')
+        proc,log,get=install(old,base_setup,'pq_upgrade',18082,'1.0.37')
         try:
             before=call_probe(old,'prepare',public)
             env=sha(old/'puzzlequest_app/.env')
@@ -133,17 +133,17 @@ def main():
                     dest.writestr(name,data)
                 check(modified,'No payload to tamper')
             check(call_probe(old,'reject',corrupt)['rejected'],'Tampered payload accepted')
-            check((old/'puzzlequest_app/VERSION').read_text().strip()=='1.0.36','Rejection changed version')
+            check((old/'puzzlequest_app/VERSION').read_text().strip()=='1.0.37','Rejection changed version')
             result=call_probe(old,'upgrade',update)
-            check(result['installed'] and result['version']=='1.0.37' and result['backup_verified'],'Actual updater failed')
+            check(result['installed'] and result['version']=='1.0.38' and result['backup_verified'],'Actual updater failed')
             after=call_probe(old,'inspect',before['player_id'])
             check(before['profile']==after['profile'],'Player/wallet/progress changed')
             check(before['settings']==after['settings'],'Settings changed')
             check(sha(old/'puzzlequest_app/.env')==env,'Environment changed')
             check((old/'puzzlequest_app/storage/app/private/ci-upload-marker.txt').read_text()=='preserve me','Private upload changed')
-            check(json.loads(get('/api/v1/status'))['version']=='1.0.37','Upgraded API unavailable')
+            check(json.loads(get('/api/v1/status'))['version']=='1.0.38','Upgraded API unavailable')
             check(b'PuzzleQuest' in get('/admin/login'),'Upgraded admin unavailable')
         finally: proc.terminate();proc.wait(timeout=10);log.close()
         restore_failure(root,base_setup,update,public)
-    print('PASS: exact setup HTTP install, lock, seed, signed update via installed 1.0.36 updater, tamper rejection, authenticated backup readability, preserved data and web health. No production deployment.')
+    print('PASS: exact setup HTTP install, lock, seed, signed update via installed 1.0.37 updater, tamper rejection, authenticated backup readability, preserved data and web health. No production deployment.')
 if __name__=='__main__':main()
