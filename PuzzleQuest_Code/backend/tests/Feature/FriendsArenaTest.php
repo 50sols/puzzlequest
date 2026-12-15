@@ -303,4 +303,16 @@ final class FriendsArenaTest extends TestCase {
             ->assertJsonCount(0,'signals');
         $this->assertDatabaseCount('friend_challenge_voice_signals',0);
     }
+
+    public function test_unverified_start_abort_is_neutral_inside_bounded_window(): void {
+        [$a,$b,$id]=$this->livePair();
+        foreach([$a,$b] as $p)$this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($p))->assertOk();
+        $this->postJson("/api/v1/social/challenges/$id/ready",[],$this->h($a))->assertOk();
+        $epoch=$this->postJson("/api/v1/social/challenges/$id/ready",[],$this->h($b))->assertOk()->json('start_at_ms');
+        foreach([$a,$b] as $p)$this->postJson("/api/v1/social/challenges/$id/ready",['ack_start_at_ms'=>$epoch],$this->h($p))->assertOk();
+        $this->travelTo(\Carbon\CarbonImmutable::createFromTimestampMs($epoch,'UTC')->addSecond());
+        $this->postJson("/api/v1/social/challenges/$id/forfeit",['setup_abort'=>true],$this->h($a))
+            ->assertOk()->assertJsonPath('state','cancelled')->assertJsonPath('finish_reason','start_unverified')->assertJsonPath('winner_id',null);
+        $this->assertDatabaseCount('ledger',2);
+    }
 }

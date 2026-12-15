@@ -383,22 +383,30 @@ class RewardedAdsService {
   static bool _backgroundChecking=false;
   static final Set<String> _backgroundConfirmed={};
   static String? _backgroundBearer;
+  static int _backgroundCursor=0;
+  static bool _balanceRefreshPending=false;
 
   /// Session-wide, passive recovery continues even after leaving the result
   /// screen; no ad can be re-shown and no client-side grant is possible.
   static Future<void> reconcilePendingInBackground(PuzzleSession session) async {
     if(_backgroundChecking || !session.foreground || !session.authenticated || session.offline)return;
     final bearer=session.api.token;
-    if(_backgroundBearer!=bearer){_backgroundBearer=bearer;_backgroundConfirmed.clear();}
+    if(_backgroundBearer!=bearer){_backgroundBearer=bearer;_backgroundConfirmed.clear();_backgroundCursor=0;_balanceRefreshPending=false;}
     final playerId=session.player['id'];
     if(playerId==null)return;
     _backgroundChecking=true;
     try{
       final prefs=await SharedPreferences.getInstance();
       final prefix='pq.rewarded.pending.$playerId.';
-      final keys=prefs.getKeys().where((k)=>k.startsWith(prefix)).take(12);
-      var newlyGranted=false;
-      for(final key in keys){
+      final keys=prefs.getKeys().where((k){
+        if(!k.startsWith(prefix))return false;
+        final id=prefs.getString(k);
+        return id!=null&&id.isNotEmpty&&!_backgroundConfirmed.contains('$playerId:$id');
+      }).toList()..sort();
+      final start=keys.isEmpty?0:_backgroundCursor%keys.length;
+      final batch=List.generate(keys.length.clamp(0,12).toInt(),(i)=>keys[(start+i)%keys.length]);
+      _backgroundCursor=start+batch.length;
+      for(final key in batch){
         if(!session.foreground||session.api.token!=bearer)return;
         final requestId=prefs.getString(key);
         if(requestId==null||requestId.isEmpty)continue;
@@ -410,7 +418,7 @@ class RewardedAdsService {
           final outcome=RewardGrantResult.fromServer(requestId,response);
           if(outcome['confirmed']==true){
             if(_backgroundConfirmed.length>=256)_backgroundConfirmed.remove(_backgroundConfirmed.first);
-            if(_backgroundConfirmed.add('$playerId:$requestId'))newlyGranted=true;
+            if(_backgroundConfirmed.add('$playerId:$requestId'))_balanceRefreshPending=true;
             // Keep the proof until the original screen consumes it, especially
             // for full-image entitlements awaiting activation.
           }else if(outcome['ad_not_completed']==true){
@@ -418,9 +426,10 @@ class RewardedAdsService {
           }
         }catch(_){/* Intermittent network failure is not a denied reward. */}
       }
-      if(newlyGranted&&session.api.token==bearer&&session.foreground){
-        try{await session.refreshPlayer().timeout(const Duration(seconds:6));}
-        catch(_){/* A later session refresh retries. */}
+      if(_balanceRefreshPending&&session.api.token==bearer&&session.foreground){
+        try{await session.refreshPlayer(background:true).timeout(const Duration(seconds:6));
+          if(session.api.token==bearer)_balanceRefreshPending=false;
+        }catch(_){/* Keep pending until a later authenticated refresh succeeds. */}
       }
     }finally{_backgroundChecking=false;}
   }

@@ -92,11 +92,12 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     final epoch=widget.session.arenaNotificationEpoch;
     if(epoch==_seenArenaPushEpoch)return;
     _seenArenaPushEpoch=epoch;
-    if(_inForeground)unawaited(_pollChallengeInvitations());
+    if(_inForeground)unawaited(_pollChallengeInvitations(priority:true));
   }
 
   Future<void> _openLiveChallenge(Map<String,dynamic> match) async {
     final session=widget.session;
+    final bearer=session.api.token;
     final id='${match['id']??''}',levelId='${match['level_id']??''}';
     if(id.isEmpty||levelId.isEmpty||_openingLiveId!=null||
        _openedLiveChallenges.contains(id)||session.activeGameplayChallenge!=null)return;
@@ -107,11 +108,11 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
       if(session.level(levelId)==null||!session.level(levelId)!.downloadable){
         await session.refreshCatalog();
       }
-      if(!mounted||!_inForeground||session.level(levelId)==null||session.offline)return;
+      if(!mounted||!_inForeground||session.api.token!=bearer||session.level(levelId)==null||session.offline)return;
       final nav=_navigator.currentState;
       if(nav==null)return;
       final replacing=session.gameplayMounted;
-      if(!await session.prepareForLiveChallenge()||!mounted||!_inForeground)return;
+      if(!await session.prepareForLiveChallenge()||!mounted||!_inForeground||session.api.token!=bearer)return;
       _openedLiveChallenges.add(id);
       final route=MaterialPageRoute<void>(builder:(_)=>ScreenPage(
         session:session,id:6,extra:{
@@ -129,7 +130,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     }finally{_openingLiveId=null;}
   }
 
-  Future<void> _pollChallengeInvitations() async {
+  Future<void> _pollChallengeInvitations({bool priority=false}) async {
     final session=widget.session;
     if(_arenaPolling||_showingChallengeRequest||_updateRequired||
        !session.ready||!_startupComplete||!session.authenticated||
@@ -137,13 +138,14 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
        session.activeGameplayChallenge!=null||_navigator.currentContext==null)return;
     _arenaPolling=true;
     try{
+      final bearer=session.api.token;
       final uid=number(session.player['id']);
       if(uid!=_arenaPlayerId){
         _arenaPlayerId=uid;
         _handledChallengeRequests.clear();_openedLiveChallenges.clear();
       }
-      final result=await session.api.get('social/live',background:true);
-      if(!mounted||!_inForeground||uid!=number(session.player['id']))return;
+      final result=await session.api.get('social/live',background:!priority);
+      if(!mounted||!_inForeground||session.api.token!=bearer||uid!=number(session.player['id']))return;
       final feed=arr(result['challenges']).map(obj).toList();
       final activeIds=feed.map((entry)=>'${entry['id']}').toSet();
       _handledChallengeRequests.retainAll(activeIds);
@@ -189,9 +191,10 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
         );});
       expiryTimer?.cancel();
       if(choice==null){_handledChallengeRequests.remove(id);return;}
-      if(mounted&&uid==number(session.player['id'])){
+      if(mounted&&session.api.token==bearer&&uid==number(session.player['id'])){
         try{
           final accepted=await session.api.post('social/challenges/$id/${choice?'accept':'decline'}');
+          if(!mounted||session.api.token!=bearer)return;
           if(choice&&accepted['mode']=='live'&&accepted['state']=='accepted'){
             await _openLiveChallenge(accepted);
           }else if(choice&&mounted){
@@ -296,7 +299,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     final scheduler=widget.session.scheduler;
     scheduler.register(this,'invitations',seconds:()=>5,
       enabled:()=>_inForeground&&!_arenaPolling&&widget.session.authenticated&&!widget.session.offline,
-      run:_pollChallengeInvitations);
+      run:()=>_pollChallengeInvitations());
     scheduler.register(this,'update-policy',seconds:()=>15,
       enabled:(){
         final interval=_updatePolicyFailed?Duration(seconds:(15*(1<<(_policyFailures-1).clamp(0,4).toInt())).clamp(15,240).toInt()):const Duration(minutes:10);

@@ -36,6 +36,16 @@ class PushService {
   DateTime? _registeredAt;
   String? _configBearer;
   Future<bool>? _configTask;
+  Future<void>? _disableTask;
+  String? _consentedBearer;
+  final Set<String> _seenMessages={};
+  bool _acceptMessage(RemoteMessage event){
+    if(_disposed||_consentedBearer==null||session.api.token!=_consentedBearer)return false;
+    final id=event.messageId;
+    if(id==null||id.isEmpty)return true;
+    if(_seenMessages.length>=128)_seenMessages.remove(_seenMessages.first);
+    return _seenMessages.add(id);
+  }
   bool _current(int epoch,String? bearer)=>!_disposed&&epoch==_consentEpoch&&bearer!=null&&session.api.token==bearer;
   String registrationState = 'not_requested';
 
@@ -61,8 +71,12 @@ class PushService {
   Future<bool> configure({required bool userConsent}) {
     if(!userConsent)return disable().then((_)=>false);
     if(_disposed)return Future.value(false);
+    final disabling=_disableTask;
+    if(disabling!=null)return disabling.then((_)=>configure(userConsent:true));
     final bearer=session.api.token;
     if(_configTask!=null&&_configBearer==bearer)return _configTask!;
+    if(_consentedBearer!=bearer)_seenMessages.clear();
+    _consentedBearer=null;
     final epoch=++_consentEpoch;_configBearer=bearer;
     late final Future<bool> task;
     task=_configure(epoch,bearer).whenComplete((){if(identical(_configTask,task))_configTask=null;});
@@ -91,17 +105,19 @@ class PushService {
           alert:true,badge:true,sound:true);
       }
       if(!_current(epoch,bearer))return false;
+      _consentedBearer=bearer;
       // Listen once while this consented session is active; never emit a
       // second local alert on iOS (where the system presents it directly).
       _openedSubscription ??= FirebaseMessaging.onMessageOpenedApp.listen((event){
-        if(event.data['screen']=='friends_arena')session.noteArenaNotification();
+        if(_acceptMessage(event)&&event.data['screen']=='friends_arena')session.noteArenaNotification();
       });
       if(!_initialMessageRead){
         _initialMessageRead=true;
         final initial=await messaging.getInitialMessage();
-        if(initial?.data['screen']=='friends_arena')session.noteArenaNotification();
+        if(initial!=null&&_current(epoch,bearer)&&_acceptMessage(initial)&&initial.data['screen']=='friends_arena')session.noteArenaNotification();
       }
       _foregroundSubscription ??= FirebaseMessaging.onMessage.listen((event){
+        if(!_acceptMessage(event))return;
         if(event.data['screen']=='friends_arena'){
           session.noteArenaNotification();
           return; // Foreground invite is handled once by the app-wide dialog.
@@ -148,8 +164,14 @@ class PushService {
       _registeredBearer=bearer;_registeredToken=token;_registeredAt=DateTime.now();
     }
   }
-  Future<void> disable() async {
-    _consentEpoch++;_configTask=null;_configBearer=null;
+  Future<void> disable(){
+    final existing=_disableTask;if(existing!=null)return existing;
+    late final Future<void> task;
+    task=_disable().whenComplete((){if(identical(_disableTask,task))_disableTask=null;});
+    _disableTask=task;return task;
+  }
+  Future<void> _disable() async {
+    _consentEpoch++;_consentedBearer=null;_seenMessages.clear();_configTask=null;_configBearer=null;
     _registeredBearer=null;_registeredToken=null;_registeredAt=null;
     registrationState='consent_off';
     await _tokenSubscription?.cancel();
@@ -166,7 +188,7 @@ class PushService {
     }catch(_){ /* Server consent remains OFF independently. */ }
   }
   void dispose(){
-    _disposed=true;_consentEpoch++;_configTask=null;
+    _disposed=true;_consentEpoch++;_consentedBearer=null;_seenMessages.clear();_configTask=null;
     _registeredBearer=null;_registeredToken=null;_registeredAt=null;
     _tokenSubscription?.cancel();
     _foregroundSubscription?.cancel();

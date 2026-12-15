@@ -143,7 +143,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         ?await widget.session.api.get('social/challenges/${widget.challengeId}')
         :_liveStatus;
       if(details['mode']=='live'&&details['state']=='accepted'){
-        await widget.session.api.post('social/challenges/${widget.challengeId}/forfeit');
+        await widget.session.api.post('social/challenges/${widget.challengeId}/forfeit',{
+          if(_waitingLiveStart||_loading)'setup_abort':true,
+        });
       }
     }catch(_){
       // Server heartbeat timeout is authoritative if the exit call fails.
@@ -631,7 +633,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
               _exiting=true;
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(widget.session.tr(
                 'تعذر تأكيد بداية متزامنة. لم يتم فتح اللوحة.','Synchronized start could not be verified. Board was not released.'))));
-              widget.onExit();return;
+              unawaited(_forfeitIfLive());widget.onExit();return;
             }
             _lobbyDeadlineTimer?.cancel();_lobbyClock?.cancel();
             _stopwatch.reset();

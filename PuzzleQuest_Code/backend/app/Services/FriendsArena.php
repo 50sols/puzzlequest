@@ -220,14 +220,22 @@ final class FriendsArena {
         if($snapshot['mode']!=='live')Json::fail('challenge_not_active',409);
         return $snapshot+['alive'=>$alive&&$snapshot['state']==='accepted'];
     }
-    public function forfeit(object $u,string $id): array {
+    public function forfeit(object $u,string $id,bool $setupAbort=false): array {
         $uid=$this->requirePlayer($u);
-        DB::transaction(function()use($uid,$id){
+        DB::transaction(function()use($uid,$id,$setupAbort){
             $row=$this->challenge($uid,$id,true);
             if($row->state!=='accepted'||$row->mode!=='live')
                 Json::fail('challenge_not_active',409);
             $run=DB::table('friend_challenge_runs')->where('challenge_id',$id)
                 ->where('user_id',$uid)->first();
+            if($setupAbort&&$row->start_confirmed&&(int)$row->start_at_ms<=self::nowMs()){
+                $placed=$run?->attempt_id?Json::read(DB::table('attempts')->where('id',$run->attempt_id)->value('placed')):[];
+                $completed=DB::table('friend_challenge_runs')->where('challenge_id',$id)->where('state','completed')->exists();
+                if(self::nowMs()>(int)$row->start_at_ms+5000||$placed||$completed)Json::fail('setup_abort_window_closed',409);
+                DB::table('friend_challenges')->where('id',$id)->update([
+                    'state'=>'cancelled','winner_id'=>null,'finish_reason'=>'start_unverified','finished_at'=>now(),'updated_at'=>now()]);
+                $this->closeTerminalRuns($id);return;
+            }
             if(!$row->start_confirmed||(int)$row->start_at_ms>self::nowMs()){
                 DB::table('friend_challenges')->where('id',$id)->update([
                     'state'=>'cancelled','finish_reason'=>'left_lobby','finished_at'=>now(),'updated_at'=>now()]);

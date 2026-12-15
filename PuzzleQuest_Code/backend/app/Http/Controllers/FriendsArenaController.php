@@ -57,6 +57,7 @@ final class FriendsArenaController extends Controller {
         return $this->noStore($this->arena->liveHeartbeat($this->u($r),$id));
     }
     public function forfeit(Request $r,string $id) {
-        return $this->noStore($this->arena->forfeit($this->u($r),$id));
+        $d=$r->validate(['setup_abort'=>'sometimes|boolean']);
+        return $this->noStore($this->arena->forfeit($this->u($r),$id,(bool)($d['setup_abort']??false)));
     }
 }
