@@ -8,6 +8,7 @@
     "app/Http/Controllers/CatalogVisibilityController.php",
     "app/Http/Controllers/FriendsArenaController.php",
     "app/Http/Controllers/GameController.php",
+    "app/Http/Middleware/SecurityHeaders.php",
     "app/Services/ArenaVoice.php",
     "app/Services/FriendsArena.php",
     "app/Services/Game.php",
