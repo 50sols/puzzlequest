@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:io' show HttpDate;
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
@@ -95,7 +96,11 @@ class ApiClient {
         final failures = ((_readFailures[key] ?? 0) + 1).clamp(1,6).toInt();
         _readFailures[key] = failures;
         final fallback = (5 * (1 << (failures - 1))).clamp(5,180).toInt();
-        final retryAfter = int.tryParse('${error.payload["retry_after"] ?? ""}');
+        final rawRetry = '${error.payload["retry_after"] ?? ""}';
+        int? retryAfter = int.tryParse(rawRetry);
+        if(retryAfter==null){
+          try{retryAfter=HttpDate.parse(rawRetry).difference(DateTime.now().toUtc()).inSeconds+1;}catch(_){}
+        }
         final seconds = max(fallback + _random.nextInt(4), retryAfter ?? 0);
         _readBackoff[key] = DateTime.now().add(Duration(seconds:seconds.clamp(1,86400).toInt()));
       }
@@ -119,6 +124,7 @@ class ApiClient {
       [Map<String, dynamic>? body, bool idempotent = false, String? operationKey]) async {
     final headers = <String, String>{
       'Accept': 'application/json',
+      'X-PQ-Read-Coordinator': '1',
       'Content-Type': 'application/json',
       if (token != null) 'Authorization': 'Bearer $token',
       if (idempotent && method != 'GET') 'Idempotency-Key': operationKey ?? _uuid.v4(),

@@ -8,7 +8,7 @@ Route::get('v1/content/{level}/{revision}/{file}',
     ->where('file', '.*')->middleware('throttle:600,1');
 
 Route::prefix('v1')->middleware('throttle:api')->group(function(){
-    Route::get('status',fn()=>response()->json(['service'=>'PuzzleQuest','version'=>config('puzzlequest.version'),'time'=>now()->toIso8601String()]));
+    Route::get('status',fn()=>response()->json(['service'=>'PuzzleQuest','version'=>config('puzzlequest.version'),'time'=>now()->toIso8601String(),'performance'=>\App\Services\PerformancePolicy::client()]));
     Route::prefix('auth')->middleware('throttle:identity')->group(function(){
         Route::post('guest',[Auth::class,'guest']);Route::post('register',[Auth::class,'register']);Route::post('login',[Auth::class,'login']);
         Route::post('otp/request',[Auth::class,'otp']);Route::post('otp/verify',[Auth::class,'verify']);Route::post('password/reset',[Auth::class,'reset']);

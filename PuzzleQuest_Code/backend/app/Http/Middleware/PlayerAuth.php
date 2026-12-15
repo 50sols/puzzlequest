@@ -11,6 +11,9 @@ final class PlayerAuth {
         $user=$token ? DB::table('users')->find($token->user_id) : null;
         if (!$user || $user->status!=='active') Json::fail('unauthenticated',401);
         $request->attributes->set('player',$user); $request->attributes->set('player_token',$token);
+        $retry=\App\Services\PerformancePolicy::enforce($request,(int)$user->id);
+        if($retry!==null)return response()->json(['error'=>'optional_read_throttled','retry_after'=>$retry],429)
+            ->header('Retry-After',(string)$retry)->header('Cache-Control','no-store');
         // Authentication/revocation remains a live database check every time.
         // Coalesce only bookkeeping on frequent, read-only endpoints.
         $optional=$request->isMethod('GET')&&in_array($request->route()?->uri(),[

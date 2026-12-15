@@ -40,7 +40,8 @@ class AppServiceProvider extends ServiceProvider
         });
         if(is_file(storage_path('installed.lock'))){
             try{if(Schema::hasTable('settings')){
-                $settings=app(\App\Services\Settings::class)->many(['legal_approved','delete_enabled','google_client_id','release_public_key','ad_units','offer_prices','daily_rewards','building_prices','smtp']);
+                $settings=app(\App\Services\Settings::class)->many(['legal_approved','delete_enabled','google_client_id','release_public_key','ad_units','offer_prices','daily_rewards','building_prices','smtp','performance_policy']);
+                config(['puzzlequest.performance'=>\App\Services\PerformancePolicy::normalize($settings['performance_policy']??[])]);
                 foreach(['legal_approved','delete_enabled']as$key){$value=($settings[$key]??null);if($value!==null)config(['puzzlequest.'.$key=>$value]);}
                 foreach(['google_client_id','release_public_key','ad_units']as$key){$value=($settings[$key]??null);if($value!==null)config(['puzzlequest.'.$key=>$value]);}
                 $prices=($settings['offer_prices']??[]);$offers=config('puzzlequest.rules.store.offers');foreach($offers as&$offer)if(isset($prices[$offer['id']]))$offer['price_coins']=(int)$prices[$offer['id']];unset($offer);config(['puzzlequest.rules.store.offers'=>$offers]);

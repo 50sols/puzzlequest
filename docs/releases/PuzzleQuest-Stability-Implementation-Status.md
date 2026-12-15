@@ -92,3 +92,7 @@ B06/A08 partial progress: guard microphone and signaling work by join epoch, for
 ## Shared-hosting hot-path batch
 
 AP08/AP12/AP13 source: batch startup settings in one DB read (no persistent secret caching); preserve token revocation and user eligibility checks; coalesce only optional read last-activity/ad-session bookkeeping to 15s, mutations retain original locked path. Add 1:10 sampled, nonblocking, 60-minute private file telemetry with route-template-only buckets, no raw URL/identity, bounded per-minute cardinality. Dashboard wiring follows; estimates are not CPU or exact request counts. Ad-session inactivity edge tolerance and DB concurrency require acceptance. No manual acceptance/build.
+
+## Performance control source batch
+
+AP05/AP09/AP13/AP14: owner-only Performance Center under System Settings; sampled route latency/estimated RPM/error/429, queue backlog and web-runtime OPcache check; no fabricated CPU/SQL/cache statistics. Audited fresh-password-gated normal/high/critical manual policy plus observe(default)/opt-in/all rollout; per-authenticated-player read-only limits after live auth, writes and match endpoints excluded. Status API advertises bounded cadence, Flutter applies it; transport supports HTTP-date Retry-After. Automatic hysteresis, public activity rate budget, full telemetry, load/device evidence and legacy compatibility acceptance remain open. No manual acceptance/build.

@@ -39,6 +39,20 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   bool? serverReachable;
   Timer? _statusTimer;
   bool _statusChecking=false;
+  int visibleRefreshSeconds=60,activityRefreshSeconds=60,catalogRefreshSeconds=600;
+  void _applyPerformancePolicy(dynamic raw){
+    final policy=obj(raw);
+    if(policy['schema_version']!=1)return;
+    final mode=policy['mode'];
+    if(mode!='normal'&&mode!='high'&&mode!='critical')return;
+    int bounded(String key,int fallback,int min,int max){
+      final value=policy[key];
+      return value is int?value.clamp(min,max).toInt():fallback;
+    }
+    visibleRefreshSeconds=bounded('visible_seconds',60,60,300);
+    activityRefreshSeconds=bounded('activity_seconds',60,60,300);
+    catalogRefreshSeconds=bounded('catalog_seconds',600,600,1800);
+  }
   Future<void> checkServerStatus() async {
     if(_statusChecking)return;
     _statusChecking=true;
@@ -46,6 +60,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final result=await api.get('status').timeout(const Duration(seconds:6));
       serverReachable=result['service']=='PuzzleQuest';
+      if(serverReachable==true)_applyPerformancePolicy(result['performance']);
     } catch (_) { serverReachable=false; }
     finally { _statusChecking=false; if(before!=serverReachable)notifyListeners(); }
   }
@@ -159,12 +174,12 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
         _lastLiveCatalog=DateTime.fromMillisecondsSinceEpoch(0);
       }
       final now=DateTime.now();
-      if(_lastVisiblePlayer==null||now.difference(_lastVisiblePlayer!)>=const Duration(seconds:60)){
+      if(_lastVisiblePlayer==null||now.difference(_lastVisiblePlayer!)>=Duration(seconds:visibleRefreshSeconds)){
         _lastVisiblePlayer=now;
         await refreshPlayer();
       }
       if(api.token!=bearer)return;
-      if(catalog&&now.difference(_lastLiveCatalog)>=const Duration(minutes:10)){
+      if(catalog&&now.difference(_lastLiveCatalog)>=Duration(seconds:catalogRefreshSeconds)){
         _lastLiveCatalog=DateTime.now();
         await refreshCatalog();
       }

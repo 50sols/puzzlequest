@@ -169,7 +169,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   Future<void> _refreshRecentActivity() async {
     if(id!=2||!mounted||_recentPublicLoading||!s.foreground||s.offline||!(ModalRoute.of(context)?.isCurrent??true))return;
     final now=DateTime.now();
-    if(_recentPublicAttempt!=null&&now.difference(_recentPublicAttempt!)<const Duration(seconds:60))return;
+    if(_recentPublicAttempt!=null&&now.difference(_recentPublicAttempt!)<Duration(seconds:s.activityRefreshSeconds))return;
     _recentPublicAttempt=now;
     _recentPublicLoading=true;
     try{
@@ -186,7 +186,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     if(!mounted||_visibleRefreshing||!s.foreground||!s.authenticated||s.offline||s.busy||
        id==6||!(ModalRoute.of(context)?.isCurrent??true))return;
     final now=DateTime.now();
-    if(_visibleRefreshAt!=null&&now.difference(_visibleRefreshAt!)<const Duration(seconds:60))return;
+    if(_visibleRefreshAt!=null&&now.difference(_visibleRefreshAt!)<Duration(seconds:s.visibleRefreshSeconds))return;
     _visibleRefreshAt=now;
     _visibleRefreshing=true;
     final bearer=s.api.token;
@@ -975,7 +975,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     });
   });
   Widget _recentActivityTicker(double scale){
-    final fresh=_recentPublicVerified!=null&&DateTime.now().difference(_recentPublicVerified!)<const Duration(minutes:2);
+    final fresh=_recentPublicVerified!=null&&DateTime.now().difference(_recentPublicVerified!)<Duration(seconds:s.activityRefreshSeconds*2);
     final event=fresh?_recentPublicEvent:<String,dynamic>{};
     final kind='${event['type']??''}';
     final title=switch(kind){
