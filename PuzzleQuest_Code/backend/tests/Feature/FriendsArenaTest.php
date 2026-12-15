@@ -236,6 +236,32 @@ final class FriendsArenaTest extends TestCase {
         $this->postJson('/api/v1/attempts/'.$one['id'].'/events',$events,$this->h($a))->assertOk();
     }
 
+    public function test_general_challenge_uses_normal_verified_best_per_stage_without_extra_rewards(): void {
+        $a=$this->player('Alpha');$b=$this->player('Beta');
+        $this->makeFriends($a,$b);
+        $id=$this->postJson('/api/v1/social/challenges',[
+            'friend_user_id'=>$b['player']['id'],'mode'=>'general'
+        ],$this->h($a))->assertOk()->assertJsonPath('level_id',null)->json('id');
+        $this->postJson("/api/v1/social/challenges/$id/accept",[],$this->h($b))->assertOk();
+        $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($a))->assertStatus(409);
+        $this->travel(2)->seconds();
+        foreach([1,2] as $repeat){
+            $attempt=$this->postJson('/api/v1/attempts',['level_id'=>'green_valley_house_001'],$this->h($a))->assertCreated()->json();
+            $snapshot=Json::read(DB::table('attempts')->where('id',$attempt['id'])->value('snapshot'));
+            $events=array_map(static fn($p)=>['event_id'=>(string)Str::uuid(),'piece_id'=>$p['id'],'anchor'=>$p['snap_anchor_px']],$snapshot['manifest']['pieces']);
+            $complete=$this->postJson('/api/v1/attempts/'.$attempt['id'].'/events',['events'=>$events],$this->h($a))->assertOk()->assertJsonPath('state','completed')->json();
+        }
+        $detail=$this->getJson("/api/v1/social/challenges/$id",$this->h($a))->assertOk()->json();
+        $mine=collect($detail['participants'])->first(fn($p)=>(int)$p['player']['player_id']===(int)$a['player']['id']);
+        $this->assertSame(1,$mine['stages_completed']);
+        $this->assertGreaterThan(0,$mine['score']);
+        $this->assertLessThanOrEqual(1500,$mine['score']);
+        $this->travel(49)->hours();
+        app(\App\Services\FriendsArena::class)->expireGeneralChallenges();
+        $this->getJson("/api/v1/social/challenges/$id",$this->h($b))->assertOk()->assertJsonPath('state','completed')->assertJsonPath('winner_id',$a['player']['id']);
+        $this->assertSame(1,DB::table('ledger')->where('reference','like','first:%')->count());
+    }
+
     public function test_live_lobby_expires_at_original_invitation_deadline_without_winner(): void {
         [$a,$b,$id]=$this->livePair();
         $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($a))->assertOk();
