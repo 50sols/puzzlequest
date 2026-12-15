@@ -144,3 +144,7 @@ A07/A10/B06: close unfinished linked attempts and runs under the challenge lock 
 ## Hot-path projections and tray stability
 
 AP08/C04/C10/D10/E02: weekly ranking selects only public identity/ranking columns, no attempt snapshots or private user fields; attempt view batches granted reward counts into one SQL group query, preserving time/bonus rules; challenge detail batches participant placed-state lookup. Stable GridView child-index mapping after piece removal and defensive render/size checks for drag anchors. Incomplete pack shows bilingual repair label and explains existing server permit requirements; no local entitlement bypass. Physical drag precision, memory profiling and repair acceptance remain open. No new deployable path.
+
+## Versioned catalog delta source batch
+
+AP07/D02: opt-in sync=2 uses a fixed 256-slot, 45-minute local file-cache inventory of level and section digests (max 512 levels), not full private data. Exact base revision and signer required; level upserts, tombstones and order plus changed metadata sections, signed canonical delta where configured. Full response on collision, expiry, larger delta or legacy request. Client verifies canonical SHA-256, validates base/order/sections and retries full on corrupt delta, persists reconstructed projection without claiming a full signature. Server still builds authoritative catalog each request; production bandwidth, cache behavior and device acceptance pending. Added backend and client regressions. No new payload path.

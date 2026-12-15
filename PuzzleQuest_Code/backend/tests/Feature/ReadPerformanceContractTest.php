@@ -117,4 +117,25 @@ final class ReadPerformanceContractTest extends TestCase {
         $this->assertArrayHasKey('catalog',$changed);
         $this->getJson('/api/v1/catalog?known_revision=invalid',$h)->assertOk()->assertJsonStructure(['catalog']);
     }
+
+    public function test_opt_in_catalog_delta_has_tombstones_and_is_not_shared_between_players(): void {
+        $one=app(Identity::class)->guest(['device_name'=>'Delta one','platform'=>'android','device_id'=>(string)Str::uuid()]);
+        $two=app(Identity::class)->guest(['device_name'=>'Delta two','platform'=>'android','device_id'=>(string)Str::uuid()]);
+        $h=['Authorization'=>'Bearer '.$one['access_token']];
+        $full=$this->getJson('/api/v1/catalog?sync=2',$h)->assertOk()->json();
+        $this->assertNotEmpty($full['catalog']['levels']);
+        $revision=$full['catalog_revision'];
+        $level=$full['catalog']['levels'][0]['id'];
+        DB::table('levels')->where('id',$level)->update(['published'=>false]);
+        $changed=$this->getJson('/api/v1/catalog?sync=2&known_revision='.$revision,$h)->assertOk()->json();
+        $this->assertNotSame($revision,$changed['catalog_revision']);
+        $this->assertSame(2,$changed['catalog_sync']);
+        $this->assertContains($level,$changed['delta']['level_removed']);
+        $this->assertNotContains($level,$changed['delta']['level_order']);
+        $this->assertSame($revision,$changed['delta']['base_revision']);
+        $this->assertSame($changed['sha256'],hash('sha256',base64_decode($changed['canonical_base64'])));
+        $this->getJson('/api/v1/catalog?sync=2&known_revision='.$revision,['Authorization'=>'Bearer '.$two['access_token']])
+            ->assertOk()->assertJsonStructure(['catalog','canonical_base64']);
+        $this->getJson('/api/v1/catalog?known_revision='.$revision,$h)->assertOk()->assertJsonStructure(['catalog']);
+    }
 }

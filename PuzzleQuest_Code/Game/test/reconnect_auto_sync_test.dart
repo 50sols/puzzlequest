@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -185,6 +186,38 @@ void main() {
       api.token='owner-b';
       await session.refreshCatalog();
       expect(validators.last,isNull);
+    }finally{session.dispose();}
+  });
+
+  test('versioned delta applies only to its base; bad checksum requests full resync',()async{
+    final a=List.filled(64,'a').join(),b=List.filled(64,'b').join(),c=List.filled(64,'c').join();
+    var requestCount=0;
+    final api=ApiClient(client:MockClient((request)async{
+      if(!request.url.path.endsWith('/catalog'))return http.Response('{}',200);
+      final known=request.url.queryParameters['known_revision'];
+      requestCount++;
+      Map<String,dynamic> full(String revision)=>{'catalog_sync':1,'catalog_revision':revision,
+        'catalog':{'schema_version':1,'worlds':[],'levels':[],'categories':[],
+          'studio_content':[],'studio_assets':{},'generated_at':'full'}};
+      if(known==null)return http.Response(jsonEncode(full(requestCount==1?a:c)),200);
+      final delta={'base_revision':known,'catalog_revision':known==a?b:c,'schema_version':1,
+        'generated_at':'delta','level_upserts':[],'level_removed':[],'level_order':[],
+        'replace':{'categories':[{'id':'new'}]}};
+      final bytes=utf8.encode(jsonEncode(delta));
+      return http.Response(jsonEncode({'catalog_sync':2,'catalog_revision':delta['catalog_revision'],
+        'delta':delta,'canonical_base64':base64Encode(bytes),
+        'sha256':known==a?sha256.convert(bytes).toString():'wrong'}),200);
+    }))..token='delta-account';
+    final session=PuzzleSession(client:api);
+    try{
+      await session.refreshCatalog();
+      await session.refreshCatalog();
+      expect(arr(session.catalogData['categories']).single['id'],'new');
+      final prefs=await SharedPreferences.getInstance();
+      expect(obj(jsonDecode(prefs.getString('puzzlequest.catalog')!))['projection_from_delta'],true);
+      await session.refreshCatalog();
+      expect(requestCount,4);
+      expect(arr(session.catalogData['categories']),isEmpty);
     }finally{session.dispose();}
   });
 }

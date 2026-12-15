@@ -633,12 +633,69 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     task=_refreshCatalog(background:background).whenComplete((){if(identical(_catalogRefresh,task))_catalogRefresh=null;});
     _catalogRefresh=task;return task;
   }
+  /// Apply a versioned delta only to the exact in-memory account revision.
+  /// The canonical bytes are integrity checked; the reconstructed projection
+  /// is not represented as a fully signed catalog envelope.
+  Map<String,dynamic> _applyCatalogDelta(Map<String,dynamic> result,String known){
+    final canonical=result['canonical_base64'];
+    if(canonical is! String||canonical.length>8*1024*1024)throw const FormatException('Invalid catalog delta bytes');
+    final bytes=base64Decode(canonical);
+    if(sha256.convert(bytes).toString()!=result['sha256'])throw const FormatException('Catalog delta checksum mismatch');
+    final delta=obj(jsonDecode(utf8.decode(bytes)));
+    final revision=result['catalog_revision'];
+    if(delta['base_revision']!=known||delta['catalog_revision']!=revision||delta['schema_version']!=1||
+       revision is! String||!RegExp(r'^[a-f0-9]{64}$').hasMatch(revision)||
+       delta['level_upserts'] is! List||delta['level_removed'] is! List||
+       delta['level_order'] is! List||delta['replace'] is! Map||delta['generated_at'] is! String){
+      throw const FormatException('Invalid catalog delta');
+    }
+    final rows=<String,Map<String,dynamic>>{};
+    for(final raw in arr(catalogData['levels'])){
+      final row=obj(raw),id=row['id'];
+      if(id is! String||rows.containsKey(id))throw const FormatException('Invalid catalog base');
+      rows[id]=row;
+    }
+    for(final id in arr(delta['level_removed'])){
+      if(id is! String||rows.remove(id)==null)throw const FormatException('Invalid catalog removal');
+    }
+    final updated=<String>{};
+    for(final raw in arr(delta['level_upserts'])){
+      final row=obj(raw),id=row['id'];
+      if(id is! String||id.isEmpty||!updated.add(id))throw const FormatException('Invalid catalog upsert');
+      rows[id]=row;
+    }
+    final order=arr(delta['level_order']);
+    if(order.length!=rows.length||order.toSet().length!=rows.length||
+       order.any((id)=>id is! String||!rows.containsKey(id)))throw const FormatException('Invalid catalog order');
+    final next=Map<String,dynamic>.of(catalogData);
+    for(final entry in obj(delta['replace']).entries){
+      if(!const {'worlds','categories','studio_content','studio_assets'}.contains(entry.key)||
+         (entry.key=='studio_assets'?entry.value is! Map&&entry.value is! List:entry.value is! List)){
+        throw const FormatException('Invalid catalog section');
+      }
+      next[entry.key]=entry.value;
+    }
+    next['levels']=order.map((id)=>rows[id]!).toList();
+    next['generated_at']=delta['generated_at'];
+    return {'catalog':next,'catalog_sync':2,'catalog_revision':revision,'projection_from_delta':true};
+  }
+
   Future<void> _refreshCatalog({bool background=false}) async {
     final bearer=api.token;
     if(bearer==null)return;
     final known=(!_catalogProjectionDirty&&_catalogRevisionBearer==bearer&&catalogData['schema_version']==1)?_catalogRevision:null;
-    final result=await api.get(known==null?'catalog':'catalog?known_revision=$known',background:background);
+    var result=await api.get(known==null?'catalog?sync=2':'catalog?sync=2&known_revision=$known',background:background);
     if(_disposed||api.token!=bearer)return;
+    if(result['catalog_sync']==2&&result.containsKey('delta')){
+      try{
+        if(known==null||_catalogProjectionDirty)throw const FormatException('Missing catalog base');
+        result=_applyCatalogDelta(result,known);
+      }catch(_){
+        _catalogRevision=null;_catalogRevisionBearer=null;
+        result=await api.get('catalog?sync=2',background:background);
+        if(_disposed||api.token!=bearer)return;
+      }
+    }
     if(result['unchanged']==true){
       if(known==null||result['catalog_sync']!=1||result['catalog_revision']!=known||_catalogProjectionDirty){
         _catalogRevision=null;_catalogRevisionBearer=null;
@@ -652,7 +709,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     final next=Map<String,dynamic>.of(incoming)..remove('generated_at');
     if(_catalogProjectionDirty||jsonEncode(previous)!=jsonEncode(next)){_readCatalog(result);}
     final revision=result['catalog_revision'];
-    _catalogRevision=result['catalog_sync']==1&&revision is String&&RegExp(r'^[a-f0-9]{64}$').hasMatch(revision)?revision:null;
+    _catalogRevision=const {1,2}.contains(result['catalog_sync'])&&revision is String&&RegExp(r'^[a-f0-9]{64}$').hasMatch(revision)?revision:null;
     _catalogRevisionBearer=_catalogRevision==null?null:bearer;
     offline=false;
     await worldDownloads.restore(player['id']!=null?'${player['id']}':null,levels);

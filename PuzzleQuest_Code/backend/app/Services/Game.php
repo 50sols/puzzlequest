@@ -63,7 +63,7 @@ final class Game {
         return DB::table('progress')->where('user_id',$uid)
             ->where('level_id',$previous->id)->where('best_stars','>=',1)->exists();
     }
-    public function catalog(?int $uid,?string $knownRevision=null): array {
+    public function catalog(?int $uid,?string $knownRevision=null,bool $deltaEnabled=false): array {
         $displayOrder=app(WorldDisplayOrder::class);
         $hasCustomWorldOrder=$displayOrder->savedIds()!==[];
         $publishedRank=0;
@@ -135,12 +135,58 @@ final class Game {
         $stable=$catalog;unset($stable['generated_at']);
         $revision=hash('sha256',Json::encode(['protocol'=>1,'player'=>$uid,
             'signer'=>$key?hash('sha256',$key):null,'catalog'=>$stable]));
+        if($deltaEnabled&&$uid!==null){
+            $delta=$this->catalogDelta($uid,$catalog,$knownRevision,$revision,$key);
+            if($delta!==null)return $delta;
+        }
         if($knownRevision!==null&&hash_equals($revision,$knownRevision)){
             return ['catalog_sync'=>1,'unchanged'=>true,'catalog_revision'=>$revision];
         }
         $bytes=Json::encode($catalog);
         return ['catalog_sync'=>1,'catalog_revision'=>$revision,'catalog'=>$catalog,'canonical_base64'=>base64_encode($bytes),'sha256'=>hash('sha256',$bytes),'signature'=>$key?base64_encode(sodium_crypto_sign_detached($bytes,base64_decode($key))):null,'signature_algorithm'=>$key?'Ed25519':null,'public_key'=>$key?base64_encode(sodium_crypto_sign_publickey_from_secretkey(base64_decode($key))):null];
     }
+    /** Bounded local hash inventory, never a cached authorization decision.
+     * One latest revision per shard. Eviction, collisions, signer changes or
+     * cache errors result in a full catalog, not a partial/stale response. */
+    private function catalogDelta(int $uid,array $catalog,?string $known,string $revision,?string $key): ?array {
+        if(count($catalog['levels'])>512)return null;
+        $hashes=[];$rows=[];
+        foreach($catalog['levels'] as $row){
+            $id=$row['id'];
+            if(!is_string($id)||!preg_match('/^[A-Za-z0-9_-]{1,100}$/D',$id)||isset($hashes[$id]))return null;
+            $hashes[$id]=hash('sha256',Json::encode($row));$rows[$id]=$row;
+        }
+        $sections=[];
+        foreach(['worlds','categories','studio_content','studio_assets'] as $name)
+            $sections[$name]=hash('sha256',Json::encode($catalog[$name]));
+        $signer=$key?hash('sha256',$key):null;
+        $next=['revision'=>$revision,'signer'=>$signer,'levels'=>$hashes,'sections'=>$sections];
+        try{
+            $cache=\Illuminate\Support\Facades\Cache::store('file');
+            $slot='pq:catalog-delta:v2:'.($uid%256);
+            $old=$cache->get($slot);
+            if(($old['revision']??null)!==$revision)$cache->put($slot,$next,2700);
+        }catch(\Throwable $e){return null;}
+        if($known===null||$known===$revision||!is_array($old)||
+            ($old['revision']??null)!==$known||($old['signer']??null)!==$signer||
+            !is_array($old['levels']??null)||!is_array($old['sections']??null))return null;
+        $upserts=[];
+        foreach($hashes as $id=>$hash)if(($old['levels'][$id]??null)!==$hash)$upserts[]=$rows[$id];
+        $replace=[];
+        foreach($sections as $name=>$hash)if(($old['sections'][$name]??null)!==$hash)$replace[$name]=$catalog[$name];
+        $delta=['base_revision'=>$known,'catalog_revision'=>$revision,'schema_version'=>1,
+            'generated_at'=>$catalog['generated_at'],'level_upserts'=>$upserts,
+            'level_removed'=>array_values(array_diff(array_keys($old['levels']),array_keys($hashes))),
+            'level_order'=>array_keys($hashes),'replace'=>(object)$replace];
+        $bytes=Json::encode($delta);
+        if(strlen($bytes)>=strlen(Json::encode($catalog)))return null;
+        return ['catalog_sync'=>2,'catalog_revision'=>$revision,'delta'=>$delta,
+            'canonical_base64'=>base64_encode($bytes),'sha256'=>hash('sha256',$bytes),
+            'signature'=>$key?base64_encode(sodium_crypto_sign_detached($bytes,base64_decode($key))):null,
+            'signature_algorithm'=>$key?'Ed25519':null,
+            'public_key'=>$key?base64_encode(sodium_crypto_sign_publickey_from_secretkey(base64_decode($key))):null];
+    }
+
     public function start(object $user,string $levelId,bool $offline=false,?string $challengeRevisionId=null): array {
         $this->identity->eligible($user);$l=DB::table('levels')->where('id',$levelId)->first();if(!$l||($challengeRevisionId===null&&!$this->unlocked($user->id,$l)))
             Json::fail('level_locked',403);
