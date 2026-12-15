@@ -2,6 +2,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:puzzlequest_game/game/puzzle_clock_sync.dart';
 
 void main() {
+  test('active live re-entry requires exact prior entry or server placement',(){
+    expect(canResumeLiveEpoch(epoch:1000,serverNow:5000,confirmed:true,
+      enteredEpoch:null,hasServerPlacement:false),isFalse);
+    expect(canResumeLiveEpoch(epoch:1000,serverNow:5000,confirmed:true,
+      enteredEpoch:999,hasServerPlacement:false),isFalse);
+    expect(canResumeLiveEpoch(epoch:1000,serverNow:5000,confirmed:true,
+      enteredEpoch:1000,hasServerPlacement:false),isTrue);
+    expect(canResumeLiveEpoch(epoch:1000,serverNow:5000,confirmed:true,
+      enteredEpoch:null,hasServerPlacement:true),isTrue);
+    expect(canResumeLiveEpoch(epoch:1000,serverNow:5000,confirmed:false,
+      enteredEpoch:1000,hasServerPlacement:true),isFalse);
+  });
   Map<String,dynamic> reply({
     String state='playing',
     int elapsed=146000,

@@ -52,3 +52,12 @@ class PuzzleClockSnapshot {
     );
   }
 }
+
+/// Re-entry into an already running match is distinct from a late first start.
+/// A server-owned placement or a recorded exact epoch is evidence of prior
+/// entry; neither can start a match or award a result.
+bool canResumeLiveEpoch({required int epoch,required int serverNow,
+  required bool confirmed,required int? enteredEpoch,required bool hasServerPlacement}){
+  return confirmed&&epoch>0&&serverNow>=epoch&&
+      (enteredEpoch==epoch||hasServerPlacement);
+}

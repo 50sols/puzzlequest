@@ -107,6 +107,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   bool _liveMode=false,_waitingLiveStart=false,_gameForeground=true;
   bool get _isLive=>_challenge&&(_liveMode||widget.challengeMode=='live');
   int _startCountdown=0;
+  bool _hasServerPlacement=false;
+  String _enteredEpochKey(String attemptId)=>'pq.live_entered.$_attemptScope.$attemptId';
   final Stopwatch _syncClock=Stopwatch()..start();
   Future<void> _refreshLive() async {
     if(!_challenge||_attemptId==null||_finished||_liveRefreshing||_liveEnding||
@@ -548,6 +550,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _trayOrder=initialPuzzleTrayOrder(
           manifest.pieces.map((piece)=>piece.id).toList(),live?widget.challengeId!:id);
         if(!widget.practice)widget.session.registerGameplayAttempt(id);
+        _hasServerPlacement=arr(activeAttempt['placed_piece_ids']).isNotEmpty;
         _loading=false;_loadProgress=live ? .97 : 1;
         _liveMode=live;_waitingLiveStart=live;
         _elapsed=widget.practice||activeAttempt['offline']==true
@@ -642,6 +645,30 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             final serverMs=number(reply['server_time_ms']);
             if(serverMs<=0)throw const FormatException('Missing server clock');
             final target=received+proposal-serverMs-((received-sent)~/2);
+            // Process restart after the shared epoch: never replay the
+            // countdown or manufacture a fresh clock. Require evidence of
+            // previous entry and a fresh, server-authorized playing attempt.
+            if(received-target>500&&_attemptId!=null){
+              final prefs=await SharedPreferences.getInstance();
+              final attemptId=_attemptId!;
+              if(!mounted||_exiting||!_sameAttemptAccount)return;
+              final entered=prefs.getInt(_enteredEpochKey(attemptId));
+              if(canResumeLiveEpoch(epoch:proposal,serverNow:serverMs,
+                  confirmed:true,enteredEpoch:entered,
+                  hasServerPlacement:_hasServerPlacement)){
+                final attempt=await widget.session.api.get('attempts/$attemptId');
+                if(!mounted||_exiting||!_sameAttemptAccount||!_gameForeground)return;
+                final clock=PuzzleClockSnapshot.fromServer(attempt);
+                if('${attempt['id']}'!=attemptId||!clock.playing)throw const FormatException('Live attempt no longer playing');
+                _lobbyDeadlineTimer?.cancel();_lobbyClock?.cancel();
+                _stopwatch.reset();_elapsed=clock.elapsedMs;_serverTimeLimitMs=clock.limitMs;
+                setState((){_waitingLiveStart=false;_paused=false;_startCountdown=0;});
+                _stopwatch.start();_startMatchTicker();
+                unawaited(_refreshLive());
+                if(_pendingSave)unawaited(_retryPendingSave());
+                return;
+              }
+            }
             // Never silently release a board after a missed countdown.
             // Keep a fresh server confirmation until close to the shared epoch.
             var lastConfirmed=received;
@@ -685,6 +712,14 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             });
             _stopwatch.start();
             _startMatchTicker();
+            final enteredAttempt=_attemptId;
+            if(enteredAttempt!=null){
+              final epoch=proposal;
+              // Persist only after a verified first board release.
+              unawaited(SharedPreferences.getInstance().then((prefs)async{
+                await prefs.setInt(_enteredEpochKey(enteredAttempt),epoch);
+              }).catchError((Object _){}));
+            }
             unawaited(_refreshLive());
             return;
           }
@@ -765,6 +800,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _stopwatch.stop();_finished=true;
       await _journal!.discardAfterServerConfirmation();
       await (await SharedPreferences.getInstance()).remove(_activeStorageKey);
+      if(_isLive&&_attemptId!=null)await (await SharedPreferences.getInstance()).remove(_enteredEpochKey(_attemptId!));
       if (mounted) widget.onCompleted(result);
     }
   }

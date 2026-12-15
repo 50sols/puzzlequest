@@ -93,7 +93,6 @@ class FriendsArenaScreen extends StatefulWidget {
   @override State<FriendsArenaScreen> createState()=>_FriendsArenaScreenState();
 }
 class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
-  Timer? _refreshTimer;
   Map<String,dynamic> _me={},_friends={},_challenges={};
   bool _loading=true,_acting=false,_refreshing=false;
   String? _error;
@@ -103,14 +102,15 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
     super.initState();
     if(widget.initialFriendCode!=null)_id.text=widget.initialFriendCode!;
     unawaited(_reload());
-    _refreshTimer=Timer.periodic(const Duration(seconds:4),(_){
-      if(mounted&&s.foreground&&(ModalRoute.of(context)?.isCurrent??true)&&!_acting&&!_loading)unawaited(_reload(silent:true));
-    });
+    s.scheduler.register(this,'arena',seconds:()=>s.visibleRefreshSeconds.clamp(10,30).toInt(),
+      enabled:()=>mounted&&s.foreground&&(ModalRoute.of(context)?.isCurrent??true)&&!_acting&&!_loading&&!s.offline,
+      run:()=>_reload(silent:true,background:true));
   }
-  @override void dispose(){_refreshTimer?.cancel();_id.dispose();super.dispose();}
-  Future<void> _reload({bool silent=false}) async {
+  @override void dispose(){s.scheduler.remove(this);_id.dispose();super.dispose();}
+  Future<void> _reload({bool silent=false,bool background=false}) async {
     if(_refreshing||!mounted)return;
     _refreshing=true;
+    final bearer=s.api.token;
     if(!silent&&_me.isEmpty)setState(()=>_loading=true);
     try {
       if(!s.authenticated||s.guest||s.offline){
@@ -120,14 +120,14 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
         return;
       }
       final responses=await Future.wait([
-        s.api.get('social/me'),s.api.get('social/friends'),s.api.get('social/challenges')]);
-      if(mounted)setState((){
+        s.api.get('social/me',background:background),s.api.get('social/friends',background:background),s.api.get('social/challenges',background:background)]);
+      if(mounted&&s.api.token==bearer)setState((){
         _me=responses[0];_friends=responses[1];_challenges=responses[2];
         _loading=false;_error=null;
       });
       // The app-wide live feed is the single owner of invitation dialogs
       // and automatic navigation. This screen only renders fresh snapshots.
-     }catch(e){if(mounted)setState(() { _loading=false;_error='$e'; });}
+     }catch(e){if(mounted&&s.api.token==bearer&&!background)setState(() { _loading=false;_error='$e'; });}
     finally{_refreshing=false;}
   }
   Future<void> _act(Future<Map<String,dynamic>> Function() call) async {
