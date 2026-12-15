@@ -138,4 +138,30 @@ final class ReadPerformanceContractTest extends TestCase {
             ->assertOk()->assertJsonStructure(['catalog','canonical_base64']);
         $this->getJson('/api/v1/catalog?known_revision='.$revision,$h)->assertOk()->assertJsonStructure(['catalog']);
     }
+
+    public function test_sampled_sql_metrics_aggregate_without_sql_text(): void {
+        $metrics=app(\App\Services\PerformanceMetrics::class);
+        $old=app()->storagePath();
+        $tmp=sys_get_temp_dir().'/pq-metrics-test-'.Str::uuid();
+        app()->useStoragePath($tmp);
+        try{
+            $metrics->record('api/v1/missions',200,50,['count'=>4,'ms'=>12.5,'slow'=>0],true);
+            $metrics->record('api/v1/missions',429,100,['count'=>2,'ms'=>105,'slow'=>1],true);
+            $minute=intdiv(time(),60);
+            $dir=$tmp.'/app/private/pq-performance';
+            $file=$dir.'/'.($minute%60).'.json';
+            // Reclassify the test sample as a completed minute.
+            $data=json_decode(file_get_contents($file),true);
+            $data['minute']=$minute-1;
+            file_put_contents($dir.'/'.(($minute-1)%60).'.json',json_encode($data));
+            $row=$metrics->report(1)['api/v1/missions'];
+            $this->assertEquals(3,$row['sql_avg_count']);
+            $this->assertEquals(58.8,$row['sql_avg_ms']);
+            $this->assertSame(1,$row['sql_slow_samples']);
+            $this->assertSame(2,$row['sql_n']);
+        }finally{
+            app()->useStoragePath($old);
+            \Illuminate\Support\Facades\File::deleteDirectory($tmp);
+        }
+    }
 }

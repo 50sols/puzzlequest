@@ -160,7 +160,7 @@ final class Game {
         foreach(['worlds','categories','studio_content','studio_assets'] as $name)
             $sections[$name]=hash('sha256',Json::encode($catalog[$name]));
         $signer=$key?hash('sha256',$key):null;
-        $next=['revision'=>$revision,'signer'=>$signer,'levels'=>$hashes,'sections'=>$sections];
+        $next=['owner'=>$uid,'revision'=>$revision,'signer'=>$signer,'levels'=>$hashes,'sections'=>$sections];
         try{
             $cache=\Illuminate\Support\Facades\Cache::store('file');
             $slot='pq:catalog-delta:v2:'.($uid%256);
@@ -168,7 +168,7 @@ final class Game {
             if(($old['revision']??null)!==$revision)$cache->put($slot,$next,2700);
         }catch(\Throwable $e){return null;}
         if($known===null||$known===$revision||!is_array($old)||
-            ($old['revision']??null)!==$known||($old['signer']??null)!==$signer||
+            ($old['owner']??null)!==$uid||($old['revision']??null)!==$known||($old['signer']??null)!==$signer||
             !is_array($old['levels']??null)||!is_array($old['sections']??null))return null;
         $upserts=[];
         foreach($hashes as $id=>$hash)if(($old['levels'][$id]??null)!==$hash)$upserts[]=$rows[$id];

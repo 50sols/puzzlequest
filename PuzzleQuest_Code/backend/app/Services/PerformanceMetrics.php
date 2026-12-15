@@ -10,9 +10,9 @@ final class PerformanceMetrics {
     public const BUCKETS=[10,25,50,100,250,500,1000,2500,5000,10000,30000];
     private function directory(): string {return storage_path('app/private/pq-performance');}
     private function slot(int $minute): string {return $this->directory().'/'.($minute%self::MINUTES).'.json';}
-    public function record(string $route,int $status,float $ms): void {
+    public function record(string $route,int $status,float $ms,?array $sql=null,bool $sampled=false): void {
         if(!preg_match('~^api/v1/[A-Za-z0-9_/{}/.-]{1,120}$~D',$route))return;
-        if(random_int(1,self::SAMPLE_EVERY)!==1)return;
+        if(!$sampled&&random_int(1,self::SAMPLE_EVERY)!==1)return;
         $dir=$this->directory();
         if(!is_dir($dir)&&!@mkdir($dir,0700,true)&&!is_dir($dir))return;
         $minute=intdiv(time(),60);
@@ -26,6 +26,12 @@ final class PerformanceMetrics {
             if(!isset($data['routes'][$route])&&count($data['routes'])>=48)$route='other';
             $row=$data['routes'][$route]??['n'=>0,'errors'=>0,'throttled'=>0,'hist'=>array_fill(0,count(self::BUCKETS)+1,0)];
             $row['n']++;$row['errors']+=(int)($status>=400);$row['throttled']+=(int)($status===429);
+            if($sql!==null){
+                $row['sql_n']=($row['sql_n']??0)+1;
+                $row['sql_count']=($row['sql_count']??0)+max(0,(int)($sql['count']??0));
+                $row['sql_ms']=($row['sql_ms']??0)+max(0,(float)($sql['ms']??0));
+                $row['sql_slow']=($row['sql_slow']??0)+max(0,(int)($sql['slow']??0));
+            }
             $i=0;while($i<count(self::BUCKETS)&&$ms>self::BUCKETS[$i])$i++;
             $row['hist'][$i]++;$data['routes'][$route]=$row;
             $encoded=json_encode($data,JSON_THROW_ON_ERROR);
@@ -44,6 +50,7 @@ final class PerformanceMetrics {
                 foreach($data['routes']??[] as $name=>$row){
                     $r=$rows[$name]??['n'=>0,'errors'=>0,'throttled'=>0,'hist'=>array_fill(0,count(self::BUCKETS)+1,0)];
                     foreach(['n','errors','throttled'] as $k)$r[$k]+=$row[$k];
+                    foreach(['sql_n','sql_count','sql_ms','sql_slow'] as $k)$r[$k]=($r[$k]??0)+($row[$k]??0);
                     foreach($row['hist'] as $i=>$n)$r['hist'][$i]+=$n;
                     $rows[$name]=$r;
                 }
@@ -61,7 +68,11 @@ final class PerformanceMetrics {
                     }
                 }
             }
-            unset($row['hist']);
+            $sqlN=$row['sql_n']??0;
+            $row['sql_avg_count']=$sqlN?round($row['sql_count']/$sqlN,1):null;
+            $row['sql_avg_ms']=$sqlN?round($row['sql_ms']/$sqlN,1):null;
+            $row['sql_slow_samples']=$sqlN?$row['sql_slow']:null;
+            unset($row['hist'],$row['sql_count'],$row['sql_ms'],$row['sql_slow']);
         }unset($row);
         return $rows;
     }

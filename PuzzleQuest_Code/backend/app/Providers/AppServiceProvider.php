@@ -13,6 +13,16 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // A single listener per application boot. No SQL text/bindings are
+        // copied or retained; only sampled API requests accumulate counters.
+        try{DB::listen(static function(\Illuminate\Database\Events\QueryExecuted $event){
+            if(!app()->bound('request'))return;
+            $request=app('request');$sample=$request->attributes->get('pq_sql_sample');
+            if(!is_array($sample))return;
+            $sample['count']++;$sample['ms']+=(float)$event->time;
+            if($event->time>=100)$sample['slow']++;
+            $request->attributes->set('pq_sql_sample',$sample);
+        });}catch(\Throwable $e){/* Installer and health checks must still work. */}
         RateLimiter::for('api',fn($r)=>Limit::perMinute(180)->by(hash('sha256',$r->bearerToken()?:$r->ip())));
         RateLimiter::for('identity',fn($r)=>Limit::perMinute(12)->by($r->ip()));
         RateLimiter::for('ssv',fn($r)=>Limit::perMinute(600)->by($r->ip()));

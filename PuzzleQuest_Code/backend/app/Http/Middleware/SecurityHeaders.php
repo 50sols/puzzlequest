@@ -6,11 +6,20 @@ final class SecurityHeaders {
         if(config('puzzlequest.enforce_tls') && app()->environment('production') && !$request->secure()) return response('HTTPS required',426);
         $started=hrtime(true);
         $requestId=(string)\Illuminate\Support\Str::uuid();
-        $r=$next($request);
+        $sampled=false;$sql=null;
+        try{
+            $sampled=$request->is('api/v1/*')&&random_int(1,\App\Services\PerformanceMetrics::SAMPLE_EVERY)===1;
+            if($sampled)$request->attributes->set('pq_sql_sample',['count'=>0,'ms'=>0.0,'slow'=>0]);
+        }catch(\Throwable $e){$sampled=false;}
+        try{$r=$next($request);}
+        finally{
+            if($sampled)$sql=$request->attributes->get('pq_sql_sample');
+            $request->attributes->remove('pq_sql_sample');
+        }
         $r->headers->set('X-Request-ID',$requestId);
         $elapsed=(hrtime(true)-$started)/1000000;
-        if($request->is('api/v1/*')){
-            try{app(\App\Services\PerformanceMetrics::class)->record($request->route()?->uri()??'', $r->getStatusCode(),$elapsed);}
+        if($sampled){
+            try{app(\App\Services\PerformanceMetrics::class)->record($request->route()?->uri()??'', $r->getStatusCode(),$elapsed,is_array($sql)?$sql:null,true);}
             catch(\Throwable $e){/* Optional telemetry must never fail a request. */}
         }
         if($request->is('api/*')&&($elapsed>=500||$r->getStatusCode()>=500)){

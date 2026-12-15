@@ -148,3 +148,7 @@ AP08/C04/C10/D10/E02: weekly ranking selects only public identity/ranking column
 ## Versioned catalog delta source batch
 
 AP07/D02: opt-in sync=2 uses a fixed 256-slot, 45-minute local file-cache inventory of level and section digests (max 512 levels), not full private data. Exact base revision and signer required; level upserts, tombstones and order plus changed metadata sections, signed canonical delta where configured. Full response on collision, expiry, larger delta or legacy request. Client verifies canonical SHA-256, validates base/order/sections and retries full on corrupt delta, persists reconstructed projection without claiming a full signature. Server still builds authoritative catalog each request; production bandwidth, cache behavior and device acceptance pending. Added backend and client regressions. No new payload path.
+
+## Sampled SQL metrics and cache-owner hardening
+
+AP08/AP13: sample before middleware execution, accumulate query count/time and >=100ms query count through one boot listener; no SQL strings, bindings, or user identifiers captured; old sample rows report unknown SQL values, excludes boot phase. Dashboard displays average count/time and slow query samples; CPU/cache-hit measurements still explicitly unavailable. Explicit owner equality added to delta cache base validation, beyond player-bound revision. Added aggregation regression. Previous exact head cc1210a passed both Laravel and Flutter; new exact-head CI pending.
