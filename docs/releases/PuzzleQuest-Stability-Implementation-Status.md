@@ -104,3 +104,7 @@ Run 49488449538 reported 148 Flutter tests passed / 9 failed; Laravel failed its
 ## Race/compatibility source batch
 
 A06/A07/A10/D01/E05/AP03/AP14: serialize live heartbeat/terminal transitions, lock challenge before processing its attempt events, recheck friendship/open challenge limit inside serialized creation and enforce neutral prestart expiry even if an inconsistent legacy run exists. Explicit connectivity retry bypasses only local transport cooldown, not server Retry-After; screen clears query/offline task snapshots on account switch. Release workflow verifies expanded manifest exact equality rather than obsolete count. Actual MySQL contention/terminal snapshot and old-client compatibility still require acceptance.
+
+## Optional-read scope regression coverage
+
+Explicit foreground reads and /me recovery are excluded from the staged optional limiter for coordinated clients. Only tagged background GETs count; legacy enforcement remains owner opt-in (all). Added two-account/legacy/foreground/rate-limit/default-policy and explicit-reconnect tests. No final acceptance run dispatched. The existing global API limits still apply.

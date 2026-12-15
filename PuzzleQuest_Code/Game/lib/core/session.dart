@@ -181,7 +181,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       if(api.token!=bearer)return;
       if(catalog&&now.difference(_lastLiveCatalog)>=Duration(seconds:catalogRefreshSeconds)){
         _lastLiveCatalog=DateTime.now();
-        await refreshCatalog();
+        await refreshCatalog(background:true);
       }
     }catch(_){/* Retain the last verified state during transport errors. */}
     finally{_liveRefreshBusy=false;}
@@ -624,14 +624,14 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     notifyListeners();
   }
-  Future<void> refreshCatalog() {
+  Future<void> refreshCatalog({bool background=false}) {
     if(!authenticated)return Future<void>.value();
-    return _catalogRefresh??=_refreshCatalog().whenComplete((){_catalogRefresh=null;});
+    return _catalogRefresh??=_refreshCatalog(background:background).whenComplete((){_catalogRefresh=null;});
   }
-  Future<void> _refreshCatalog() async {
+  Future<void> _refreshCatalog({bool background=false}) async {
     final bearer=api.token;
     if(bearer==null)return;
-    final result = await api.get('catalog');
+    final result = await api.get('catalog',background:background);
     if(api.token!=bearer)return;
     final incoming=obj(result['catalog']);
     final previous=Map<String,dynamic>.of(catalogData)..remove('generated_at');

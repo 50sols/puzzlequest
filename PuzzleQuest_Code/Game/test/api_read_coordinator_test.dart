@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -49,5 +50,24 @@ void main() {
     expect(count, 1);
     await api.post('missions/claim');
     expect(count, 2);
+  });
+
+  test('explicit reconnect bypasses local outage cooldown, not server throttling', () async {
+    var count=0;
+    var online=false;
+    final api=ApiClient(client:MockClient((request) async {
+      count++;
+      if(!online)throw const SocketException('offline');
+      expect(request.headers['X-PQ-Read-Coordinator'],'1');
+      expect(request.headers['X-PQ-Background-Read'],isNull);
+      return http.Response('{}',200);
+    }));
+    addTearDown(api.dispose);
+    await expectLater(api.get('missions',background:true),throwsA(isA<ApiException>()));
+    await expectLater(api.get('missions',background:true),throwsA(isA<ApiException>()));
+    expect(count,1);
+    online=true;
+    await api.get('missions');
+    expect(count,2);
   });
 }

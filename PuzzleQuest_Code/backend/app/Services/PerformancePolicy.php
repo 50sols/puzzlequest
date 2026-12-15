@@ -10,7 +10,7 @@ final class PerformancePolicy {
     public const ENFORCEMENT=['observe','opt_in','all'];
     public const READS=[
         'api/v1/missions'=>6,'api/v1/catalog'=>4,'api/v1/collections'=>6,
-        'api/v1/village'=>10,'api/v1/shop'=>10,'api/v1/me'=>10,
+        'api/v1/village'=>10,'api/v1/shop'=>10,
         'api/v1/offline-downloads/{world}/status'=>12,
     ];
     public static function normalize(mixed $raw): array {
@@ -34,8 +34,12 @@ final class PerformancePolicy {
         $route=$request->route()?->uri();
         if(!$request->isMethod('GET')||!isset(self::READS[$route]))return null;
         $policy=self::current();
-        if($policy['enforcement']==='observe'||($policy['enforcement']==='opt_in'&&
-            $request->header('X-PQ-Read-Coordinator')!=='1'))return null;
+        if($policy['enforcement']==='observe')return null;
+        $coordinated=$request->header('X-PQ-Read-Coordinator')==='1';
+        // Coordinated foreground reads include manual refresh and live-board
+        // preparation. Do not throttle those under the optional-read policy.
+        if($coordinated&&$request->header('X-PQ-Background-Read')!=='1')return null;
+        if(!$coordinated&&$policy['enforcement']==='opt_in')return null;
         $key='pq:optional-read:v1:'.$uid.':'.$route;
         try {
             if(RateLimiter::tooManyAttempts($key,self::READS[$route]))

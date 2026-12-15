@@ -1,7 +1,7 @@
 <?php
 namespace Tests\Feature;
 
-use App\Services\{Identity,Rewards,Wallet};
+use App\Services\{Identity,Rewards,Wallet,PerformancePolicy};
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -54,5 +54,21 @@ final class ReadPerformanceContractTest extends TestCase {
         ]);
         $this->assertTrue($rewards->missions($one)[0]['claimed']);
         $this->assertFalse($rewards->missions($two)[0]['claimed']);
+    }
+
+    public function test_optional_limits_are_scoped_and_never_block_coordinated_foreground_or_legacy_in_opt_in(): void {
+        config(['puzzlequest.performance'=>['mode'=>'critical','enforcement'=>'opt_in']]);
+        $one=app(Identity::class)->guest(['device_name'=>'One','platform'=>'android','device_id'=>(string)Str::uuid()]);
+        $two=app(Identity::class)->guest(['device_name'=>'Two','platform'=>'android','device_id'=>(string)Str::uuid()]);
+        $h=['Authorization'=>'Bearer '.$one['access_token'],'X-PQ-Read-Coordinator'=>'1','X-PQ-Background-Read'=>'1'];
+        for($i=0;$i<6;$i++)$this->getJson('/api/v1/missions',$h)->assertOk();
+        $this->getJson('/api/v1/missions',$h)->assertStatus(429)->assertHeader('Retry-After');
+        $this->getJson('/api/v1/missions',['Authorization'=>$h['Authorization'],'X-PQ-Read-Coordinator'=>'1'])->assertOk();
+        $this->getJson('/api/v1/missions',['Authorization'=>$h['Authorization']])->assertOk();
+        $this->getJson('/api/v1/me',$h)->assertOk();
+        $h['Authorization']='Bearer '.$two['access_token'];
+        $this->getJson('/api/v1/missions',$h)->assertOk();
+        $this->getJson('/api/v1/status')->assertOk()->assertJsonPath('performance.visible_seconds',300);
+        $this->assertSame(['mode'=>'normal','enforcement'=>'observe'],PerformancePolicy::normalize(['mode'=>'bad','enforcement'=>'bad']));
     }
 }

@@ -77,7 +77,7 @@ class ApiClient {
       return Future.value(objJson(jsonDecode(jsonEncode(_activity))));
     }
     late final Future<Map<String,dynamic>> future;
-    future = _send('GET',path).then((data){
+    future = _send('GET',path,null,false,null,background).then((data){
       if(generation != _sessionGeneration) {
         throw const ApiException(401,'Session changed');
       }
@@ -128,10 +128,11 @@ class ApiClient {
       _send('POST', path, json, true, operationKey);
 
   Future<Map<String, dynamic>> _send(String method, String path,
-      [Map<String, dynamic>? body, bool idempotent = false, String? operationKey]) async {
+      [Map<String, dynamic>? body, bool idempotent = false, String? operationKey, bool background=false]) async {
     final headers = <String, String>{
       'Accept': 'application/json',
       'X-PQ-Read-Coordinator': '1',
+      if(background && method=='GET') 'X-PQ-Background-Read':'1',
       'Content-Type': 'application/json',
       if (token != null) 'Authorization': 'Bearer $token',
       if (idempotent && method != 'GET') 'Idempotency-Key': operationKey ?? _uuid.v4(),
