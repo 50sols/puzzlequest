@@ -51,7 +51,7 @@ Future<bool> showFriendChallengePicker(BuildContext context,
             Wrap(spacing:8,children:[
               ChoiceChip(label:Text(session.tr('غير متزامن (48 ساعة)','Async (48 hours)')),
                 selected:mode=='async',onSelected:(_)=>update(()=>mode='async')),
-              ChoiceChip(label:Text(session.tr('مباشر (10 دقائق)','Live (10 minutes)')),
+              ChoiceChip(label:Text(session.tr('مباشر (60 ثانية للتجهيز)','Live (60s setup)')),
                 selected:mode=='live',onSelected:(_)=>update(()=>mode='live')),
             ]),
             const SizedBox(height:10),
@@ -157,6 +157,56 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
   Widget _tag(bool online)=>Text(online?s.tr('متصل','Online'):s.tr('غير متصل','Offline'),
     style:TextStyle(fontSize:11,fontWeight:FontWeight.bold,
       color:online?const Color(0xFF56E486):PQColors.muted));
+  Future<void> _chooseLiveStage(Map<String,dynamic> friend) async {
+    if(_acting||s.offline)return;
+    final friendId=number(friend['player_id']);
+    if(friendId<=0)return;
+    final worlds=s.worlds.map(obj).where((w)=>w['published']==true).toList();
+    worlds.sort((a,b)=>number(a['position']).compareTo(number(b['position'])));
+    final available=s.levels.where((l)=>l.published&&l.downloadable).toList();
+    final selected=await showModalBottomSheet<LevelSpec>(
+      context:context,isScrollControlled:true,showDragHandle:true,
+      builder:(sheet){
+        String? worldId;
+        return StatefulBuilder(builder:(sheet,update){
+          final candidates=available.where((l)=>l.worldId==worldId).toList();
+          return SafeArea(child:FractionallySizedBox(heightFactor:.75,child:Column(
+            children:[
+              Padding(padding:const EdgeInsets.all(12),child:Text(
+                '${s.tr('تحدي مباشر مع','Live challenge with')} ${friend['name']}',
+                style:Theme.of(sheet).textTheme.titleLarge)),
+              if(worldId!=null)ListTile(leading:const Icon(Icons.arrow_back),
+                title:Text(s.tr('العودة للعوالم','Back to worlds')),
+                onTap:()=>update(()=>worldId=null)),
+              Expanded(child:ListView(
+                children:worldId==null?[
+                  for(final world in worlds)
+                    ListTile(title:Text(localized(world['title'],s.arabic)),
+                      subtitle:Text('${available.where((l)=>l.worldId==world['id']).length} ${s.tr('مرحلة','stages')}'),
+                      trailing:const Icon(Icons.chevron_right),
+                      onTap:available.any((l)=>l.worldId==world['id'])
+                        ?()=>update(()=>worldId='${world['id']}'):null),
+                ]:[
+                  for(final level in candidates)
+                    ListTile(leading:const Icon(Icons.extension,color:PQColors.gold),
+                      title:Text('${level.code} · ${localized(level.title,s.arabic)}'),
+                      onTap:()=>Navigator.pop(sheet,level)),
+                ])),
+            ],
+          )));
+        });
+      });
+    if(!mounted||selected==null)return;
+    final confirm=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:Text(s.tr('إرسال تحدي مباشر؟','Send live challenge?')),
+      content:Text('${friend['name']} · ${selected.code} · ${localized(selected.title,s.arabic)}'),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx,false),child:Text(s.tr('إلغاء','Cancel'))),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:Text(s.tr('إرسال','Send'))),
+      ]));
+    if(!mounted||confirm!=true)return;
+    await _act(()=>s.api.post('social/challenges',{'friend_user_id':friendId,'mode':'live','level_id':selected.id}));
+  }
   Widget _friend(Map<String,dynamic> f)=>Card(
     color:const Color(0xFF23123F),margin:const EdgeInsets.symmetric(vertical:4),
     child:ListTile(
@@ -168,7 +218,9 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
       trailing:PopupMenuButton<String>(tooltip:s.tr('خيارات الصديق','Friend options'),
         onSelected:(action){
           final id=number(f['player_id']);
-          if(action=='challenge'){
+          if(action=='live'){
+            unawaited(_chooseLiveStage(f));
+          }else if(action=='challenge'){
             final levels=s.levels.where((v)=>v.published).toList();
             if(levels.isEmpty)return;
             widget.onSelectStage(levels.first);
@@ -176,7 +228,8 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
           else if(action=='block')_act(()=>s.api.post('social/friends/$id/block'));
         },
         itemBuilder:(_)=>[
-          PopupMenuItem(value:'challenge',child:Text(s.tr('⚔️ تحدي','⚔️ Challenge'))),
+          PopupMenuItem(value:'live',child:Text(s.tr('⚔️ تحدي مباشر','⚔️ Live challenge'))),
+          PopupMenuItem(value:'challenge',child:Text(s.tr('تحدي مرحلة (السابق)','Stage challenge (legacy)'))),
           PopupMenuItem(value:'remove',child:Text(s.tr('إلغاء الصداقة','Remove friend'))),
           PopupMenuItem(value:'block',child:Text(s.tr('حظر','Block'))),
         ]),
