@@ -4,8 +4,21 @@ use App\Support\Json;
 use Illuminate\Support\Facades\{DB,Storage,Schema};
 use Illuminate\Support\Str;
 final class Backups {
-    public function create(): array {return $this->createWithBase(null);}
-    public function createIncremental(string $base): array {return $this->createWithBase($base);}
+    public function create(): array {return $this->createManual(null);}
+    public function createIncremental(string $base): array {return $this->createManual($base);}
+    /** The updater already owns the update-operation lock for its entire apply. */
+    public function createForUpdate(): array {
+        if(!app()->isDownForMaintenance())throw new \RuntimeException('Update backup requires maintenance');
+        return $this->createWithBase(null);
+    }
+    private function createManual(?string $base): array {
+        $lock=fopen(storage_path('framework/update-operation.lock'),'c+');
+        if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);throw new \RuntimeException('System operation is busy');}
+        try{
+            if(app()->isDownForMaintenance()||DB::table('system_releases')->whereIn('state',['queued','backing_up','installing','recovery_required'])->exists())throw new \RuntimeException('Update or recovery pending');
+            return $this->createWithBase($base);
+        }finally{flock($lock,LOCK_UN);fclose($lock);}
+    }
     private function createWithBase(?string $base): array {
         $lock=fopen(storage_path('framework/backup-operation.lock'),'c+');
         if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);throw new \RuntimeException('Another backup is running');}
@@ -48,7 +61,7 @@ final class Backups {
                 if(!is_string($name)||!$this->contentEntry($name))continue;
                 if(isset($index[$name]))throw new \RuntimeException('Duplicate content in base');
                 $stream=$zip->getStream($name);if(!$stream)throw new \RuntimeException('Base content unavailable');
-                try{$hash=hash_init('sha256');hash_update_stream($hash,$stream);$index[$name]=hash_final($hash);}finally{fclose($stream);}
+                try{$hash=hash_init('sha256');if(hash_update_stream($hash,$stream)===false)throw new \RuntimeException('Base content hash failed');$index[$name]=hash_final($hash);}finally{fclose($stream);}
             }
             return ['name'=>$base,'sha256'=>$digest,'content'=>$index];
         }finally{if($opened)$zip->close();@unlink($plain);}

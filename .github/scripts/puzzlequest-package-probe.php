@@ -136,7 +136,56 @@ elseif($action==='prepare'){
         $zip->close();
     }finally{unlink($plain);}
     ensure(!glob(storage_path('app/private/backups/*.part*')),'Temporary plaintext or partial encrypted backup left behind');
-    $out=['installed'=>true,'backup_verified'=>true];
+    // Differential snapshots: reuse only equal published bytes, preserve a full
+    // DB and durable attachments, never inherit deleted or changed files.
+    $backups=app(\App\Services\Backups::class);
+    $fixture=public_path('content/ci-backup-fixture');
+    if(!is_dir($fixture))mkdir($fixture,0755,true);
+    file_put_contents($fixture.'/unchanged.txt','immutable asset');
+    file_put_contents($fixture.'/changed.txt','old asset');
+    file_put_contents($fixture.'/deleted.txt','old removed asset');
+    $full=$backups->create();
+    file_put_contents($fixture.'/changed.txt','new asset');unlink($fixture.'/deleted.txt');
+    file_put_contents($fixture.'/new.txt','new only');
+    $delta=$backups->createIncremental(basename($full['path']));
+    ensure($delta['kind']==='incremental_content'&&$delta['base']===basename($full['path'])&&$delta['reused_content_count']>0,'Differential did not reuse content');
+    $inventory=$backups->retentionInventory();$baseRow=null;$deltaRow=null;
+    foreach($inventory['entries'] as $entry){
+        if($entry['path']===$full['path'])$baseRow=$entry;
+        if($entry['path']===$delta['path'])$deltaRow=$entry;
+    }
+    ensure($baseRow&&$baseRow['reason']==='release_reference'&&!$baseRow['eligible'],'Differential base not protected');
+    ensure($deltaRow&&$deltaRow['base']===basename($full['path']),'Differential dependency missing');
+    $deltaPath=Storage::disk('local')->path($delta['path']);
+    $raw=storage_path('framework/ci-delta.zip');$materialized=storage_path('framework/ci-materialized.zip');
+    $backups->decrypt($deltaPath,$raw);
+    try{
+        $zip=new ZipArchive();ensure($zip->open($raw,ZipArchive::CHECKCONS)===true,'Differential unreadable');
+        ensure($zip->locateName('files/public/content/ci-backup-fixture/unchanged.txt')===false,'Unchanged bytes duplicated');
+        ensure($zip->getFromName('files/public/content/ci-backup-fixture/changed.txt')==='new asset','Changed bytes missing');
+        $zip->close();
+        $backups->materializeBackup($deltaPath,$materialized);
+        ensure($zip->open($materialized,ZipArchive::CHECKCONS)===true,'Materialized archive unreadable');
+        ensure($zip->getFromName('files/public/content/ci-backup-fixture/unchanged.txt')==='immutable asset','Inherited asset not restored');
+        ensure($zip->getFromName('files/public/content/ci-backup-fixture/changed.txt')==='new asset','Changed asset not restored');
+        ensure($zip->getFromName('files/public/content/ci-backup-fixture/new.txt')==='new only','New asset not restored');
+        ensure($zip->locateName('files/public/content/ci-backup-fixture/deleted.txt')===false,'Deleted content resurrected');
+        ensure($zip->locateName('database/users.jsonl')!==false&&$zip->getFromName('private/support/ci-upload.txt')==='private attachment','Differential not independently complete for database/support');
+        $zip->close();
+        $basePath=Storage::disk('local')->path($full['path']);
+        rename($basePath,$basePath.'.hidden');
+        try{
+            $bad=storage_path('framework/ci-missing-base.zip');$refused=false;
+            try{$backups->materializeBackup($deltaPath,$bad);}catch(RuntimeException $e){$refused=true;}
+            ensure($refused&&!is_file($bad),'Missing base accepted or plaintext left behind');
+            ensure($backups->retentionInventory()['dependency_unknown'],'Missing dependency not flagged');
+        }finally{rename($basePath.'.hidden',$basePath);}
+        $operation=fopen(storage_path('framework/update-operation.lock'),'c+');
+        ensure($operation!==false&&flock($operation,LOCK_EX|LOCK_NB),'Cannot hold update lock');
+        try{$refused=false;try{$backups->create();}catch(RuntimeException $e){$refused=true;}ensure($refused,'Manual backup collided with update');}
+        finally{flock($operation,LOCK_UN);fclose($operation);}
+    }finally{@unlink($raw);@unlink($materialized);}
+    $out=['installed'=>true,'backup_verified'=>true,'differential_verified'=>true];
 }elseif($action==='fail_upgrade'){
     $updates=app(\App\Services\Updates::class);
     $verified=$updates->verify($argv[3]);

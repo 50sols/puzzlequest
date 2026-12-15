@@ -197,7 +197,7 @@ final class Updates {
             $this->checkpoint($id,$journal);
             DB::table('system_releases')->where('id',$id)->update(['state'=>'backing_up','error'=>null,'updated_at'=>now()]);$claimed=true;
             if(Artisan::call('down',['--retry'=>60])!==0)throw new \RuntimeException('Cannot activate maintenance');
-            $maintenance=true;$journal['maintenance']=$this->maintenanceFingerprint();$this->checkpoint($id,$journal);$backup=$this->backups->create();
+            $maintenance=true;$journal['maintenance']=$this->maintenanceFingerprint();$this->checkpoint($id,$journal);$backup=$this->backups->createForUpdate();
             // Commit the recovery checkpoint before touching any installed file.
             if(DB::table('system_releases')->where('id',$id)->where('state','backing_up')->update(['state'=>'installing','backup_path'=>$backup['path'],'updated_at'=>now()])!==1)throw new \RuntimeException('Cannot persist apply checkpoint');
             $journal['phase']='apply';$this->checkpoint($id,$journal);$applyStarted=true;
