@@ -65,18 +65,18 @@ final class Backups {
     }
     private function createLocked(): array {
         Storage::disk('local')->makeDirectory('backups');$id=now()->format('Ymd-His').'-'.Str::uuid();$temporary=Storage::disk('local')->path('backups/'.$id.'.zip.part');$zip=new \ZipArchive();if($zip->open($temporary,\ZipArchive::CREATE|\ZipArchive::OVERWRITE)!==true)throw new \RuntimeException('Backup storage unavailable');
-        $dumpFiles=[];
+        $dumpFiles=[];$snapshot=false;
         try{
             // MySQL/MariaDB InnoDB repeatable-read snapshot. Do not change session
             // transaction isolation or start a nested transaction inside a caller.
             if(DB::transactionLevel()!==0)throw new \RuntimeException('Backup requires its own database snapshot');
             if(DB::getDriverName()==='mysql')DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-            DB::beginTransaction();
+            DB::beginTransaction();$snapshot=true;
             $schema=[];foreach(Schema::getTables()as$table){$name=$table['name'];if(!preg_match('/^[A-Za-z0-9_]+$/D',$name))throw new \RuntimeException('Unsafe database identifier');
                 if(DB::getDriverName()==='mysql')$schema[$name]=((array)DB::selectOne('SHOW CREATE TABLE `'.$name.'`'))['Create Table'];else $schema[$name]=DB::table('sqlite_master')->where('type','table')->where('name',$name)->value('sql');
                 $dump=$temporary.'.'.$name.'.jsonl';$dumpFiles[]=$dump;$rows=fopen($dump,'xb');if(!$rows)throw new \RuntimeException('Backup dump unavailable');chmod($dump,0600);try{foreach(DB::table($name)->cursor()as$row){$line=Json::encode((array)$row)."\n";if(fwrite($rows,$line)!==strlen($line))throw new \RuntimeException('Backup dump write failed');}}finally{fclose($rows);}if(!$zip->addFile($dump,'database/'.$name.'.jsonl'))throw new \RuntimeException('Cannot archive database dump');
             }
-            DB::commit();
+            DB::commit();$snapshot=false;
             if(!$zip->addFromString('database/schema.json',Json::encode(['driver'=>DB::getDriverName(),'tables'=>$schema])))throw new \RuntimeException('Cannot archive database schema');
             // In the fixed cPanel layout the true public files are NOT under base_path('public').
             // Restore tools expect live web-root content in files/public/.
@@ -113,7 +113,7 @@ final class Backups {
                 }
             }
             foreach(['artisan','composer.json','composer.lock']as$file)$this->addFile($zip,base_path($file),'files/'.$file);$zip->addFromString('backup.json',Json::encode(['version'=>app(Updates::class)->version(),'created_at'=>now()->toIso8601String(),'requires_same_app_key'=>true,'contains_env'=>false]));
-        }catch(\Throwable $e){if(DB::transactionLevel()>0)DB::rollBack();try{$zip->close();}finally{foreach($dumpFiles as $dump)@unlink($dump);@unlink($temporary);}throw $e;}
+        }catch(\Throwable $e){if($snapshot&&DB::transactionLevel()>0)DB::rollBack();try{$zip->close();}finally{foreach($dumpFiles as $dump)@unlink($dump);@unlink($temporary);}throw $e;}
         try{if(!$zip->close())throw new \RuntimeException('Backup archive close failed');}catch(\Throwable $e){@unlink($temporary);throw $e;}finally{foreach($dumpFiles as $dump)@unlink($dump);}
         $relative='backups/'.$id.'.pqb';$target=Storage::disk('local')->path($relative);$partial=$target.'.part';try{$this->encrypt($temporary,$partial);chmod($partial,0600);
             // Verify every encrypted frame and final tag against the original ZIP
