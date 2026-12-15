@@ -120,3 +120,7 @@ AP02/AP03/AP04/AP12: cap optional in-flight reads at four, defer overflow (no qu
 ## Adaptive policy source batch
 
 AP09/AP13: owner opt-in Auto mode evaluated by existing minute scheduler, independent of enforcement switch. Requires sustained sampled optional-route request rate AND latency for escalation, slower five-minute recovery, no escalation from low-confidence samples, stale observation fallback to Normal; manual override always wins. Presence intervals bounded to 30–60s to preserve existing 90s online threshold. Explicitly sample-based, not host CPU measurement. Added deterministic hysteresis/manual override regression; actual hosting calibration and scheduler/provider acceptance remain open. No new payload path.
+
+## Ad policy and notification registration source batch
+
+AP12/D06/E05: coalesce ad configuration reads and discard stale-account policy responses; retain immediate fail-closed behavior rather than lengthen monetization kill-switch staleness. Single-flight consent sync and push configuration per bearer; deduplicate same confirmed registration for 15 minutes, invalidate on consent disable/account or token change; guard delayed native callbacks and disposal. Added ad-policy account isolation test. Actual FCM/APNs/consent and SSV device acceptance remain open.

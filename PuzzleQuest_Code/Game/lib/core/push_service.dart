@@ -30,6 +30,13 @@ class PushService {
   StreamSubscription<RemoteMessage>? _foregroundSubscription;
   StreamSubscription<RemoteMessage>? _openedSubscription;
   bool _initialMessageRead=false;
+  bool _disposed=false;
+  int _consentEpoch=0;
+  String? _registeredBearer,_registeredToken;
+  DateTime? _registeredAt;
+  String? _configBearer;
+  Future<bool>? _configTask;
+  bool _current(int epoch,String? bearer)=>!_disposed&&epoch==_consentEpoch&&bearer!=null&&session.api.token==bearer;
   String registrationState = 'not_requested';
 
   /// FCM does not automatically display incoming messages in the foreground.
@@ -51,19 +58,31 @@ class PushService {
 
   /// An OS "Allow" response is not proof that a device is registered.
   /// Only a successful authenticated POST /push/devices marks it registered.
-  Future<bool> configure({required bool userConsent}) async {
-    if(!userConsent){registrationState='consent_off';return false;}
+  Future<bool> configure({required bool userConsent}) {
+    if(!userConsent)return disable().then((_)=>false);
+    if(_disposed)return Future.value(false);
+    final bearer=session.api.token;
+    if(_configTask!=null&&_configBearer==bearer)return _configTask!;
+    final epoch=++_consentEpoch;_configBearer=bearer;
+    late final Future<bool> task;
+    task=_configure(epoch,bearer).whenComplete((){if(identical(_configTask,task))_configTask=null;});
+    _configTask=task;return task;
+  }
+  Future<bool> _configure(int epoch,String? bearer) async {
     if(!enabledInBuild){registrationState='build_not_configured';return false;}
     if(!session.authenticated){registrationState='login_required';return false;}
     if(!await hasSystemPermission()){
-      registrationState='os_permission_missing';return false;
+      if(_current(epoch,bearer))registrationState='os_permission_missing';return false;
     }
+    if(!_current(epoch,bearer))return false;
     try {
       await Firebase.initializeApp();
+      if(!_current(epoch,bearer))return false;
       final messaging=FirebaseMessaging.instance;
       await messaging.setAutoInitEnabled(true);
       final settings=await messaging.requestPermission(
         alert:true,badge:true,sound:true,provisional:false);
+      if(!_current(epoch,bearer))return false;
       if(settings.authorizationStatus!=AuthorizationStatus.authorized){
         registrationState='os_permission_missing';return false;
       }
@@ -71,6 +90,7 @@ class PushService {
         await messaging.setForegroundNotificationPresentationOptions(
           alert:true,badge:true,sound:true);
       }
+      if(!_current(epoch,bearer))return false;
       // Listen once while this consented session is active; never emit a
       // second local alert on iOS (where the system presents it directly).
       _openedSubscription ??= FirebaseMessaging.onMessageOpenedApp.listen((event){
@@ -94,31 +114,43 @@ class PushService {
         ));
       });
       final token=await messaging.getToken();
+      if(!_current(epoch,bearer))return false;
       if(token==null || token.isEmpty){
         registrationState='fcm_token_unavailable';return false;
       }
-      await _register(token);
+      await _register(token,epoch,bearer);
+      if(!_current(epoch,bearer))return false;
       registrationState='registered';
       await _tokenSubscription?.cancel();
+      if(!_current(epoch,bearer))return false;
       _tokenSubscription=messaging.onTokenRefresh.listen((token){
-        unawaited(_register(token).then((_){
-          registrationState='registered';
-        }).catchError((Object _){registrationState='registration_failed';}));
+        if(!_current(epoch,bearer))return;
+        unawaited(_register(token,epoch,bearer).then((_){
+          if(_current(epoch,bearer))registrationState='registered';
+        }).catchError((Object _){if(_current(epoch,bearer))registrationState='registration_failed';}));
       });
       return true;
     } catch (_) {
-      registrationState='registration_failed';
+      if(_current(epoch,bearer))registrationState='registration_failed';
       rethrow;
     }
   }
-  Future<void> _register(String token) async {
+  Future<void> _register(String token,int epoch,String? bearer) async {
+    if(!_current(epoch,bearer))return;
+    if(_registeredBearer==bearer&&_registeredToken==token&&_registeredAt!=null&&
+        DateTime.now().difference(_registeredAt!)<const Duration(minutes:15))return;
     await session.api.post('push/devices',{
       'token':token,
       'platform':defaultTargetPlatform==TargetPlatform.iOS?'ios':'android',
       'permission':true,
     });
+    if(_current(epoch,bearer)){
+      _registeredBearer=bearer;_registeredToken=token;_registeredAt=DateTime.now();
+    }
   }
   Future<void> disable() async {
+    _consentEpoch++;_configTask=null;_configBearer=null;
+    _registeredBearer=null;_registeredToken=null;_registeredAt=null;
     registrationState='consent_off';
     await _tokenSubscription?.cancel();
     await _foregroundSubscription?.cancel();
@@ -134,6 +166,8 @@ class PushService {
     }catch(_){ /* Server consent remains OFF independently. */ }
   }
   void dispose(){
+    _disposed=true;_consentEpoch++;_configTask=null;
+    _registeredBearer=null;_registeredToken=null;_registeredAt=null;
     _tokenSubscription?.cancel();
     _foregroundSubscription?.cancel();
     _openedSubscription?.cancel();

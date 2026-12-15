@@ -808,13 +808,25 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Apply the installation's saved consent after guest creation, sign-in,
   /// OTP verification and cold-start recovery (without showing OS UI again).
-  Future<void> syncStoredNotificationChoice() async {
+  Future<void>? _notificationSync;
+  String? _notificationSyncBearer;
+  Future<void> syncStoredNotificationChoice(){
+    final bearer=api.token;
+    if(_disposed||bearer==null)return Future.value();
+    if(_notificationSync!=null&&_notificationSyncBearer==bearer)return _notificationSync!;
+    _notificationSyncBearer=bearer;
+    late final Future<void> task;
+    task=_syncStoredNotificationChoice(bearer).whenComplete((){if(identical(_notificationSync,task))_notificationSync=null;});
+    _notificationSync=task;return task;
+  }
+  Future<void> _syncStoredNotificationChoice(String bearer) async {
     // A QA login must never disable an existing production FCM opt-in.
     if(!PushService.enabledInBuild || !authenticated || offline)return;
     final prefs=await SharedPreferences.getInstance();
     final saved=prefs.getBool(PushService.choiceKey);
     if(saved==null)return;
     final permitted=saved && await PushService.hasSystemPermission();
+    if(_disposed||api.token!=bearer)return;
     try {
       final current=obj(player['preferences']);
       if(current['push']!=permitted){
@@ -824,10 +836,12 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
             'personalized_ads':current['personalized_ads']==true,
             'promotional_push':current['promotional_push']==true},
         });
+        if(_disposed||api.token!=bearer)return;
         player={...player,'preferences':{...current,'push':permitted}};
         await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
         notifyListeners();
       }
+      if(_disposed||api.token!=bearer)return;
       if(permitted)await configurePush(true);
       else await configurePush(false);
     } catch (_) {
@@ -839,7 +853,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     _pushService ??= PushService(this);
     if(consent){await _pushService!.configure(userConsent:true);}
     else{await _pushService!.disable();}
-    notifyListeners();
+    if(!_disposed)notifyListeners();
   }
 
   Future<bool> retryPushRegistration() async {
