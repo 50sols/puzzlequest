@@ -147,6 +147,9 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
       final result=await session.api.get('social/live');
       if(!mounted||!_inForeground||uid!=number(session.player['id']))return;
       final feed=arr(result['challenges']).map(obj).toList();
+      final activeIds=feed.map((entry)=>'${entry['id']}').toSet();
+      _handledChallengeRequests.retainAll(activeIds);
+      _openedLiveChallenges.retainAll(activeIds);
       final live=feed.where((entry)=>entry['state']=='accepted'&&entry['mode']=='live'&&
         !_openedLiveChallenges.contains('${entry['id']}')).toList();
       if(live.isNotEmpty){await _openLiveChallenge(live.first);return;}
@@ -158,9 +161,18 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
       final id='${invite['id']}';
       _handledChallengeRequests.add(id);
       _showingChallengeRequest=true;
+      Timer? expiryTimer;
       final choice=await showDialog<bool>(
         context:_navigator.currentContext!,barrierDismissible:false,
-        builder:(ctx)=>AlertDialog(
+        builder:(ctx){
+          final deadline=number(invite['setup_deadline_ms']);
+          final server=number(invite['server_time_ms']);
+          if(invite['mode']=='live'&&deadline>0&&server>0&&expiryTimer==null){
+            expiryTimer=Timer(Duration(milliseconds:(deadline-server).clamp(0,60000).toInt()),(){
+              if(ctx.mounted&&(ModalRoute.of(ctx)?.isCurrent??false))Navigator.pop(ctx);
+            });
+          }
+          return AlertDialog(
           title:Text(session.tr('⚔️ تحدي بازل جديد','⚔️ New puzzle challenge')),
           content:Column(mainAxisSize:MainAxisSize.min,children:[
             Text(invite['mode']=='general'?session.tr('تحدي عام لمدة 48 ساعة؛ العب المراحل العادية.','General challenge for 48 hours; play normal stages.'):session.tr('لا يبدأ التحدي المباشر قبل جاهزية الجهازين.',
@@ -176,7 +188,8 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
             FilledButton(onPressed:()=>Navigator.pop(ctx,true),
               child:Text(session.tr('قبول','Accept'))),
           ],
-        ));
+        );});
+      expiryTimer?.cancel();
       if(choice==null){_handledChallengeRequests.remove(id);return;}
       if(mounted&&uid==number(session.player['id'])){
         try{
