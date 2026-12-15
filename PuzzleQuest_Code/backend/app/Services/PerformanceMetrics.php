@@ -117,8 +117,9 @@ final class PerformanceMetrics {
         }
         return $out;
     }
-    public function report(int $minutes=15): array {
-        $minutes=max(1,min(self::MINUTES,$minutes));$now=intdiv(time(),60);$rows=[];
+    public function report(int $minutes=15,int $offset=0): array {
+        $minutes=max(1,min(self::MINUTES,$minutes));$offset=max(0,min(self::MINUTES-$minutes,$offset));
+        $now=intdiv(time(),60)-$offset;$rows=[];
         // Exclude the partial current minute for comparable rates.
         for($m=$now-$minutes;$m<$now;$m++){
             $fp=@fopen($this->slot($m),'r');if(!$fp)continue;

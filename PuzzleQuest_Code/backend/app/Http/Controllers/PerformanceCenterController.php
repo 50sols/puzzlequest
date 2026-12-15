@@ -12,23 +12,21 @@ final class PerformanceCenterController extends Controller {
         $minutes=(int)($d['minutes']??15);
         $rows=$metrics->report($minutes);
         $capacityView=$r->is('admin/performance-center/capacity');
-        $capacity=null;
-        if($capacityView){
-            $active=null;
-            try{$active=DB::table('api_tokens')->join('users','users.id','=','api_tokens.user_id')
-                ->where('users.status','active')->where('api_tokens.expires_at','>',now())
-                ->where('api_tokens.last_activity_at','>=',now()->subMinutes(5))->distinct()->count('api_tokens.user_id');}catch(\Throwable $e){}
-            $liveRows=$minutes===5?$rows:$metrics->report(5);
-            $baseline=$settings->get('capacity_test_baseline',[]);
-            $capacity=self::capacity(is_array($baseline)?$baseline:[], $liveRows,$active,self::version(),PerformancePolicy::current(),PerformancePolicy::client()['mode'],time());
-        }
+        $active=null;
+        try{$active=DB::table('api_tokens')->join('users','users.id','=','api_tokens.user_id')
+            ->where('users.status','active')->where('api_tokens.expires_at','>',now())
+            ->where('api_tokens.last_activity_at','>=',now()->subMinutes(5))->distinct()->count('api_tokens.user_id');}catch(\Throwable $e){}
+        $liveRows=$minutes===5?$rows:$metrics->report(5);
+        $baseline=$capacityView?$settings->get('capacity_test_baseline',[]):[];
+        $capacity=self::capacity(is_array($baseline)?$baseline:[], $liveRows,$active,self::version(),PerformancePolicy::current(),PerformancePolicy::client()['mode'],time());
+        $comparison=!$capacityView&&$minutes<=30?self::compareWindows($metrics->report($minutes,$minutes),$rows):null;
         $versions=[];foreach($rows as $row)foreach($row['versions']??[] as $v=>$n){if(!isset($versions[$v])&&count($versions)>=32)$v='other';$versions[$v]=($versions[$v]??0)+$n;}arsort($versions);
         $queue=null;$failed=null;
         try{$queue=DB::table('jobs')->count();}catch(\Throwable $e){}
         try{$failed=DB::table('failed_jobs')->count();}catch(\Throwable $e){}
         return response()->view('admin.performance-center',[
             'rows'=>$rows,'minutes'=>$minutes,'policy'=>PerformancePolicy::current(),
-            'capacityView'=>$capacityView,'capacity'=>$capacity,'versions'=>$versions,
+            'capacityView'=>$capacityView,'capacity'=>$capacity,'versions'=>$versions,'comparison'=>$comparison,
             'client'=>PerformancePolicy::client(),'autoState'=>config('puzzlequest.performance_auto',[]),'queue'=>$queue,'ar'=>($d['lang']??'ar')==='ar',
             'opcache'=>function_exists('opcache_get_status')?(bool)(@opcache_get_status(false)['opcache_enabled']??false):null,
             'sampleEvery'=>PerformanceMetrics::SAMPLE_EVERY,
@@ -36,6 +34,31 @@ final class PerformanceCenterController extends Controller {
             'resourceSnapshot'=>$capacityView?$settings->get('hosting_resource_snapshot',[]):[],
             'providerSnapshot'=>$capacityView?$settings->get('hosting_provider_snapshot',[]):[],
         ])->header('Cache-Control','private, no-store');
+    }
+
+    /** Compare adjacent equal-length completed windows, never missing data as zero. */
+    public static function compareWindows(array $before,array $after): array {
+        $summarize=static function(array $rows): array {
+            $samples=0;$rpm=0.0;$errors=0;$cacheN=0;$hits=0;$sqlN=0;$queries=0.0;$sqlMs=0.0;
+            foreach($rows as $row){
+                $samples+=(int)($row['n']??0);$rpm+=(float)($row['rpm']??0);$errors+=(int)($row['errors']??0);
+                $cacheN+=(int)($row['cache_n']??0);$hits+=(int)($row['cache_hits']??0);
+                $n=(int)($row['sql_n']??0);$sqlN+=$n;
+                $queries+=$n*(float)($row['sql_avg_count']??0);$sqlMs+=$n*(float)($row['sql_avg_ms']??0);
+            }
+            return ['samples'=>$samples,'rpm'=>$samples?round($rpm,1):null,
+                'errors_pct'=>$samples?round(100*$errors/$samples,2):null,
+                'cache_hit_pct'=>$cacheN?round(100*$hits/$cacheN,2):null,
+                'sql_avg_count'=>$sqlN?round($queries/$sqlN,1):null,'sql_avg_ms'=>$sqlN?round($sqlMs/$sqlN,1):null];
+        };
+        $routes=[];
+        foreach(array_slice($after,0,10,true) as $route=>$row){
+            $old=$before[$route]??[];
+            $routes[$route]=['before_n'=>(int)($old['n']??0),'after_n'=>(int)($row['n']??0),
+                'before_p95'=>($old['n']??0)>=20?($old['p95']??null):null,
+                'after_p95'=>($row['n']??0)>=20?($row['p95']??null):null];
+        }
+        return ['before'=>$summarize($before),'after'=>$summarize($after),'routes'=>$routes];
     }
 
     /** Web-process measurements, never host-wide load presented as account usage. */

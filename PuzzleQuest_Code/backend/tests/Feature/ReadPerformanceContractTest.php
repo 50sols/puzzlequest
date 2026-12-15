@@ -67,6 +67,20 @@ final class ReadPerformanceContractTest extends TestCase {
         $this->assertNull($controller::normalizeQuota(['result'=>['status'=>0,'data'=>['bytes_used'=>0]]],$now));
     }
 
+    public function test_performance_comparison_distinguishes_unknown_from_zero_and_sample_coverage(): void {
+        $controller=\App\Http\Controllers\PerformanceCenterController::class;
+        $current=['api/v1/missions'=>['n'=>20,'rpm'=>40,'errors'=>0,'cache_n'=>10,'cache_hits'=>8,'sql_n'=>5,'sql_avg_count'=>3,'sql_avg_ms'=>2,'p95'=>100]];
+        $comparison=$controller::compareWindows([],$current);
+        $this->assertNull($comparison['before']['rpm']);
+        $this->assertNull($comparison['before']['errors_pct']);
+        $this->assertEquals(0,$comparison['after']['errors_pct']);
+        $this->assertEquals(80,$comparison['after']['cache_hit_pct']);
+        $this->assertSame(100,$comparison['routes']['api/v1/missions']['after_p95']);
+        $this->assertNull($comparison['routes']['api/v1/missions']['before_p95']);
+        $previous=['api/v1/missions'=>['n'=>19,'rpm'=>38,'errors'=>1,'p95'=>250]];
+        $this->assertNull($controller::compareWindows($previous,$current)['routes']['api/v1/missions']['before_p95']);
+    }
+
     public function test_activity_candidate_is_revalidated_for_privacy_and_name_changes(): void {
         $id=$this->player('Public player');
         app(Wallet::class)->change($id,'daily:read-contract',['coins'=>1]);
