@@ -169,7 +169,7 @@ final class AdminController extends Controller {
             case 'support_reply':abort_unless($module===10,403);$d=$r->validate(['id'=>'required|uuid|exists:support_tickets,id','body'=>'required|string|min:1|max:10000','state'=>'required|in:open,in_progress,waiting_for_player,resolved,closed']);DB::transaction(function()use($d,$admin){$t=DB::table('support_tickets')->where('id',$d['id'])->lockForUpdate()->first();DB::table('support_replies')->insert(['ticket_id'=>$t->id,'admin_id'=>$admin->id,'body'=>$d['body'],'created_at'=>now()]);DB::table('support_tickets')->where('id',$t->id)->update(['state'=>$d['state'],'updated_at'=>now()]);app(Notifications::class)->inbox($t->user_id,'support:'.Str::uuid(),'support',['ar'=>'رد على طلب الدعم','en'=>'Support reply'],['ar'=>'يوجد رد جديد على طلب المساعدة.','en'=>'There is a new reply to your support request.'],['screen'=>'help_support','ticket_id'=>$t->id]);});$subject=$d['id'];break;
             case 'backup':abort_unless($module===11,403);$result=app(Backups::class)->create();break;
             case 'update_verify':abort_unless($module===11,403);$r->validate(['archive'=>'required|file|max:524288']);$result=app(Updates::class)->verify($r->file('archive')->getRealPath());$subject=$result['id'];break;
-            case 'update_install':abort_unless($module===11,403);$d=$r->validate(['id'=>'required|uuid','confirm'=>'required|accepted']);$result=app(Updates::class)->install($d['id']);$subject=$d['id'];break;
+            case 'update_install':abort_unless($module===11,403);$d=$r->validate(['id'=>'required|uuid','confirm'=>'required|accepted','browser_fallback'=>'sometimes|boolean']);$result=$r->boolean('browser_fallback')?app(Updates::class)->install($d['id']):app(Updates::class)->enqueue($d['id']);$subject=$d['id'];break;
             case 'campaign':
                 abort_unless($module===12,403);
                 $d=$r->validate([
@@ -239,6 +239,7 @@ final class AdminController extends Controller {
             default:throw new \RuntimeException('Unknown settings group');
         }
     }
+    public function updateStatus(Request $r){$this->allow($r,11);$updates=app(Updates::class);$records=DB::table('system_releases')->orderByDesc('created_at')->limit(10)->get(['id','version','state','backup_path','updated_at']);return response()->view('admin.update-status',['records'=>$records,'version'=>$updates->version(),'busy'=>$updates->operationBusy(),'scheduler'=>Updates::schedulerReady(),'maintenance'=>app()->isDownForMaintenance()])->header('Cache-Control','private, no-store');}
     public function downloadBackup(Request $r,string $name){abort_unless($r->attributes->get('admin')->role==='owner',403);abort_unless(preg_match('/^[A-Za-z0-9-]+\.pqb$/D',$name)&&Storage::disk('local')->exists('backups/'.$name),404);return Storage::disk('local')->download('backups/'.$name);}
     public function supportImage(Request $r,string $id){$this->allow($r,10);$t=DB::table('support_tickets')->where('id',$id)->first();abort_unless($t&&$t->image_path&&Storage::disk('local')->exists($t->image_path),404);return response()->file(Storage::disk('local')->path($t->image_path),['Cache-Control'=>'no-store']);}
 }

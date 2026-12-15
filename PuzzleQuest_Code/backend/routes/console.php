@@ -9,7 +9,10 @@ Artisan::command('pq:install {--email=} {--name=Owner}',function(){
 })->purpose('Install an explicitly configured database; no default owner credentials');
 Artisan::command('pq:backup',function(){try{$this->line(Json::encode(app(\App\Services\Backups::class)->create()));return 0;}catch(\Throwable $e){$this->error('Backup failed; no successful backup was recorded.');return 1;}});
 Artisan::command('pq:tick',function(){
-    if(app()->isDownForMaintenance())return 0;\App\Jobs\DispatchPushBatch::dispatch();
+    if(app()->isDownForMaintenance())return 0;
+    \App\Services\Updates::schedulerHeartbeat();
+    if(app(\App\Services\Updates::class)->runQueued())return 0;
+    \App\Jobs\DispatchPushBatch::dispatch();
     try{\App\Services\PerformancePolicy::tick(app(\App\Services\Settings::class),app(\App\Services\PerformanceMetrics::class));}catch(\Throwable $e){/* Never block scheduled housekeeping for optional telemetry. */}
     DB::table('reward_requests')->where('state','pending')->where('expires_at','<',now())->update(['state'=>'expired','updated_at'=>now()]);
     DB::table('api_tokens')->where('expires_at','<',now())->delete();DB::table('oauth_challenges')->where('expires_at','<',now()->subDay())->delete();DB::table('otp_challenges')->where('created_at','<',now()->subDay())->delete();

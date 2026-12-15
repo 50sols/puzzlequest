@@ -112,7 +112,7 @@
 @if(isset($data['ticket'])&&$data['ticket'])<section><h2>{{ $data['ticket']->title }}</h2><p class="multiline">{{ $data['ticket']->description }}</p>@if($data['ticket']->image_path)<a href="/admin/support/{{ $data['ticket']->id }}/image">عرض الصورة الخاصة</a>@endif @foreach($data['replies'] as $reply)<blockquote>{{ $reply->body }}</blockquote>@endforeach</section>@endif
 @if($module===11&&isset($data['records']))
 <details class="release-history"><summary>📦 سجل الإصدارات والتحديثات ({{ count($data['records']) }}) — اضغط للفتح</summary>
-<section><h2>تاريخ الإصدارات</h2><p>قد يستمر التحديث بعد انتهاء مهلة المتصفح. لا تعِد رفع الحزمة أو تلغِ الصيانة أثناء النسخ أو التثبيت. راجع حالة الإصدار بعد عودة الموقع.</p><div class="table-wrap"><table><thead><tr><th>الإصدار</th><th>الحالة</th><th>التاريخ</th><th>معرف التحديث</th></tr></thead><tbody>
+<section><h2>تاريخ الإصدارات</h2><p><a class="pill" href="/admin/system-update-status">متابعة حالة التحديث / Scheduler</a></p><p>قد يستمر التحديث بعد انتهاء مهلة المتصفح. لا تعِد رفع الحزمة أو تلغِ الصيانة أثناء النسخ أو التثبيت. راجع حالة الإصدار بعد عودة الموقع.</p><div class="table-wrap"><table><thead><tr><th>الإصدار</th><th>الحالة</th><th>التاريخ</th><th>معرف التحديث</th></tr></thead><tbody>
 @forelse($data['records'] as $release)<tr><td>{{ $release->version }}</td><td>{{ $release->state }}</td><td>{{ $release->created_at }}</td><td>{{ $release->id }}</td></tr>@empty<tr><td colspan="4">لا توجد إصدارات مسجلة</td></tr>@endforelse
 </tbody></table></div></section></details>
 @endif

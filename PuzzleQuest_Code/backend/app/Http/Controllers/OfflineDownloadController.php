@@ -16,12 +16,14 @@ final class OfflineDownloadController extends Controller {
       Json::fail('published_world_not_found',404);
   return (int)$player->id;
  }
- private function current(int $uid,string $world):object {
-  $row=DB::table('offline_download_challenges')->where('user_id',$uid)
+ private function lookup(int $uid,string $world):?object {
+  return DB::table('offline_download_challenges')->where('user_id',$uid)
    ->where('world_id',$world)->where('state','!=','consumed')
    ->orderByDesc('created_at')
    ->orderByDesc('id')->first();
-  if($row)return $row;
+ }
+ private function current(int $uid,string $world):object {
+  $row=$this->lookup($uid,$world);if($row)return $row;
   $id=(string)Str::uuid();
   DB::table('offline_download_challenges')->insert([
     'id'=>$id,'user_id'=>$uid,'world_id'=>$world,
@@ -30,15 +32,15 @@ final class OfflineDownloadController extends Controller {
  }
  public function status(Request $r,string $world) {
   $uid=$this->uid($r,$world);
-  $data=DB::transaction(function()use($uid,$world){
+  $row=$this->lookup($uid,$world)??DB::transaction(function()use($uid,$world){
    DB::table('users')->where('id',$uid)->lockForUpdate()->first();
-   $row=$this->current($uid,$world);
-   return [
+   return $this->current($uid,$world);
+  },3);
+  $data=[
      'challenge_id'=>$row->id,'world_id'=>$world,
      'verified'=>(int)$row->progress,'required'=>self::REQUIRED,
      'ready'=>$row->state==='ready' && (int)$row->progress===self::REQUIRED,
    ];
-  },3);
   return response()->json($data)->header('Cache-Control','private, no-store');
  }
  public function consume(Request $r,string $world){

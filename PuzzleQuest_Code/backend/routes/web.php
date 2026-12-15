@@ -30,6 +30,7 @@ Route::middleware('administrator')->group(function(){
     Route::post('/admin/performance-center',[\App\Http\Controllers\PerformanceCenterController::class,'save'])->middleware('throttle:admin-login');
     Route::get('/admin/performance-center/capacity',[\App\Http\Controllers\PerformanceCenterController::class,'index'])->middleware('throttle:30,1');
     Route::post('/admin/performance-center/capacity',[\App\Http\Controllers\PerformanceCenterController::class,'saveCapacity'])->middleware('throttle:admin-login');
+    Route::get('/admin/system-update-status',[AdminController::class,'updateStatus'])->middleware('throttle:30,1');
     Route::get('/admin/catalog-visibility',[\App\Http\Controllers\CatalogVisibilityController::class,'index'])->middleware('throttle:30,1');
     Route::post('/admin/world-categories',[$categories,'save']);
     Route::post('/admin/world-categories/assign',[$categories,'assign']);
