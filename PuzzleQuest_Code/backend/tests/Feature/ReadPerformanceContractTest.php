@@ -138,6 +138,15 @@ final class ReadPerformanceContractTest extends TestCase {
         $this->assertDatabaseMissing('game_events',['id'=>$fresh['event_id']]);
     }
 
+    public function test_measured_mission_window_migration_is_present_and_retry_safe(): void {
+        $schema=\Illuminate\Support\Facades\Schema::class;
+        $this->assertTrue($schema::hasIndex('attempts','pq_attempts_mission_window'));
+        $migration=require database_path('migrations/2026_12_15_000002_attempt_mission_window_index.php');
+        $migration->up();$migration->up();
+        $index=collect($schema::getIndexes('attempts'))->firstWhere('name','pq_attempts_mission_window');
+        $this->assertSame(['user_id','state','completed_at'],$index['columns']);
+    }
+
     public function test_activity_candidate_is_revalidated_for_privacy_and_name_changes(): void {
         $id=$this->player('Public player');
         app(Wallet::class)->change($id,'daily:read-contract',['coins'=>1]);

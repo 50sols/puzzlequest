@@ -21,16 +21,19 @@
     "bootstrap/app.php",
     "config/admin_forms.php",
     "config/puzzlequest.php",
+    "database/migrations/2026_12_15_000002_attempt_mission_window_index.php",
     "resources/views/admin/module.blade.php",
     "resources/views/admin/performance-center.blade.php",
     "resources/views/admin/update-status.blade.php",
     "routes/console.php",
     "routes/web.php"
   ],
-  "notes": "Production incident follow-up: bounded mission read cache, privacy-revalidated activity candidate, sampled client versions/cache metrics, streamed backup and update state.",
+  "notes": "Production incident follow-up: bounded mission read cache, privacy-revalidated activity candidate, sampled client versions/cache metrics, streamed backup and update state. Measured mission time-window index with bounded online DDL.",
   "supported_from_versions": [
     "1.0.37"
   ],
-  "migrations": [],
+  "migrations": [
+    "2026_12_15_000002_attempt_mission_window_index.php"
+  ],
   "include_production_vendor": false
 }

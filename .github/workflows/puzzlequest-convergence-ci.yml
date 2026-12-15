@@ -84,6 +84,7 @@ jobs:
           php -l database/migrations/2026_12_14_000003_synchronized_live_arena.php
           php -l app/Http/Controllers/CatalogVisibilityController.php
           php -l database/migrations/2026_12_15_000001_general_challenges.php
+          php -l database/migrations/2026_12_15_000002_attempt_mission_window_index.php
           php -l app/Services/PerformancePolicy.php
           php -l app/Services/PerformanceMetrics.php
           php -l app/Http/Controllers/PerformanceCenterController.php
@@ -112,11 +113,11 @@ jobs:
           assert installed['guzzlehttp/psr7']=='3.6.1'
           policy=json.loads(Path('composer.json').read_text())['config']['policy']['advisories']['ignore-id']
           assert set(policy)=={'PKSA-4hy6-m98j-dz9f','PKSA-8qx3-n5y5-vvnd'}
-          expected=["app/Http/Controllers/AdminController.php","app/Http/Controllers/GameController.php","app/Http/Controllers/OfflineDownloadController.php","app/Http/Controllers/PerformanceCenterController.php","app/Http/Middleware/PlayerAuth.php","app/Http/Middleware/SecurityHeaders.php","app/Providers/AppServiceProvider.php","app/Services/Backups.php","app/Services/Game.php","app/Services/Identity.php","app/Services/PerformanceMetrics.php","app/Services/Rewards.php","app/Services/Updates.php","bootstrap/app.php","config/admin_forms.php","config/puzzlequest.php","resources/views/admin/module.blade.php","resources/views/admin/performance-center.blade.php","resources/views/admin/update-status.blade.php","routes/console.php","routes/web.php"]
+          expected=["app/Http/Controllers/AdminController.php","app/Http/Controllers/GameController.php","app/Http/Controllers/OfflineDownloadController.php","app/Http/Controllers/PerformanceCenterController.php","app/Http/Middleware/PlayerAuth.php","app/Http/Middleware/SecurityHeaders.php","app/Providers/AppServiceProvider.php","app/Services/Backups.php","app/Services/Game.php","app/Services/Identity.php","app/Services/PerformanceMetrics.php","app/Services/Rewards.php","app/Services/Updates.php","bootstrap/app.php","config/admin_forms.php","config/puzzlequest.php","database/migrations/2026_12_15_000002_attempt_mission_window_index.php","resources/views/admin/module.blade.php","resources/views/admin/performance-center.blade.php","resources/views/admin/update-status.blade.php","routes/console.php","routes/web.php"]
           assert len(spec['files'])==len(set(spec['files']))
           assert set(spec['files'])==set(expected)
           assert all(Path(f).is_file() and not Path(f).is_symlink() and '..' not in Path(f).parts for f in spec['files'])
-          assert spec['migrations']==[]
+          assert spec['migrations']==['2026_12_15_000002_attempt_mission_window_index.php']
           assert not any(f.startswith(('storage/','.env')) for f in spec['files'])
           assert Path('VERSION').read_text().strip()=='1.0.38'
           assert "'version' => '1.0.38'" in Path('config/puzzlequest.php').read_text()
@@ -136,7 +137,7 @@ jobs:
               env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']=base64.b64encode(bytes(key.verify_key)).decode()
               subprocess.run([sys.executable,'tools_build_cpanel_update.py','--out',d],check=True,env=env)
               p=pathlib.Path(d)/'PuzzleQuest-Update-v1.0.38.zip'
-              spec_migrations=[]
+              spec_migrations=['2026_12_15_000002_attempt_mission_window_index.php']
               with zipfile.ZipFile(p) as z:
                   assert z.testzip() is None
                   payload=z.read('release.json')

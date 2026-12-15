@@ -72,9 +72,9 @@ foreach($queries as $query){
     $explain=DB::select('EXPLAIN '.$query['query'],$query['bindings']);
     $plans[]=array_map(fn($row)=>array_intersect_key((array)$row,array_flip(['table','type','possible_keys','key','rows','Extra'])),$explain);
 }
-// Examine a mature player's historical data rather than assuming a new
-// index pays for itself on a tiny fresh account. This index exists ONLY in
-// the disposable CI database and is removed before the HTTP scenarios.
+// Examine a mature player's historical data in the disposable schema.
+ // The real migration is already applied by migrate; temporarily remove only
+ // its exact index for the baseline, then recreate using the real migration.
 $old=[];
 for($i=0;$i<4000;$i++){
     $at=now()->copy()->subDays(30+($i%365));
@@ -101,16 +101,21 @@ $runPlan=static function()use($missionQuery): array {
     return ['explain'=>array_map(fn($row)=>array_intersect_key((array)$row,array_flip(['table','type','key','rows','Extra'])),$explain),
         'actual_nodes'=>$nodes];
 };
+$index='pq_attempts_mission_window';
+verify(Schema::hasIndex('attempts',$index),'Fresh installation did not apply measured index');
+DB::statement('DROP INDEX '.$index.' ON attempts');
+DB::statement('ANALYZE TABLE attempts');
 $before=$runPlan();
-$index='ci_candidate_mission_window';
-DB::statement('CREATE INDEX '.$index.' ON attempts (user_id,state,completed_at)');
-try{
-    DB::statement('ANALYZE TABLE attempts');
-    $after=$runPlan();
-    verify(app(Rewards::class)->missions($uid)===$rows->values()->all(),'Candidate index changed mission results');
-}finally{DB::statement('DROP INDEX '.$index.' ON attempts');}
+$migration=require $base.'/database/migrations/2026_12_15_000002_attempt_mission_window_index.php';
+$migration->up();$migration->up(); // safe retry after completed DDL
+verify(Schema::hasIndex('attempts',$index),'Index retry did not preserve index');
+DB::statement('ANALYZE TABLE attempts');
+$after=$runPlan();
+verify(app(Rewards::class)->missions($uid)===$rows->values()->all(),'Measured index changed mission results');
+verify(($after['actual_nodes'][0]['key']??null)===$index,'Measured query did not choose mission index');
+verify(($after['actual_nodes'][0]['r_rows']??PHP_INT_MAX)<=120,'Mission range scan exceeded fixture row budget');
 echo json_encode(['candidate_index_experiment'=>['historical_attempts'=>4000,'before'=>$before,'after'=>$after,
-    'index'=>'(user_id,state,completed_at)','scope'=>'temporary CI index only; production DDL requires measured review and signed migration contract']],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+    'index'=>'(user_id,state,completed_at)','scope'=>'measured source migration on disposable MariaDB; no production DDL or hosting certification']],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
 // Restore the real clock before queue scheduling (available_at is epoch-based).
 \Carbon\Carbon::setTestNow();CarbonImmutable::setTestNow();
 // Validate real Laravel queue worker events on the same disposable schema.
