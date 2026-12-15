@@ -23,17 +23,29 @@ final class PerformanceCenterController extends Controller {
             $capacity=self::capacity(is_array($baseline)?$baseline:[], $liveRows,$active,self::version(),PerformancePolicy::current(),PerformancePolicy::client()['mode'],time());
         }
         $versions=[];foreach($rows as $row)foreach($row['versions']??[] as $v=>$n){if(!isset($versions[$v])&&count($versions)>=32)$v='other';$versions[$v]=($versions[$v]??0)+$n;}arsort($versions);
-        $queue=null;
+        $queue=null;$failed=null;
         try{$queue=DB::table('jobs')->count();}catch(\Throwable $e){}
+        try{$failed=DB::table('failed_jobs')->count();}catch(\Throwable $e){}
         return response()->view('admin.performance-center',[
             'rows'=>$rows,'minutes'=>$minutes,'policy'=>PerformancePolicy::current(),
             'capacityView'=>$capacityView,'capacity'=>$capacity,'versions'=>$versions,
             'client'=>PerformancePolicy::client(),'autoState'=>config('puzzlequest.performance_auto',[]),'queue'=>$queue,'ar'=>($d['lang']??'ar')==='ar',
             'opcache'=>function_exists('opcache_get_status')?(bool)(@opcache_get_status(false)['opcache_enabled']??false):null,
             'sampleEvery'=>PerformanceMetrics::SAMPLE_EVERY,
+            'failed'=>$failed,'runtime'=>self::runtime(),'history'=>$capacityView?[]:$metrics->history($minutes),
         ])->header('Cache-Control','private, no-store');
     }
 
+    /** Web-process measurements, never host-wide load presented as account usage. */
+    private static function runtime(): array {
+        $last=(int)@file_get_contents(storage_path('framework/pq-scheduler-heartbeat'));
+        $age=$last>0&&$last<=time()?time()-$last:null;
+        $free=function_exists('disk_free_space')?@disk_free_space(storage_path()):false;
+        return ['scheduler_age'=>$age,'scheduler_ready'=>$age!==null&&$age<=180,
+            'php_sapi'=>PHP_SAPI,'memory_limit'=>ini_get('memory_limit')?:null,
+            'execution_limit'=>ini_get('max_execution_time')!==false?ini_get('max_execution_time'):null,
+            'filesystem_free'=>$free===false?null:$free];
+    }
     private static function version(): string {return trim((string)@file_get_contents(base_path('VERSION')));}
     /** Conservative tested envelope, not a promise or CPU extrapolation.
      * The baseline is explicitly operator-entered, not automatically verified. */

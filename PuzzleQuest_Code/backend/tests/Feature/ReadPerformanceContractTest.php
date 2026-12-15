@@ -146,7 +146,8 @@ final class ReadPerformanceContractTest extends TestCase {
         app()->useStoragePath($tmp);
         try{
             $metrics->record('api/v1/missions',200,50,['count'=>4,'ms'=>12.5,'slow'=>0],true);
-            $metrics->record('api/v1/missions',429,100,['count'=>2,'ms'=>105,'slow'=>1],true);
+            $metrics->record('api/v1/missions',429,100,['count'=>2,'ms'=>105,'slow'=>1],true,false,null,false);
+            $metrics->record('api/v1/missions',503,500,null,true,false,null,true);
             $minute=intdiv(time(),60);
             $dir=$tmp.'/app/private/pq-performance';
             $file=$dir.'/'.($minute%60).'.json';
@@ -159,6 +160,13 @@ final class ReadPerformanceContractTest extends TestCase {
             $this->assertEquals(58.8,$row['sql_avg_ms']);
             $this->assertSame(1,$row['sql_slow_samples']);
             $this->assertSame(2,$row['sql_n']);
+            $this->assertSame(1,$row['unavailable']);
+            $this->assertSame(3,$row['status_n']);
+            $this->assertSame(1,$row['cache_misses']);
+            $history=$metrics->history(2);
+            $this->assertNull($history[0]['rpm']);
+            $this->assertSame(30,$history[1]['rpm']);
+            $this->assertSame(1,$history[1]['unavailable']);
         }finally{
             app()->useStoragePath($old);
             \Illuminate\Support\Facades\File::deleteDirectory($tmp);
