@@ -125,6 +125,59 @@ def summarize(samples, duration):
             "routes": {route: stats(rows) for route, rows in sorted(groups.items())}}
 
 
+def compare(before, after):
+    # Compare completed observations under the same synthetic scenario.
+    # A drop in achieved RPM at fixed offered load is not a reduction of
+    # avoidable client requests; it can mean degraded server throughput.
+    for key in ("target_rpm", "fixture_clients", "client_simulation", "operator_cache_label", "burst"):
+        if key not in before or key not in after or before[key] != after[key]:
+            raise ValueError("Unmatched workload: " + key)
+    a, b = before["duration_seconds"], after["duration_seconds"]
+    if a <= 0 or b <= 0 or abs(a - b) / max(a, b) > .05:
+        raise ValueError("Durations differ by more than 5%")
+    def delta(old, new):
+        result = {}
+        for key in ("requests", "actual_rpm", "error_pct", "p50_ms", "p95_ms", "p99_ms"):
+            x, y = old.get(key), new.get(key)
+            result[key] = {"before": x, "after": y,
+                           "difference": round(y - x, 2) if x is not None and y is not None else None}
+        return result
+    routes = {}
+    for route in sorted(set(before["routes"]) | set(after["routes"])):
+        if route in before["routes"] and route in after["routes"]:
+            routes[route] = delta(before["routes"][route], after["routes"][route])
+        else:
+            routes[route] = {"status": "missing_observation"}
+    return {"total": delta(before["total"], after["total"]), "routes": routes,
+            "scope": "Synthetic observed throughput/latency comparison; identical fixtures and policy must be operator-confirmed.",
+            "avoidable_request_reduction": None, "capacity": None}
+
+
+def compare_client(before, after):
+    # A matched real-client session trace must explicitly classify avoidable
+    # background requests; all optional requests are not necessarily avoidable.
+    for key in ("workload", "classification"):
+        if not isinstance(before.get(key), str) or not before[key].strip() or before[key] != after.get(key):
+            raise ValueError("Unmatched trace " + key)
+    for report in (before, after):
+        for key in ("duration_seconds", "request_count", "optional_requests", "avoidable_background_requests"):
+            value = report.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                raise ValueError("Invalid measured field: " + key)
+        if report["duration_seconds"] <= 0 or not 0 <= report["avoidable_background_requests"] <= report["optional_requests"] <= report["request_count"]:
+            raise ValueError("Inconsistent trace counts")
+    a, b = before["duration_seconds"], after["duration_seconds"]
+    if abs(a - b) / max(a, b) > .05:
+        raise ValueError("Durations differ by more than 5%")
+    old = before["avoidable_background_requests"] * 60 / a
+    new = after["avoidable_background_requests"] * 60 / b
+    reduction = 100 * (old - new) / old if old else None
+    return {"before_avoidable_rpm": round(old, 2), "after_avoidable_rpm": round(new, 2),
+            "reduction_pct": round(reduction, 2) if reduction is not None else None,
+            "meets_80_pct_target": reduction >= 80 if reduction is not None else None,
+            "scope": "Operator-supplied matched real-client traces, not independently verified. No capacity or CPU inference."}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
@@ -135,7 +188,17 @@ def main():
     parser.add_argument("--cache", choices=("cold", "warm"))
     parser.add_argument("--burst", action="store_true")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"))
+    parser.add_argument("--compare-client", nargs=2, metavar=("BEFORE", "AFTER"))
     args = parser.parse_args()
+    if sum(bool(x) for x in (args.self_test, args.compare, args.compare_client)) > 1:
+        parser.error("Select only one offline mode")
+    if args.compare or args.compare_client:
+        pair = args.compare or args.compare_client
+        before, after = (json.loads(Path(name).read_text(encoding="utf-8")) for name in pair)
+        report = compare(before, after) if args.compare else compare_client(before, after)
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return
     if args.self_test:
         assert percentile([10, 20, 30, 40], .95) == 40
         assert percentile([], .50) is None
@@ -144,6 +207,11 @@ def main():
         assert retry_delay("Thu, 01 Jan 1970 00:01:00 GMT", 0) == 60
         assert summarize([("missions", 200, 10), ("missions", 429, 30)], 60)["total"]["error_pct"] == 50
         assert len(WEIGHTED) == 100
+        trace = {"workload": "fixture", "classification": "matched", "duration_seconds": 60,
+                 "request_count": 100, "optional_requests": 90, "avoidable_background_requests": 50}
+        result = compare_client(trace, {**trace, "avoidable_background_requests": 10})
+        assert result["reduction_pct"] == 80 and result["meets_80_pct_target"]
+        assert compare_client({**trace, "avoidable_background_requests": 0}, trace)["reduction_pct"] is None
         print("Workload accounting self-test passed; no traffic generated")
         return
     if os.environ.get("PQ_ISOLATED_FIXTURE_ONLY") != "YES" or not args.fixtures or not args.cache:
