@@ -86,7 +86,10 @@ def race(player, other):
         pair = list(pool.map(lambda _: call(player, route, finish, finish_key, records), range(2)))
     require(all(status == 200 and body["state"] == "completed" and
                 len(body["placed_piece_ids"]) == len(events) for status, body, _ in pair),
-            "Concurrent completion failed")
+            "Concurrent completion failed: " + json.dumps([
+                {"status": status, "state": body.get("state"), "error": body.get("error"),
+                 "placed_count": len(body.get("placed_piece_ids", [])), "replay": replay}
+                for status, body, replay in pair], sort_keys=True))
     require(sum(replay == "true" for _, _, replay in pair) == 1, "Completion replay not observed")
     return {"uid": player["uid"], "attempt": attempt, "level": player["level"],
             "event_ids": [e["event_id"] for e in events], "rejected_event": rejected["event_id"]}, records

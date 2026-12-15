@@ -36,15 +36,7 @@ final class Game {
             'rating'=>1,'score'=>0,'rank_verified'=>false,
             'completed_at'=>now(),'updated_at'=>now()]);
         DB::table('ad_sessions')->where('user_id',$uid)->increment('completions');
-        $progress=DB::table('progress')->where('user_id',$uid)
-            ->where('level_id',$a->level_id)->lockForUpdate()->first();
-        if($progress)DB::table('progress')->where('id',$progress->id)->update([
-            'best_stars'=>max(1,$progress->best_stars),
-            'best_elapsed_ms'=>min($progress->best_elapsed_ms,$elapsed),'updated_at'=>now()]);
-        else DB::table('progress')->insert([
-            'user_id'=>$uid,'level_id'=>$a->level_id,'best_stars'=>1,
-            'best_elapsed_ms'=>$elapsed,'first_completed_at'=>now(),
-            'created_at'=>now(),'updated_at'=>now()]);
+        $this->recordProgress($uid,$a->level_id,1,$elapsed);
         $this->wallet->change($uid,'first:'.$a->level_id,['coins'=>500],['attempt_id'=>$id]);
         $this->awardBadges($uid);
     }
@@ -312,11 +304,24 @@ final class Game {
             return; // Challenges never unlock levels, increase rank or mint wallet rewards.
         }
         DB::table('ad_sessions')->where('user_id',$uid)->increment('completions');
-        $progress=DB::table('progress')->where('user_id',$uid)->where('level_id',$a->level_id)->lockForUpdate()->first();
-        if($progress)DB::table('progress')->where('id',$progress->id)->update(['best_stars'=>max($progress->best_stars,$rating),'best_elapsed_ms'=>min($progress->best_elapsed_ms,$elapsed),'updated_at'=>now()]);
-        else DB::table('progress')->insert(['user_id'=>$uid,'level_id'=>$a->level_id,'best_stars'=>$rating,'best_elapsed_ms'=>$elapsed,'first_completed_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+        $this->recordProgress($uid,$a->level_id,$rating,$elapsed);
         $this->wallet->change($uid,'first:'.$a->level_id,['coins'=>500],['attempt_id'=>$id]);
         $this->awardBadges($uid);
+    }
+    /** An absent-row SELECT FOR UPDATE takes an InnoDB gap lock; independent
+     * first completions can deadlock on that gap. Use the unique player/level
+     * key directly, with atomic monotonic updates and no missing-row lock.
+     * The operation/SSV user lock and reward ledger remain authoritative. */
+    private function recordProgress(int $uid,string $level,int $rating,int $elapsed): void {
+        $now=now();
+        DB::table('progress')->upsert([[
+            'user_id'=>$uid,'level_id'=>$level,'best_stars'=>$rating,'best_elapsed_ms'=>$elapsed,
+            'first_completed_at'=>$now,'created_at'=>$now,'updated_at'=>$now,
+        ]],['user_id','level_id'],[
+            'best_stars'=>DB::raw('CASE WHEN best_stars < '.$rating.' THEN '.$rating.' ELSE best_stars END'),
+            'best_elapsed_ms'=>DB::raw('CASE WHEN best_elapsed_ms > '.$elapsed.' THEN '.$elapsed.' ELSE best_elapsed_ms END'),
+            'updated_at'=>$now,
+        ]);
     }
     public function assist(int $uid,string $id,string $type,bool $buy,string $operation,?string $pieceId=null): array {
         $a=$this->owned($uid,$id);

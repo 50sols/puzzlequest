@@ -147,6 +147,38 @@ final class ReadPerformanceContractTest extends TestCase {
         $this->assertSame(['user_id','state','completed_at'],$index['columns']);
     }
 
+    public function test_progress_upsert_keeps_best_values_and_first_completion_timestamp(): void {
+        $uid=$this->player('Progress upsert');
+        $game=app(\App\Services\Game::class);
+        $write=new \ReflectionMethod($game,'recordProgress');
+        $write->invoke($game,$uid,'fixture-level',2,5000);
+        $first=DB::table('progress')->where('user_id',$uid)->where('level_id','fixture-level')->first();
+        $write->invoke($game,$uid,'fixture-level',1,9000);
+        $write->invoke($game,$uid,'fixture-level',3,4000);
+        $after=DB::table('progress')->where('user_id',$uid)->where('level_id','fixture-level')->first();
+        $this->assertSame(1,DB::table('progress')->where('user_id',$uid)->where('level_id','fixture-level')->count());
+        $this->assertSame(3,(int)$after->best_stars);
+        $this->assertSame(4000,(int)$after->best_elapsed_ms);
+        $this->assertSame($first->first_completed_at,$after->first_completed_at);
+    }
+
+    public function test_operation_rolls_back_rendered_error_response_without_idempotency_record(): void {
+        $uid=$this->player('Atomic HTTP mutation');
+        $request=\Illuminate\Http\Request::create('/api/v1/fixture','POST',[],[],[],['HTTP_IDEMPOTENCY_KEY'=>'fixture-operation-12345']);
+        $request->attributes->set('player',DB::table('users')->find($uid));
+        try{
+            app(\App\Http\Middleware\Idempotent::class)->handle($request,function()use($uid){
+                DB::table('claims')->insert(['user_id'=>$uid,'type'=>'achievement','reference'=>'fixture-rollback','created_at'=>now()]);
+                return response()->json(['error'=>'fixture_rejected'],409);
+            });
+            $this->fail('Error response committed an operation');
+        }catch(\Illuminate\Http\Exceptions\HttpResponseException $e){
+            $this->assertSame(409,$e->getResponse()->getStatusCode());
+        }
+        $this->assertDatabaseMissing('claims',['user_id'=>$uid,'reference'=>'fixture-rollback']);
+        $this->assertDatabaseMissing('operations',['user_id'=>$uid,'operation_key'=>'fixture-operation-12345']);
+    }
+
     public function test_activity_candidate_is_revalidated_for_privacy_and_name_changes(): void {
         $id=$this->player('Public player');
         app(Wallet::class)->change($id,'daily:read-contract',['coins'=>1]);

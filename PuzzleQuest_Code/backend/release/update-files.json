@@ -9,6 +9,7 @@
     "app/Http/Controllers/GameController.php",
     "app/Http/Controllers/OfflineDownloadController.php",
     "app/Http/Controllers/PerformanceCenterController.php",
+    "app/Http/Middleware/Idempotent.php",
     "app/Http/Middleware/PlayerAuth.php",
     "app/Http/Middleware/SecurityHeaders.php",
     "app/Providers/AppServiceProvider.php",
