@@ -4,7 +4,7 @@ name: PuzzleQuest | Play Store Signed AAB
 # successful signed-AAB tags. Builds reserve codes, but never upload to Play Console.
 on:
   push:
-    branches: [main, release/stability-performance-v1]
+    branches: [main]
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -42,7 +42,7 @@ concurrency:
 
 jobs:
   signed-aab:
-    if: "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'release(puzzlequest): signed Play') || (github.ref_name == 'release/stability-performance-v1' && startsWith(github.event.head_commit.message, 'release(puzzlequest): candidate Dashboard 1.0.38')))) }}"
+    if: "${{ github.ref_name == 'main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release(puzzlequest): signed Play'))) }}"
     name: Exact-SHA QA and signed original-package AAB
     runs-on: ubuntu-latest
     timeout-minutes: 65

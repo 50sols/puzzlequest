@@ -10,6 +10,59 @@ final class Backups {
         $mask=umask(0077);
         try{return $this->createLocked();}finally{umask($mask);flock($lock,LOCK_UN);fclose($lock);}
     }
+    /** Inventory only: never decrypt, hash or read full archives in an admin GET. */
+    public function retentionInventory(): array {
+        $disk=Storage::disk('local');$entries=[];$partial=0;
+        foreach($disk->files('backups') as $path){
+            if(!preg_match('~^backups/[0-9]{8}-[0-9]{6}-[a-f0-9-]{36}\\.pqb$~D',$path)){
+                if(str_contains($path,'.part'))$partial++;
+                continue;
+            }
+            try{
+                $file=$disk->path($path);
+                if(is_link($file)||!is_file($file))continue;
+                $entries[]=['path'=>$path,'bytes'=>$disk->size($path),'modified'=>$disk->lastModified($path)];
+            }catch(\Throwable $e){continue;}
+        }
+        $references=DB::table('system_releases')->whereNotNull('backup_path')->distinct()->pluck('backup_path')->all();
+        $plan=self::retentionPlan($entries,$references,time());
+        $plan['partial_count']=$partial;return $plan;
+    }
+    public static function retentionPlan(array $entries,array $references,int $now): array {
+        usort($entries,fn($a,$b)=>($b['modified']<=>$a['modified'])?:strcmp($b['path'],$a['path']));
+        $protected=array_fill_keys($references,true);
+        $total=0;$eligibleBytes=0;$eligible=0;
+        foreach($entries as $index=>&$row){
+            $total+=$row['bytes'];
+            $row['reason']=isset($protected[$row['path']])?'release_reference':($index<7?'recent_reserve':($row['modified']>$now-90*86400?'retention_period':'eligible_review'));
+            $row['eligible']=$row['reason']==='eligible_review';
+            if($row['eligible']){$eligible++;$eligibleBytes+=$row['bytes'];}
+        }unset($row);
+        return ['count'=>count($entries),'bytes'=>$total,'eligible_count'=>$eligible,'eligible_bytes'=>$eligibleBytes,'entries'=>$entries];
+    }
+    /** Owner must explicitly request one eligible archive; re-evaluate under both operation locks. */
+    public function pruneReviewed(string $name): array {
+        if(!preg_match('/^[0-9]{8}-[0-9]{6}-[a-f0-9-]{36}\\.pqb$/D',$name))throw new \RuntimeException('Invalid backup name');
+        $locks=[];
+        try{
+            foreach(['update-operation','backup-operation'] as $kind){
+                $lock=fopen(storage_path('framework/'.$kind.'.lock'),'c+');
+                if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);throw new \RuntimeException('System operation is busy');}
+                $locks[]=$lock;
+            }
+            if(app()->isDownForMaintenance()||DB::table('system_releases')->whereIn('state',['queued','backing_up','installing','recovery_required'])->exists())
+                throw new \RuntimeException('Update or recovery pending; backups protected');
+            $path='backups/'.$name;
+            $plan=$this->retentionInventory();$row=null;
+            foreach($plan['entries'] as $entry)if($entry['path']===$path){$row=$entry;break;}
+            if(!$row||!$row['eligible'])throw new \RuntimeException('Backup protected by retention policy');
+            $disk=Storage::disk('local');$file=$disk->path($path);
+            if(is_link($file)||!is_file($file)||$disk->size($path)!==$row['bytes']||$disk->lastModified($path)!==$row['modified'])
+                throw new \RuntimeException('Backup changed; refresh inventory');
+            if(!$disk->delete($path))throw new \RuntimeException('Backup could not be removed');
+            return ['path'=>$path,'bytes'=>$row['bytes']];
+        }finally{foreach(array_reverse($locks) as $lock){flock($lock,LOCK_UN);fclose($lock);}}
+    }
     private function createLocked(): array {
         Storage::disk('local')->makeDirectory('backups');$id=now()->format('Ymd-His').'-'.Str::uuid();$temporary=Storage::disk('local')->path('backups/'.$id.'.zip.part');$zip=new \ZipArchive();if($zip->open($temporary,\ZipArchive::CREATE|\ZipArchive::OVERWRITE)!==true)throw new \RuntimeException('Backup storage unavailable');
         $dumpFiles=[];

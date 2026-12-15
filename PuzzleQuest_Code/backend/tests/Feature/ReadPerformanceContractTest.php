@@ -196,4 +196,19 @@ final class ReadPerformanceContractTest extends TestCase {
         $this->assertFalse($rewards->missionProjection($two)[0]['claimed']);
         $this->assertTrue($rewards->missions($one)[0]['claimed']);
     }
+
+    public function test_retention_keeps_release_references_and_recent_reserve(): void {
+        $now=1700000000;$entries=[];
+        for($i=0;$i<12;$i++)$entries[]=['path'=>'backups/'.$i.'.pqb','modified'=>$now-(100+$i)*86400,'bytes'=>100];
+        $plan=\App\Services\Backups::retentionPlan($entries,['backups/8.pqb'],$now);
+        $this->assertSame(12,$plan['count']);
+        $this->assertSame(4,$plan['eligible_count']);
+        $this->assertSame(400,$plan['eligible_bytes']);
+        $this->assertSame('recent_reserve',$plan['entries'][0]['reason']);
+        $this->assertSame('release_reference',$plan['entries'][8]['reason']);
+        $this->assertFalse($plan['entries'][8]['eligible']);
+        $entries[11]['modified']=$now-3600;
+        $plan=\App\Services\Backups::retentionPlan($entries,['backups/8.pqb'],$now);
+        $this->assertSame('recent_reserve',$plan['entries'][0]['reason']);
+    }
 }
