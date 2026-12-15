@@ -3,7 +3,7 @@
 @foreach($recovery_options as $id=>$action)
 <form method="post" action="/admin/system-update-recovery">@csrf
 <input type="hidden" name="id" value="{{ $id }}"><input type="hidden" name="action" value="{{ $action }}">
-<p>{{ match($action){'cancel_pre_apply'=>'ثبت السجل أن التطبيق لم يبدأ. يمكنك إلغاء التحديث المنقطع وإعادة فتح الموقع.','resume'=>'تم حفظ مرحلة يمكن استئنافها بأمان. سيعمل المجدول بعد تأكيد المالك؛ لن يعيد ترحيلًا غير مؤكد.',default=>'اكتمل التطبيق والترحيل؛ يمكن التحقق من الملفات وإنهاء الصيانة.'} }}</p>
+<p>{{ match($action){'cancel_pre_apply'=>'ثبت السجل أن التطبيق لم يبدأ. يمكنك إلغاء التحديث المنقطع وإعادة فتح الموقع.','resume'=>'تم حفظ مرحلة يمكن استئنافها بأمان. سيعمل المجدول بعد تأكيد المالك؛ لن يعيد ترحيلًا غير مؤكد.','resume_browser'=>'المجدول غير مؤكد. استئناف يدوي من المتصفح بعد مراجعة المرحلة؛ قد تنتهي مهلة الطلب، ولن يعيد النظام ترحيلًا غير مؤكد.','cancel_unstarted'=>'التحديث لم يبدأ التطبيق. يمكنك إلغاء العملية غير المبدوءة وإعادة التحقق من الحزمة.',default=>'اكتمل التطبيق والترحيل؛ يمكن التحقق من الملفات وإنهاء الصيانة.'} }}</p>
 <label><input type="checkbox" name="confirm" value="1" required> أؤكد مراجعة حالة التحديث وعدم وجود عملية أخرى.</label>
 <label>كلمة مرور المالك<input name="password" type="password" autocomplete="current-password" required></label>
 <button type="submit">تنفيذ الاسترجاع الآمن / Safe recovery</button></form>

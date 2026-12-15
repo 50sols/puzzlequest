@@ -244,7 +244,7 @@ final class AdminController extends Controller {
     public function updateStatus(Request $r){$this->allow($r,11);$updates=app(Updates::class);$records=DB::table('system_releases')->orderByDesc('created_at')->limit(10)->get(['id','version','state','backup_path','updated_at','error']);return response()->view('admin.update-status',['records'=>$records,'version'=>$updates->version(),'busy'=>$updates->operationBusy(),'scheduler'=>Updates::schedulerReady(),'maintenance'=>app()->isDownForMaintenance(),'recovery_options'=>$updates->recoveryOptions()])->header('Cache-Control','private, no-store');}
     public function recoverUpdate(Request $r){
         $this->allow($r,11,true);$admin=$r->attributes->get('admin');
-        $d=$r->validate(['id'=>'required|uuid','action'=>'required|in:cancel_pre_apply,finish,resume','password'=>'required|string|max:256','confirm'=>'required|accepted']);
+        $d=$r->validate(['id'=>'required|uuid','action'=>'required|in:cancel_pre_apply,finish,resume,resume_browser,cancel_unstarted','password'=>'required|string|max:256','confirm'=>'required|accepted']);
         if(!Hash::check($d['password'],$admin->password))return redirect('/admin/system-update-status')->withErrors(['recovery'=>'كلمة المرور غير صحيحة']);
         try{
             $this->settings->audit($admin->id,'update.recovery_requested',$d['id'],['action'=>$d['action']]);

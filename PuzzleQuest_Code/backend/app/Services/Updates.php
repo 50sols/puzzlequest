@@ -240,6 +240,16 @@ final class Updates {
             if($selected===null)return false;
             [$row,$j]=$selected;
             if(count($rows)!==1||!$this->ownsMaintenance($j)||($j['archive_sha256']??null)!==$row->sha256||($j['target']??null)!==$row->version||!$this->resumePhase($row,$j))throw new \RuntimeException('Resume evidence no longer valid');
+            $this->resumeLocked($row,$j);
+            return true;
+        }catch(\Throwable $e){
+            if($selected!==null){[$row,$j0]=$selected;$j=$this->readCheckpoint($row->id)??$j0;$j['resume_requested']=false;try{$this->checkpoint($row->id,$j);}catch(\Throwable $ignored){}
+                DB::table('system_releases')->where('id',$row->id)->update(['state'=>'recovery_required','error'=>'Resume stopped. Review the recorded phase; never repeat an uncertain migration.','updated_at'=>now()]);}
+            return $selected!==null;
+        }finally{flock($lock,LOCK_UN);fclose($lock);}
+    }
+    /** Caller owns the update lock; identical safety gates for Cron and web fallback. */
+    private function resumeLocked(object $row,array $j): void {
             // Consume authorization before doing any work. After a second crash,
             // the owner must review the newly recorded phase and confirm again.
             $j['resume_requested']=false;$this->checkpoint($row->id,$j);
@@ -253,24 +263,32 @@ final class Updates {
                 $j['phase']='migrated';$this->checkpoint($row->id,$j);
             }
             $this->finishInstall($row->id,$manifest,$j);
-            return true;
-        }catch(\Throwable $e){
-            if($selected!==null){[$row,$j0]=$selected;$j=$this->readCheckpoint($row->id)??$j0;$j['resume_requested']=false;try{$this->checkpoint($row->id,$j);}catch(\Throwable $ignored){}
-                DB::table('system_releases')->where('id',$row->id)->update(['state'=>'recovery_required','error'=>'Resume stopped. Review the recorded phase; never repeat an uncertain migration.','updated_at'=>now()]);}
-            return $selected!==null;
-        }finally{flock($lock,LOCK_UN);fclose($lock);}
+    }
+    private function unstarted(object $row,?array $j): bool {
+        if($row->state==='queued')return $row->backup_path===null&&$j===null;
+        return $row->state==='backing_up'&&$row->backup_path===null&&$j
+            &&($j['phase']??null)==='pre_apply'&&($j['archive_sha256']??null)===$row->sha256
+            &&($j['target']??null)===$row->version&&($j['from']??null)===$this->version();
     }
     /** A legacy row without a durable checkpoint is never assumed safe. */
     public function recoveryOptions(): array {
-        if(!app()->isDownForMaintenance()||$this->operationBusy()!==false)return [];
-        $rows=DB::table('system_releases')->whereIn('state',['backing_up','installing','failed','installed','recovery_required'])->orderByDesc('updated_at')->limit(10)->get();
+        if($this->operationBusy()!==false)return [];
+        $maintenance=app()->isDownForMaintenance();
+        $rows=DB::table('system_releases')->whereIn('state',['queued','backing_up','installing','failed','installed','recovery_required'])->orderByDesc('updated_at')->limit(10)->get();
         $result=[];
         foreach($rows as $row){
             $j=$this->readCheckpoint($row->id);
+            if(!$maintenance){
+                if($this->unstarted($row,$j)&&($row->state!=='queued'||!self::schedulerReady()))$result[$row->id]='cancel_unstarted';
+                continue;
+            }
             if(!$j||!$this->ownsMaintenance($j)||($j['archive_sha256']??null)!==$row->sha256||($j['target']??null)!==$row->version)continue;
             if(($j['phase']??null)==='pre_apply'&&in_array($row->state,['backing_up','failed','recovery_required'],true)&&$row->backup_path===null&&($j['from']??null)===$this->version())$result[$row->id]='cancel_pre_apply';
             if(($j['phase']??null)==='complete'&&in_array($row->state,['installing','installed','recovery_required'],true)&&$row->backup_path&&$row->version===$this->version())$result[$row->id]='finish';
-            if(self::schedulerReady()&&$this->resumePhase($row,$j)&&!($j['resume_requested']??false))$result[$row->id]='resume';
+            if($this->resumePhase($row,$j)){
+                if(!self::schedulerReady())$result[$row->id]='resume_browser';
+                elseif(!($j['resume_requested']??false))$result[$row->id]='resume';
+            }
         }
         // Never guess which operation owns maintenance when checkpoints disagree.
         return count($result)===1?$result:[];
@@ -284,11 +302,25 @@ final class Updates {
                 if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);throw new \RuntimeException('System operation is busy');}
                 $locks[]=$lock;
             }
+             $row=DB::table('system_releases')->where('id',$id)->first();$j=$this->readCheckpoint($id);
+            if($row&&$action==='cancel_unstarted'&&!app()->isDownForMaintenance()&&$this->unstarted($row,$j)){
+                if($row->state==='queued'&&self::schedulerReady())throw new \RuntimeException('Scheduler active; queued update protected');
+                DB::table('system_releases')->where('id',$id)->update(['state'=>'failed','error'=>'Owner cancelled unstarted update; verify a new package before retrying.','updated_at'=>now()]);
+                @unlink($this->checkpointPath($id));
+                return ['action'=>$action,'version'=>$this->version()];
+            }
             if(!app()->isDownForMaintenance())throw new \RuntimeException('Maintenance is not active');
-            $row=DB::table('system_releases')->where('id',$id)->first();$j=$this->readCheckpoint($id);
             if(!$row||!$j||!$this->ownsMaintenance($j)||($j['archive_sha256']??null)!==$row->sha256||($j['target']??null)!==$row->version)throw new \RuntimeException('No trusted update checkpoint; use isolated recovery');
             if(DB::table('system_releases')->where('id','!=',$id)->whereIn('state',['queued','backing_up','installing','recovery_required'])->exists())throw new \RuntimeException('Another release needs review');
             DB::select('SELECT 1');
+            if($action==='resume_browser'&&!self::schedulerReady()&&$this->resumePhase($row,$j)){
+                try{$this->resumeLocked($row,$j);}
+                catch(\Throwable $e){
+                    DB::table('system_releases')->where('id',$id)->update(['state'=>'recovery_required','error'=>'Browser resume stopped; inspect the durable phase before further recovery.','updated_at'=>now()]);
+                    throw $e;
+                }
+                return ['action'=>$action,'version'=>$this->version()];
+            }
             if($action==='resume'&&self::schedulerReady()&&$this->resumePhase($row,$j)&&!($j['resume_requested']??false)){
                 $j['resume_requested']=true;$this->checkpoint($id,$j);
                 DB::table('system_releases')->where('id',$id)->update(['state'=>'recovery_required','error'=>'Owner confirmed safe phase resume; waiting for scheduler.','updated_at'=>now()]);
@@ -322,7 +354,7 @@ final class Updates {
     }
     public function install(string $id,bool $queued=false): array {
         $lock=fopen(storage_path('framework/update-operation.lock'),'c+');if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);throw new \RuntimeException('Another system operation is running');}$maintenance=false;$backup=null;$applyStarted=false;$claimed=false;
-        try{$r=DB::table('system_releases')->where('id',$id)->first();if(!$r||$r->state!==($queued?'queued':'verified'))throw new \RuntimeException('Release not verified');if($queued&&!app()->runningInConsole())throw new \RuntimeException('Queued apply requires scheduler');if(app()->isDownForMaintenance())throw new \RuntimeException('Recovery or maintenance is active');if(!$queued&&DB::table('system_releases')->whereIn('state',['queued','backing_up','installing','recovery_required'])->exists())throw new \RuntimeException('Another update is pending or requires recovery');$archive=Storage::disk('local')->path($r->archive_path);if(!hash_equals($r->sha256,hash_file('sha256',$archive)))throw new \RuntimeException('Verified ZIP changed');
+        try{$r=DB::table('system_releases')->where('id',$id)->first();if(!$r||$r->state!==($queued?'queued':'verified'))throw new \RuntimeException('Release not verified');if($queued&&!app()->runningInConsole())throw new \RuntimeException('Queued apply requires scheduler');if(app()->isDownForMaintenance())throw new \RuntimeException('Recovery or maintenance is active');if(DB::table('system_releases')->where('id','!=',$id)->whereIn('state',['queued','backing_up','installing','recovery_required'])->exists())throw new \RuntimeException('Another update is pending or requires recovery');$archive=Storage::disk('local')->path($r->archive_path);if(!hash_equals($r->sha256,hash_file('sha256',$archive)))throw new \RuntimeException('Verified ZIP changed');
             $stage=Storage::disk('local')->path('updates/'.$id);$bytes=file_get_contents($stage.'/release.json');$signature=base64_decode(trim(file_get_contents($stage.'/release.sig')),true);$public=base64_decode(app(Settings::class)->get('release_public_key')?:config('puzzlequest.release_public_key')?:'',true);if(!is_string($bytes)||!is_string($public)||strlen($public)!==SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES||!is_string($signature)||strlen($signature)!==SODIUM_CRYPTO_SIGN_BYTES||!sodium_crypto_sign_verify_detached($signature,$bytes,$public))throw new \RuntimeException('Staged signature rejected');$manifest=Json::read($bytes);if(($manifest['deployment_layout']??null)!=='cpanel_fixed_subdomain_v1')throw new \RuntimeException('Unsupported deployment layout for cPanel subdomain');if($manifest['from_version']!==$this->version())throw new \RuntimeException('Installed version changed after verification');foreach($manifest['files']as$file=>$hash)if(!hash_equals($hash,hash_file('sha256',$stage.'/payload/'.$file)))throw new \RuntimeException('Staged payload changed');
             $journal=['protocol'=>2,'from'=>$manifest['from_version'],'target'=>$manifest['version'],'archive_sha256'=>$r->sha256,'phase'=>'pre_apply','resume_requested'=>false];
             $this->checkpoint($id,$journal);
