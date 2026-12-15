@@ -273,6 +273,25 @@ jobs:
           cmp "$BASE/composer.lock" PuzzleQuest_Code/backend/composer.lock
           cp -a PuzzleQuest_Code/backend/vendor "$BASE/vendor"
           (cd "$BASE" && PUZZLEQUEST_GIT_SHA=aca7436fd85acbd0f47b14cef45f7732b89f19d5 python3 tools_build_cpanel_setup.py --output "$RUNNER_TEMP/base-setup.zip")
+      - name: Run isolated MariaDB performance query and lock contracts
+        working-directory: .
+        env:
+          MYSQL_PWD: pq_ci_root_only
+          APP_ENV: testing
+          APP_KEY: 'base64:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI='
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '3306'
+          DB_DATABASE: pq_perf_contract
+          DB_USERNAME: pq_perf_ci
+          DB_PASSWORD: pq_perf_ci_test_only
+          DB_URL: ''
+          CACHE_STORE: array
+          QUEUE_CONNECTION: sync
+          MAIL_MAILER: array
+        run: |
+          mysql -h 127.0.0.1 -u root -e "CREATE DATABASE pq_perf_contract; CREATE USER 'pq_perf_ci'@'%' IDENTIFIED BY 'pq_perf_ci_test_only'; GRANT ALL ON pq_perf_contract.* TO 'pq_perf_ci'@'%';"
+          php .github/scripts/puzzlequest-performance-db-probe.php
       - name: Build ephemeral-key exact-source packages
         run: |
           python3 -m pip install --disable-pip-version-check pynacl==1.5.0
