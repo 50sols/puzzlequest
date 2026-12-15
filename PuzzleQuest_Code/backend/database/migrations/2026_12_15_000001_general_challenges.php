@@ -17,6 +17,11 @@ return new class extends Migration {
                 });
             }
         }
+        foreach(['general_stages','general_stars'] as $column){
+            if(!Schema::hasColumn('friend_challenge_runs',$column)){
+                Schema::table('friend_challenge_runs',fn(Blueprint $t)=>$t->unsignedInteger($column)->nullable());
+            }
+        }
         if(!Schema::hasIndex('friend_challenges','arena_mode_state_deadline')){
             Schema::table('friend_challenges',fn(Blueprint $t)=>$t->index(['mode','state','expires_at'],'arena_mode_state_deadline'));
         }
