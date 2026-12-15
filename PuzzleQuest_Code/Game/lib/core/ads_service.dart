@@ -382,11 +382,14 @@ class RewardedAdsService {
 
   static bool _backgroundChecking=false;
   static final Set<String> _backgroundConfirmed={};
+  static String? _backgroundBearer;
 
   /// Session-wide, passive recovery continues even after leaving the result
   /// screen; no ad can be re-shown and no client-side grant is possible.
   static Future<void> reconcilePendingInBackground(PuzzleSession session) async {
-    if(_backgroundChecking || !session.authenticated || session.offline)return;
+    if(_backgroundChecking || !session.foreground || !session.authenticated || session.offline)return;
+    final bearer=session.api.token;
+    if(_backgroundBearer!=bearer){_backgroundBearer=bearer;_backgroundConfirmed.clear();}
     final playerId=session.player['id'];
     if(playerId==null)return;
     _backgroundChecking=true;
@@ -396,13 +399,17 @@ class RewardedAdsService {
       final keys=prefs.getKeys().where((k)=>k.startsWith(prefix)).take(12);
       var newlyGranted=false;
       for(final key in keys){
+        if(!session.foreground||session.api.token!=bearer)return;
         final requestId=prefs.getString(key);
         if(requestId==null||requestId.isEmpty)continue;
+        if(_backgroundConfirmed.contains('$playerId:$requestId'))continue;
         try{
-          final response=await session.api.get('ads/requests/$requestId')
+          final response=await session.api.get('ads/requests/$requestId',background:true)
             .timeout(const Duration(seconds:5));
+          if(session.api.token!=bearer||!session.foreground)return;
           final outcome=RewardGrantResult.fromServer(requestId,response);
           if(outcome['confirmed']==true){
+            if(_backgroundConfirmed.length>=256)_backgroundConfirmed.remove(_backgroundConfirmed.first);
             if(_backgroundConfirmed.add('$playerId:$requestId'))newlyGranted=true;
             // Keep the proof until the original screen consumes it, especially
             // for full-image entitlements awaiting activation.
@@ -411,7 +418,7 @@ class RewardedAdsService {
           }
         }catch(_){/* Intermittent network failure is not a denied reward. */}
       }
-      if(newlyGranted){
+      if(newlyGranted&&session.api.token==bearer&&session.foreground){
         try{await session.refreshPlayer().timeout(const Duration(seconds:6));}
         catch(_){/* A later session refresh retries. */}
       }

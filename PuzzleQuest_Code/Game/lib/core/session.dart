@@ -177,9 +177,9 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       final now=DateTime.now();
       if(_lastVisiblePlayer==null||now.difference(_lastVisiblePlayer!)>=Duration(seconds:visibleRefreshSeconds)){
         _lastVisiblePlayer=now;
-        await refreshPlayer();
+        await refreshPlayer(background:true);
       }
-      if(api.token!=bearer)return;
+      if(_disposed||api.token!=bearer||!_foreground)return;
       if(catalog&&now.difference(_lastLiveCatalog)>=Duration(seconds:catalogRefreshSeconds)){
         _lastLiveCatalog=DateTime.now();
         await refreshCatalog(background:true);
@@ -214,6 +214,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state){
     _foreground=state==AppLifecycleState.resumed;
     scheduler.setForeground(_foreground);
+    api.setBackgroundEnabled(_foreground);
     if(_foreground)unawaited(checkServerStatus());
     if(_foreground)unawaited(heartbeatFriendsPresence());
     if(_foreground && authenticated && !reauthenticationRequired){
@@ -596,11 +597,11 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     player = await api.post('account/merge',{'guest_token':token,'confirm':true});
     previousGuestToken = null;notifyListeners();
   });
-  Future<void> refreshPlayer() async {
+  Future<void> refreshPlayer({bool background=false}) async {
     if (!authenticated) return;
     final bearer=api.token;
-    final next=await api.get('me');
-    if(api.token!=bearer)return;
+    final next=await api.get('me',background:background);
+    if(_disposed||api.token!=bearer)return;
     final changed=jsonEncode(player)!=jsonEncode(next);
     player=next;
     if(changed){await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));}

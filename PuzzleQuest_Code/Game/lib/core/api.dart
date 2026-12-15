@@ -49,14 +49,20 @@ class ApiClient {
   }
 
   final Map<String,Future<Map<String,dynamic>>> _reads={};
+  static const _backgroundLimit=4;
+  int _backgroundInFlight=0;
+  bool _backgroundEnabled=true,_disposed=false;
+  void setBackgroundEnabled(bool enabled){_backgroundEnabled=enabled;}
   final Map<String,DateTime> _readBackoff={};
   final Set<String> _transportCooldown={};
   final Map<String,int> _readFailures={};
   static const _optionalReads = {
     'missions','activity/recent','collections','village','shop','catalog','me','status',
+    'social/live','ads/config','inbox','rewards/daily',
   };
 
   Future<Map<String,dynamic>> get(String path, {bool background=false}) {
+    if(_disposed)return Future.error(const ApiException(499,'Client closed'));
     final key = url(path).toString();
     final generation = _sessionGeneration;
     final existing = _reads[key];
@@ -76,9 +82,15 @@ class ApiClient {
         DateTime.now().difference(_activityAt!) < const Duration(seconds:60)){
       return Future.value(objJson(jsonDecode(jsonEncode(_activity))));
     }
+    // Do not let optional reads queue behind a slow network and burst later.
+    // Foreground operations and writes bypass this optional-only budget.
+    if(background&&(!_backgroundEnabled||_backgroundInFlight>=_backgroundLimit)){
+      return Future.error(const ApiException(499,'Background read deferred'));
+    }
+    if(background)_backgroundInFlight++;
     late final Future<Map<String,dynamic>> future;
     future = _send('GET',path,null,false,null,background).then((data){
-      if(generation != _sessionGeneration) {
+      if(_disposed||generation != _sessionGeneration) {
         throw const ApiException(401,'Session changed');
       }
       _readFailures.remove(key);
@@ -89,7 +101,7 @@ class ApiClient {
       return data;
     },onError:(Object error){
       if(generation == _sessionGeneration && error is ApiException &&
-          (error.status == 429 || (_optionalReads.contains(path) &&
+          (error.status == 429 || ((_optionalReads.contains(path)||path.startsWith('offline-downloads/')||path.startsWith('ads/requests/')) &&
            (const {502,503,504}.contains(error.status)||(background&&error.status==0))))){
         if(_readBackoff.length >= 256){
           final oldest=_readBackoff.keys.first;
@@ -113,6 +125,7 @@ class ApiClient {
       }
       throw error;
     }).whenComplete((){
+      if(background)_backgroundInFlight--;
       if(identical(_reads[key],future)) _reads.remove(key);
     });
     _reads[key] = future;
@@ -208,5 +221,11 @@ class ApiClient {
     }
     return data;
   }
-  void dispose() => _http.close();
+  void dispose(){
+    if(_disposed)return;
+    _disposed=true;_backgroundEnabled=false;
+    _sessionGeneration++;_reads.clear();_readBackoff.clear();_transportCooldown.clear();_readFailures.clear();
+    _activity=null;_activityAt=null;
+    _http.close();
+  }
 }

@@ -70,4 +70,30 @@ void main() {
     await api.get('missions');
     expect(count,2);
   });
+
+  test('optional concurrency is bounded and writes are never queued', () async {
+    final pending=<Completer<http.Response>>[];
+    var writes=0;
+    final api=ApiClient(client:MockClient((request) async {
+      if(request.method=='POST'){writes++;return http.Response('{}',200);}
+      final gate=Completer<http.Response>();pending.add(gate);return gate.future;
+    }));
+    addTearDown(api.dispose);
+    final reads=List.generate(4,(i)=>api.get('optional/$i',background:true));
+    await expectLater(api.get('optional/overflow',background:true),
+      throwsA(isA<ApiException>().having((e)=>e.status,'status',499)));
+    await api.post('missions/claim');
+    expect(writes,1);
+    expect(pending.length,4);
+    for(final gate in pending){gate.complete(http.Response('{}',200));}
+    await Future.wait(reads);
+    api.setBackgroundEnabled(false);
+    await expectLater(api.get('optional/paused',background:true),
+      throwsA(isA<ApiException>().having((e)=>e.status,'status',499)));
+    final foreground=api.get('me');
+    await Future<void>.delayed(Duration.zero);
+    pending.last.complete(http.Response('{}',200));
+    await foreground;
+    expect(pending.length,5);
+  });
 }
