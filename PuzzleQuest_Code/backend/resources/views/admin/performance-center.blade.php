@@ -26,6 +26,23 @@
 <p>{{ $ar?'نشط خلال خمس دقائق ليس عدد المتزامنين اللحظي. تقدير الطلبات يستبعد الدقيقة الجزئية وقد يفوّت الطلبات. ميزانية التخطيط 75% من الحمل المبلغ عنه، لا تمثل ضمانًا. تُلغى صلاحية التقدير بعد 7 أيام أو تغيير الإصدار/السياسة.':'Five-minute active users are not instantaneous concurrency. Sampled RPM excludes the partial minute and can miss requests. Planning budgets use 75% of the reported test load, not a guarantee. Baseline expires after 7 days or version/policy change.' }}</p>
 @if($capacity['baseline'])<p>{{ $ar?'آخر قياس أدخله المالك':'Last operator-reported test' }}: {{ $capacity['baseline']['players']??'—' }} players · {{ $capacity['baseline']['rpm']??'—' }} RPM · {{ $capacity['baseline']['minutes']??'—' }} min · CPU {{ $capacity['baseline']['cpu_pct']??'—' }}% · RAM {{ $capacity['baseline']['memory_pct']??'—' }}% · EP {{ $capacity['baseline']['entry_pct']??'—' }}% · {{ $capacity['baseline']['workload']??'' }}</p>@endif
 </section>
+<section><h2>{{ $ar?'قياس موارد حساب الاستضافة (يدوي)':'Hosting account resource snapshot (manual)' }}</h2>
+<p>{{ $ar?'انقل القياسات الحقيقية من cPanel أو CloudLinux فقط. اترك القيمة غير المتاحة فارغة. هذا السجل ليس قياسًا مباشرًا ولا يغير سياسة الأداء أو تقدير السعة.':'Transcribe actual values from cPanel or CloudLinux. Leave unavailable values blank. This is not live telemetry and does not change policy or capacity estimates.' }}</p>
+@php($resourceFields=['cpu'=>['CPU (% of one core)','CPU (% من نواة واحدة)'],'ram'=>['RAM (MiB)','RAM (MiB)'],'ep'=>['Entry processes','Entry processes'],'nproc'=>['Processes','عدد العمليات'],'io'=>['Disk I/O (KiB/s)','Disk I/O (KiB/s)'],'iops'=>['IOPS','IOPS'],'disk'=>['Account disk quota (MiB)','حصة مساحة الحساب (MiB)']])
+@if(!empty($resourceSnapshot['observed_at']))
+<p>{{ $ar?'وقت القياس (UTC)':'Observed at (UTC)' }}: {{ gmdate('Y-m-d H:i',(int)$resourceSnapshot['observed_at']) }} · {{ $resourceSnapshot['source']??'—' }} · {{ time()-(int)$resourceSnapshot['observed_at']>900?($ar?'قياس قديم':'Historical observation'):($ar?'قياس يدوي حديث':'Recent manual observation') }}</p>
+<table><thead><tr><th>{{ $ar?'المورد':'Resource' }}</th><th>{{ $ar?'الاستخدام':'Usage' }}</th><th>{{ $ar?'الحد':'Limit' }}</th></tr></thead><tbody>
+@foreach($resourceFields as $key=>$labels)<tr><td>{{ $ar?$labels[1]:$labels[0] }}</td><td>{{ $resourceSnapshot['values'][$key.'_used']??'—' }}</td><td>{{ $resourceSnapshot['values'][$key.'_limit']??'—' }}</td></tr>@endforeach
+<tr><td>{{ $ar?'تجاوزات الموارد خلال فترة القياس':'Resource faults during observation' }}</td><td colspan="2">{{ $resourceSnapshot['values']['resource_faults']??'—' }}</td></tr></tbody></table>
+@endif
+<details><summary>{{ $ar?'إدخال قياس جديد':'Record new observation' }}</summary>
+<form method="post" action="/admin/performance-center/capacity" class="form-grid">@csrf<input type="hidden" name="kind" value="resource_snapshot">
+<label>{{ $ar?'المصدر':'Source' }}<select name="source"><option value="cpanel">cPanel</option><option value="cloudlinux">CloudLinux</option></select></label>
+<label>{{ $ar?'عمر القياس بالدقائق':'Observation age in minutes' }}<input type="number" name="age_minutes" min="0" max="1440" value="{{ old('age_minutes') }}" required></label>
+@foreach($resourceFields as $key=>$labels)@foreach(['used','limit'] as $suffix)<label>{{ $ar?$labels[1]:$labels[0] }} — {{ $suffix==='used'?($ar?'الاستخدام':'Usage'):($ar?'الحد':'Limit') }}<input type="number" name="{{ $key.'_'.$suffix }}" min="0" max="1000000000000" step="any" value="{{ old($key.'_'.$suffix) }}"></label>@endforeach @endforeach
+<label>{{ $ar?'تجاوزات الموارد خلال فترة القياس':'Resource faults during observation' }}<input type="number" name="resource_faults" min="0" max="1000000000000" step="any" value="{{ old('resource_faults') }}"></label>
+<label class="check"><input type="checkbox" name="confirm" value="1" required>{{ $ar?'هذه قيم حساب الاستضافة الفعلية وليست تقديرات':'These are measured account values, not estimates' }}</label>
+<button>{{ $ar?'حفظ قياس الموارد':'Save resource snapshot' }}</button></form></details></section>
 <section><h2>{{ $ar?'تسجيل قياس حمل حقيقي':'Record a measured load test' }}</h2>
 <p>{{ $ar?'اختبر بيئة ممثلة بتصريح المالك، وسجل القيم القصوى من cPanel Resource Usage خلال 15 دقيقة على الأقل. معيار التخطيط المحافظ: p95 ≤ 500ms، أخطاء ≤ 1%، CPU/RAM/EP ≤ 80%، صفر faults. لا تُدخل أرقامًا افتراضية.':'Use an authorized representative environment and record peak cPanel Resource Usage over at least 15 minutes. Conservative planning gates: p95 ≤ 500 ms, errors ≤ 1%, CPU/RAM/EP ≤ 80%, zero faults. Do not enter hypothetical numbers.' }}</p>
 <form method="post" action="/admin/performance-center/capacity" class="form-grid">@csrf

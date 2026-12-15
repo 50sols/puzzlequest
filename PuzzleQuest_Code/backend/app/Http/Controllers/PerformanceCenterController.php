@@ -33,6 +33,7 @@ final class PerformanceCenterController extends Controller {
             'opcache'=>function_exists('opcache_get_status')?(bool)(@opcache_get_status(false)['opcache_enabled']??false):null,
             'sampleEvery'=>PerformanceMetrics::SAMPLE_EVERY,
             'failed'=>$failed,'runtime'=>self::runtime(),'history'=>$capacityView?[]:$metrics->history($minutes),
+            'resourceSnapshot'=>$capacityView?$settings->get('hosting_resource_snapshot',[]):[],
         ])->header('Cache-Control','private, no-store');
     }
 
@@ -81,6 +82,7 @@ final class PerformanceCenterController extends Controller {
         $admin=$r->attributes->get('admin');abort_unless($admin->role==='owner',403);
         if(time()-(int)$r->session()->get('admin_reauth_at',0)>600)
             return back()->withErrors(['reauth'=>'Confirm administrator password first / أكد كلمة المرور أولًا']);
+        if($r->input('kind')==='resource_snapshot')return $this->saveResourceSnapshot($r,$settings,$admin->id);
         $d=$r->validate(['players'=>'required|integer|min:1|max:1000000','rpm'=>'required|integer|min:1|max:100000000',
             'minutes'=>'required|integer|min:15|max:1440','p95_ms'=>'required|integer|min:1|max:120000',
             'errors_pct'=>'required|numeric|min:0|max:100','cpu_pct'=>'required|numeric|min:0|max:100',
@@ -97,6 +99,23 @@ final class PerformanceCenterController extends Controller {
             $settings->audit($admin->id,'performance.capacity.baseline','operator-reported',$d);
         },3);
         return back()->with('success','Capacity baseline recorded / تم تسجيل قياس السعة');
+    }
+    /** Operator-transcribed account metrics, separate from a verified load baseline. */
+    private function saveResourceSnapshot(Request $r,Settings $settings,int $adminId) {
+        $rules=['source'=>'required|in:cpanel,cloudlinux','age_minutes'=>'required|integer|min:0|max:1440','confirm'=>'accepted'];
+        $fields=['cpu_used','cpu_limit','ram_used','ram_limit','ep_used','ep_limit','nproc_used','nproc_limit',
+            'io_used','io_limit','iops_used','iops_limit','disk_used','disk_limit','resource_faults'];
+        foreach($fields as $field)$rules[$field]='nullable|numeric|min:0|max:1000000000000';
+        $d=$r->validate($rules);
+        $values=[];
+        foreach($fields as $field)if(isset($d[$field]))$values[$field]=(float)$d[$field];
+        if(!$values)return back()->withErrors(['resource'=>'Enter at least one measured value / أدخل قيمة مقاسة واحدة على الأقل']);
+        $snapshot=['source'=>$d['source'],'observed_at'=>time()-60*(int)$d['age_minutes'],'recorded_at'=>time(),'values'=>$values];
+        DB::transaction(function()use($settings,$adminId,$snapshot){
+            $settings->set('hosting_resource_snapshot',$snapshot);
+            $settings->audit($adminId,'performance.resources.snapshot','operator-reported',$snapshot);
+        },3);
+        return back()->with('success','Resource snapshot recorded / تم تسجيل قياس الموارد');
     }
     public function save(Request $r,Settings $settings) {
         $admin=$r->attributes->get('admin');abort_unless($admin->role==='owner',403);
