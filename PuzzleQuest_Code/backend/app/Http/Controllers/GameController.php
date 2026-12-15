@@ -34,11 +34,14 @@ final class GameController extends Controller {
         $offers=config('puzzlequest.rules.store.offers');
         $art=app(\App\Services\Settings::class)->get('shop_offer_art',[]);
         if(!is_array($art))$art=[];
+        $assetIds=[];
+        foreach($offers as $offer){$id=$art[$offer['id']??'']??null;if(is_string($id))$assetIds[$id]=true;}
+        $mediaRows=$assetIds?DB::table('studio_media')->whereIn('id',array_keys($assetIds))->get()->keyBy('id'):collect();
         foreach($offers as &$offer){
             $id=$offer['id']??null;
             $assetId=$id?$art[$id]??null:null;
             if(!is_string($assetId))continue;
-            $media=DB::table('studio_media')->where('id',$assetId)->first();
+            $media=$mediaRows->get($assetId);
             if(!$media)continue;
             $offer['art']=[
                 'url'=>secure_url('studio-media/'.basename($media->relative_path)),

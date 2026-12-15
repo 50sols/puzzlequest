@@ -132,3 +132,7 @@ D02/AP07: opt-in stable player-bound catalog revision excludes volatile generate
 ## Offline pack restore integrity source batch
 
 D09/D10/E04: cold restore validates saved pack against actual cache-only master, manifest, pieces and masks, including SHA-256; corrupted/missing data cannot show a verified complete pack. In-memory validated revision stamp avoids repeatedly hashing whole packs during unchanged refreshes. Owner/restore epoch guards, unpublished world state cleanup and persisted entitlement marker preservation; no automatic redownload or new grant. Gameplay independently checks all asset digests as before. Added cold-restart/corruption/no-network/account isolation test. Full physical-device filesystem/performance and repair UX acceptance remain open.
+
+## Catalog client verification and artwork query batch
+
+Corrected intermediate source assembly for the catalog validator (literal regex and duplicate tail), checked unique class methods, added Flutter conditional/full/account-switch persistence regression. Shop artwork rows now fetched in one scoped batch, artwork prefetch checks original bearer/foreground and defers optional work. No new payload files. Latest exact-head CI still required.

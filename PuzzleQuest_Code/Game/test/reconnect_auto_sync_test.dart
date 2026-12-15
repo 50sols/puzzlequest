@@ -153,4 +153,38 @@ void main() {
     }
   });
 
+
+  test('conditional catalog keeps projection and skips persistence until changed',()async{
+    final revision=List.filled(64,'a').join();
+    final nextRevision=List.filled(64,'b').join();
+    var changed=false;final validators=<String?>[];
+    final api=ApiClient(client:MockClient((request)async{
+      if(!request.url.path.endsWith('/catalog'))return http.Response('{}',200);
+      final known=request.url.queryParameters['known_revision'];validators.add(known);
+      if(known==revision&&!changed)return http.Response(jsonEncode({
+        'catalog_sync':1,'unchanged':true,'catalog_revision':revision}),200);
+      return http.Response(jsonEncode({'catalog_sync':1,'catalog_revision':changed?nextRevision:revision,
+        'catalog':{'schema_version':1,'worlds':[],'levels':[],
+          'studio_content':[],'studio_assets':{},'generated_at':changed?'second':'first',
+          'categories':changed?[{'id':'new'}]:[]}}),200);
+    }))..token='owner-a';
+    final session=PuzzleSession(client:api);
+    try{
+      await session.refreshCatalog();
+      final epoch=session.catalogEpoch;
+      final prefs=await SharedPreferences.getInstance();
+      final snapshot=prefs.getString('puzzlequest.catalog');
+      await session.refreshCatalog();
+      expect(validators,[null,revision]);
+      expect(session.catalogEpoch,epoch);
+      expect(prefs.getString('puzzlequest.catalog'),snapshot);
+      changed=true;
+      await session.refreshCatalog();
+      expect(session.catalogEpoch,epoch+1);
+      expect(validators.last,revision);
+      api.token='owner-b';
+      await session.refreshCatalog();
+      expect(validators.last,isNull);
+    }finally{session.dispose();}
+  });
 }
