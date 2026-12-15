@@ -11,7 +11,7 @@ class StudioArtworkStore {
 
   final http.Client _http;
   final Directory? _cacheRoot;
-  final Map<String, Future<File?>> _pending = {};
+  static final Map<String, Future<File?>> _pending = {};
   final Set<String> _verifiedThisSession={};
   static const int maxArtworkBytes=220*1024*1024; // capped disk use
   static DateTime? _lastPrune;
@@ -30,13 +30,14 @@ class StudioArtworkStore {
     }
     // Legacy HTTP metadata is upgraded to TLS, never used as plain HTTP.
     final secure = uri.replace(scheme: 'https');
-    return _pending.putIfAbsent(digest, () async {
+    final key='${_cacheRoot?.path??"default"}/$digest';
+    return _pending.putIfAbsent(key, () async {
       try {
         return await _download(secure, digest);
       } catch (_) {
         return null;
       } finally {
-        _pending.remove(digest);
+        _pending.remove(key);
       }
     });
   }
