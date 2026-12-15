@@ -151,6 +151,66 @@ def exercise_new_scheduler(fresh, root, get):
     check(resumed['resumed'] and resumed['version']=='1.0.40','Safe phase resume not verified')
     check(json.loads(get('/api/v1/status'))['version']=='1.0.40','Resume health failed')
     print('PASS: simulated interrupted file phase, explicit owner-authorized scheduler resume, uncertain migration rejected, finish checkpoint recovery; no production artifact.')
+def force_kill_at(home, release_id, gate):
+    """Terminate the actual PHP updater, not an artificial exception path."""
+    app=home/'puzzlequest_app'
+    signal=app/'storage/framework'/f'ci-kill-{release_id}-{gate}'
+    log_path=home/f'kill-{gate}.log'
+    with log_path.open('w') as log:
+        child=subprocess.Popen(['php',str(PROBE),str(app),'kill_at',release_id,gate],stdout=log,stderr=log)
+        try:
+            deadline=time.monotonic()+300
+            while not signal.is_file():
+                if child.poll() is not None:
+                    raise RuntimeError(f'Updater exited before kill gate {gate}: {log_path.read_text()[-3000:]}')
+                if time.monotonic()>=deadline:
+                    raise RuntimeError(f'Timed out waiting for kill gate {gate}')
+                time.sleep(0.05)
+            check(child.poll() is None,f'Updater exited before SIGKILL {gate}')
+            child.kill()
+            check(child.wait(timeout=10)==-9,f'Expected SIGKILL at {gate}')
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=10)
+    return call_probe(home,'kill_recover',release_id,gate)
+
+def exercise_process_kill(fresh, root, get):
+    app=fresh/'puzzlequest_app'
+    key=SigningKey.generate()
+    public=base64.b64encode(bytes(key.verify_key)).decode()
+    # Preserve an existing player/settings snapshot without creating a second
+    # progress row. The test-only key is stored through the CI probe.
+    call_probe(fresh,'set_release_key',public)
+    payload={'resources/ci-kill-marker.txt':b'force-kill fixture'}
+    manifest={'product':'PuzzleQuest','schema_version':1,'deployment_layout':'cpanel_fixed_subdomain_v1',
+              'version':'1.0.41','from_version':'1.0.40','php_min':'8.3.0',
+              'files':{k:hashlib.sha256(v).hexdigest() for k,v in payload.items()},'migrations':[]}
+    body=json.dumps(manifest,separators=(',',':')).encode()
+    fixture=root/'ephemeral-kill-test.zip'
+    with zipfile.ZipFile(fixture,'w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('release.json',body)
+        z.writestr('release.sig',base64.b64encode(key.sign(body).signature))
+        for k,v in payload.items():z.writestr('payload/'+k,v)
+    env=sha(app/'.env')
+    for gate in ('pre_down','backup_active'):
+        release=call_probe(fresh,'kill_prepare',fixture)
+        result=force_kill_at(fresh,release['id'],gate)
+        check(result['recovered'] and result['version']=='1.0.40',f'Pre-apply recovery failed: {gate}')
+        check(json.loads(get('/api/v1/status'))['version']=='1.0.40','Pre-apply crash left web unavailable')
+        check(not (app/'resources/ci-kill-marker.txt').exists(),'Pre-apply crash modified payload')
+    release=call_probe(fresh,'kill_prepare',fixture)
+    result=force_kill_at(fresh,release['id'],'backup_complete')
+    check(result['recovery_available'],'Backup-complete recovery unavailable')
+    # Explicit browser fallback continues from the real durable checkpoint;
+    # terminate it once more, after version/DB checkpoint and before Artisan up.
+    result=force_kill_at(fresh,release['id'],'complete')
+    check(result['recovered'] and result['version']=='1.0.41','Finish recovery failed')
+    check((app/'resources/ci-kill-marker.txt').read_bytes()==b'force-kill fixture','Resumed payload mismatch')
+    check(sha(app/'.env')==env,'Forced termination changed APP_KEY/environment')
+    check(json.loads(get('/api/v1/status'))['version']=='1.0.41','Recovered web unavailable')
+    print('PASS: actual SIGKILL before maintenance, during backup, after verified backup, and after completed update; owner recovery with disabled Cron; no production artifact.')
+
 def main():
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('PQ_DB_PORT')!='3306':
         raise RuntimeError('CI-only disposable database harness')
@@ -164,6 +224,7 @@ def main():
             info=call_probe(fresh,'inspect')
             check(info['owner']==1 and info['worlds']>0 and info['levels']>0,'Missing initial seed/owner')
             exercise_new_scheduler(fresh,root,get)
+            exercise_process_kill(fresh,root,get)
         finally: proc.terminate();proc.wait(timeout=10);log.close()
         old=root/'upgrade'
         proc,log,get=install(old,base_setup,'pq_upgrade',18082,'1.0.37')

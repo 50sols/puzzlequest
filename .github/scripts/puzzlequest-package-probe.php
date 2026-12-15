@@ -50,7 +50,9 @@ function snapshot(?int $id=null): array {
     }
     return $out;
 }
-if($action==='inspect')$out=snapshot(isset($argv[3])?(int)$argv[3]:null);
+if($action==='set_release_key'){
+    app(\App\Services\Settings::class)->set('release_public_key',$argv[3]);$out=['set'=>true];
+}elseif($action==='inspect')$out=snapshot(isset($argv[3])?(int)$argv[3]:null);
 elseif($action==='prepare'){
     $settings=app(\App\Services\Settings::class);
     $settings->set('release_public_key',$argv[3]);
@@ -224,6 +226,73 @@ elseif($action==='prepare'){
     $updates->recoverInterrupted($id,'finish');
     ensure(!app()->isDownForMaintenance()&&DB::table('system_releases')->where('id',$id)->value('state')==='installed','Finish-only recovery failed');
     $out=['resumed'=>true,'version'=>$updates->version()];
+}elseif($action==='kill_prepare'){
+    $updates=app(\App\Services\Updates::class);
+    $out=$updates->verify($argv[3]);
+}elseif($action==='kill_at'){
+    // CI only: suspend the actual updater after an observed durable checkpoint.
+    // Python kills this process with SIGKILL; no updater exception/finally runs.
+    $updates=app(\App\Services\Updates::class);$id=$argv[3];$gate=$argv[4];
+    ensure(\Illuminate\Support\Str::isUuid($id),'Unsafe release id');
+    ensure(in_array($gate,['pre_down','backup_active','backup_complete','complete'],true),'Invalid kill gate');
+    $journalPath=storage_path('framework/pq-update-'.$id.'.json');
+    $signal=storage_path('framework/ci-kill-'.$id.'-'.$gate);
+    ensure(!file_exists($signal),'Stale kill signal');
+    DB::listen(static function($event)use($id,$gate,$journalPath,$signal){
+        if(!is_file($journalPath))return;
+        $j=json_decode(file_get_contents($journalPath),true);
+        if(!is_array($j))return;
+        $phase=$j['phase']??null;
+        $isReleaseWrite=str_contains(strtolower($event->sql),'update')&&str_contains(strtolower($event->sql),'system_releases')&&in_array($id,$event->bindings,true);
+        $matched=match($gate){
+            'pre_down'=>$phase==='pre_apply'&&empty($j['maintenance'])&&$isReleaseWrite&&in_array('backing_up',$event->bindings,true),
+            'backup_active'=>$phase==='pre_apply'&&!empty($j['maintenance'])&&app()->isDownForMaintenance(),
+            'backup_complete'=>$phase==='backup_complete'&&$isReleaseWrite&&in_array('installing',$event->bindings,true),
+            'complete'=>$phase==='complete'&&$isReleaseWrite&&in_array('installed',$event->bindings,true),
+            default=>false
+        };
+        if(!$matched)return;
+        if(file_put_contents($signal,'reached',LOCK_EX)!==7)throw new RuntimeException('Cannot signal kill boundary');
+        // A bounded timeout is a failure, not a simulation of process death.
+        sleep(120);
+        throw new RuntimeException('CI harness did not kill updater');
+    });
+    if($gate==='complete'){
+        @unlink(storage_path('framework/pq-scheduler-heartbeat'));
+        $updates->recoverInterrupted($id,'resume_browser');
+    }else $updates->install($id);
+    throw new RuntimeException('Updater returned without reaching forced-kill gate');
+}elseif($action==='kill_recover'){
+    $updates=app(\App\Services\Updates::class);$id=$argv[3];$gate=$argv[4];
+    $signal=storage_path('framework/ci-kill-'.$id.'-'.$gate);
+    ensure(is_file($signal),'Missing forced-kill observation');
+    ensure($updates->operationBusy()===false,'Dead process retained update lock');
+    $row=DB::table('system_releases')->where('id',$id)->first();
+    $journal=storage_path('framework/pq-update-'.$id.'.json');
+    ensure(is_file($journal),'Forced kill lost durable checkpoint');
+    if($gate==='pre_down'){
+        ensure(!app()->isDownForMaintenance()&&$row->state==='backing_up','Pre-down crash changed availability');
+        ensure(($updates->recoveryOptions()[$id]??null)==='cancel_unstarted','Unstarted cancellation unavailable');
+        $updates->recoverInterrupted($id,'cancel_unstarted');
+        ensure(!app()->isDownForMaintenance()&&$updates->version()!=$row->version,'Pre-down cancellation advanced version');
+    }elseif($gate==='backup_active'){
+        ensure(app()->isDownForMaintenance()&&$row->state==='backing_up','Backup crash lost maintenance');
+        ensure(($updates->recoveryOptions()[$id]??null)==='cancel_pre_apply','Pre-apply cancellation unavailable');
+        $updates->recoverInterrupted($id,'cancel_pre_apply');
+        ensure(!app()->isDownForMaintenance()&&$updates->version()!=$row->version,'Backup crash cancellation advanced version');
+    }elseif($gate==='backup_complete'){
+        ensure(app()->isDownForMaintenance()&&$row->state==='installing'&&$row->backup_path,'Backup-complete crash lost recovery evidence');
+        @unlink(storage_path('framework/pq-scheduler-heartbeat'));
+        ensure(($updates->recoveryOptions()[$id]??null)==='resume_browser','Cron-disabled resume not available');
+        $out=['recovery_available'=>true,'phase'=>$gate];unlink($signal);echo json_encode($out);exit;
+    }elseif($gate==='complete'){
+        ensure(app()->isDownForMaintenance()&&$row->state==='installed'&&$updates->version()===$row->version,'Complete crash lost installed checkpoint');
+        ensure(($updates->recoveryOptions()[$id]??null)==='finish','Finish-only recovery unavailable');
+        $updates->recoverInterrupted($id,'finish');
+        ensure(!app()->isDownForMaintenance()&&$updates->version()===$row->version,'Finish-only recovery failed');
+    }else throw new RuntimeException('Invalid kill recovery gate');
+    ensure(!is_file($journal),'Completed recovery retained active journal');
+    unlink($signal);$out=['recovered'=>true,'phase'=>$gate,'version'=>$updates->version()];
 }elseif($action==='fail_upgrade'){
     $updates=app(\App\Services\Updates::class);
     $verified=$updates->verify($argv[3]);
