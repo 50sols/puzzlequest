@@ -91,11 +91,20 @@ final class Updates {
         $r=DB::table('system_releases')->where('state','queued')->orderBy('updated_at')->first();
         if(!$r)return false;
         try{$this->install($r->id,true);}catch(\Throwable $e){
-            // If preconditions fail, release remains unapplied; no endless retry loop.
-            DB::table('system_releases')->where('id',$r->id)->where('state','queued')
-                ->update(['state'=>'failed','error'=>'Queued update could not start; verify a new package or inspect recovery status.','updated_at'=>now()]);
+            // install records failures under its lock. A competing worker that
+            // could not acquire the lock must never mark the active job failed.
         }
         return true;
+    }
+    private function recordVersion(string $version): void {
+        $target=base_path('VERSION');$temp=$target.'.pq-updating';
+        if(is_link($target)||is_link($temp)||file_exists($temp))throw new \RuntimeException('Unsafe version checkpoint');
+        $handle=fopen($temp,'xb');if(!$handle)throw new \RuntimeException('Cannot stage installed version');
+        try{
+            try{if(fwrite($handle,$version)!==strlen($version)||!fflush($handle))throw new \RuntimeException('Cannot write installed version');}finally{fclose($handle);}
+            if(!rename($temp,$target))throw new \RuntimeException('Cannot publish installed version');
+            clearstatcache(true,$target);
+        }finally{if(is_file($temp)&&!is_link($temp))unlink($temp);}
     }
     public function operationBusy(): ?bool {
         $path=storage_path('framework/update-operation.lock');
@@ -104,15 +113,37 @@ final class Updates {
         try{if(!flock($lock,LOCK_EX|LOCK_NB))return true;flock($lock,LOCK_UN);return false;}finally{fclose($lock);}
     }
     public function install(string $id,bool $queued=false): array {
-        $lock=fopen(storage_path('framework/update-operation.lock'),'c+');if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);throw new \RuntimeException('Another system operation is running');}$maintenance=false;$backup=null;
-        try{$r=DB::table('system_releases')->where('id',$id)->first();if(!$r||$r->state!==($queued?'queued':'verified'))throw new \RuntimeException('Release not verified');if($queued&&!app()->runningInConsole())throw new \RuntimeException('Queued apply requires scheduler');if(!$queued&&DB::table('system_releases')->whereIn('state',['queued','backing_up','installing','recovery_required'])->exists())throw new \RuntimeException('Another update is pending or requires recovery');$archive=Storage::disk('local')->path($r->archive_path);if(!hash_equals($r->sha256,hash_file('sha256',$archive)))throw new \RuntimeException('Verified ZIP changed');
+        $lock=fopen(storage_path('framework/update-operation.lock'),'c+');if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);throw new \RuntimeException('Another system operation is running');}$maintenance=false;$backup=null;$applyStarted=false;$claimed=false;
+        try{$r=DB::table('system_releases')->where('id',$id)->first();if(!$r||$r->state!==($queued?'queued':'verified'))throw new \RuntimeException('Release not verified');if($queued&&!app()->runningInConsole())throw new \RuntimeException('Queued apply requires scheduler');if(app()->isDownForMaintenance())throw new \RuntimeException('Recovery or maintenance is active');if(!$queued&&DB::table('system_releases')->whereIn('state',['queued','backing_up','installing','recovery_required'])->exists())throw new \RuntimeException('Another update is pending or requires recovery');$archive=Storage::disk('local')->path($r->archive_path);if(!hash_equals($r->sha256,hash_file('sha256',$archive)))throw new \RuntimeException('Verified ZIP changed');
             $stage=Storage::disk('local')->path('updates/'.$id);$bytes=file_get_contents($stage.'/release.json');$signature=base64_decode(trim(file_get_contents($stage.'/release.sig')),true);$public=base64_decode(app(Settings::class)->get('release_public_key')?:config('puzzlequest.release_public_key')?:'',true);if(!is_string($bytes)||!is_string($public)||strlen($public)!==SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES||!is_string($signature)||strlen($signature)!==SODIUM_CRYPTO_SIGN_BYTES||!sodium_crypto_sign_verify_detached($signature,$bytes,$public))throw new \RuntimeException('Staged signature rejected');$manifest=Json::read($bytes);if(($manifest['deployment_layout']??null)!=='cpanel_fixed_subdomain_v1')throw new \RuntimeException('Unsupported deployment layout for cPanel subdomain');if($manifest['from_version']!==$this->version())throw new \RuntimeException('Installed version changed after verification');foreach($manifest['files']as$file=>$hash)if(!hash_equals($hash,hash_file('sha256',$stage.'/payload/'.$file)))throw new \RuntimeException('Staged payload changed');
-            DB::table('system_releases')->where('id',$id)->update(['state'=>'backing_up','updated_at'=>now()]);
-            if(Artisan::call('down',['--retry'=>60])!==0){DB::table('system_releases')->where('id',$id)->update(['state'=>'failed','updated_at'=>now()]);throw new \RuntimeException('Cannot activate maintenance');}$maintenance=true;$backup=$this->backups->create();DB::table('system_releases')->where('id',$id)->update(['state'=>'installing','backup_path'=>$backup['path'],'updated_at'=>now()]);
+            DB::table('system_releases')->where('id',$id)->update(['state'=>'backing_up','error'=>null,'updated_at'=>now()]);$claimed=true;
+            if(Artisan::call('down',['--retry'=>60])!==0)throw new \RuntimeException('Cannot activate maintenance');
+            $maintenance=true;$backup=$this->backups->create();
+            // Commit the recovery checkpoint before touching any installed file.
+            if(DB::table('system_releases')->where('id',$id)->where('state','backing_up')->update(['state'=>'installing','backup_path'=>$backup['path'],'updated_at'=>now()])!==1)throw new \RuntimeException('Cannot persist apply checkpoint');
+            $applyStarted=true;
             foreach($manifest['files']as$file=>$hash){$this->allowed($file);$target=$this->destination($file);$temp=$target.'.pq-updating';if(is_link($temp)||is_file($temp)||!copy($stage.'/payload/'.$file,$temp)||!hash_equals($hash,hash_file('sha256',$temp))||!rename($temp,$target)){if(is_file($temp))unlink($temp);throw new \RuntimeException('Cannot safely replace '.$file);}if(function_exists('opcache_invalidate'))opcache_invalidate($target,true);}
             if(Artisan::call('migrate',['--force'=>true])!==0)throw new \RuntimeException('Migration failed; restore database from the recorded backup, do not guess a down migration');
-            Artisan::call('optimize:clear');DB::select('SELECT 1');if(file_put_contents(base_path('VERSION'),$manifest['version'],LOCK_EX)!==strlen($manifest['version']))throw new \RuntimeException('Could not record installed version');if(Artisan::call('up')!==0)throw new \RuntimeException('Could not exit maintenance');$maintenance=false;DB::table('system_releases')->where('id',$id)->update(['state'=>'installed','updated_at'=>now()]);return ['installed'=>true,'version'=>$manifest['version'],'backup'=>$backup];
-        }catch(\Throwable $e){if($maintenance||$backup!==null)DB::table('system_releases')->where('id',$id)->update(['state'=>'recovery_required','error'=>'Update failed. Keep maintenance active. Use the recorded authenticated backup and recovery procedure.','backup_path'=>$backup['path']??null,'updated_at'=>now()]);throw new \RuntimeException('Update failed; maintenance remains active when installation had started. Recovery backup: '.($backup['path']??'not created'),0,$e);}
+            if(Artisan::call('optimize:clear')!==0)throw new \RuntimeException('Cache rebuild failed');DB::select('SELECT 1');
+            $this->recordVersion($manifest['version']);if(DB::table('system_releases')->where('id',$id)->where('state','installing')->update(['state'=>'installed','error'=>null,'updated_at'=>now()])!==1)throw new \RuntimeException('Cannot persist installed state');if(Artisan::call('up')!==0)throw new \RuntimeException('Could not exit maintenance');$maintenance=false;return ['installed'=>true,'version'=>$manifest['version'],'backup'=>$backup];
+        }catch(\Throwable $e){
+            // Only the process that entered maintenance may undo its own pre-apply
+            // failure. An interrupted process or any attempted apply stays fail-closed.
+            if($claimed&&!$applyStarted&&$maintenance){
+                try{if(Artisan::call('up')===0&&!app()->isDownForMaintenance())$maintenance=false;}catch(\Throwable $ignored){}
+            }
+            if($claimed){
+                $recovery=$applyStarted||$maintenance||app()->isDownForMaintenance();
+                DB::table('system_releases')->where('id',$id)->update([
+                    'state'=>$recovery?'recovery_required':'failed',
+                    'error'=>$recovery?'Update stopped. Keep maintenance active and review the recorded backup and recovery procedure.':'Update stopped before applying files or migrations. Verify a new package before retrying.',
+                    'backup_path'=>$backup['path']??null,'updated_at'=>now()]);
+            }elseif($queued){
+                DB::table('system_releases')->where('id',$id)->where('state','queued')
+                    ->update(['state'=>'failed','error'=>'Queued update could not start; verify a new package or inspect recovery status.','updated_at'=>now()]);
+            }
+            throw new \RuntimeException('Update failed; inspect system update status before retrying. Recovery backup: '.($backup['path']??'not created'),0,$e);
+        }
         finally{flock($lock,LOCK_UN);fclose($lock);}
     }
 }
