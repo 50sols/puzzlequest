@@ -236,6 +236,17 @@ final class FriendsArenaTest extends TestCase {
         $this->postJson('/api/v1/attempts/'.$one['id'].'/events',$events,$this->h($a))->assertOk();
     }
 
+    public function test_live_lobby_expires_at_original_invitation_deadline_without_winner(): void {
+        [$a,$b,$id]=$this->livePair();
+        $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($a))->assertOk();
+        $this->travel(61)->seconds();
+        $this->getJson("/api/v1/social/challenges/$id",$this->h($a))
+            ->assertOk()->assertJsonPath('state','expired')
+            ->assertJsonPath('finish_reason','setup_timeout')->assertJsonPath('winner_id',null);
+        $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($b))->assertStatus(409);
+        $this->assertDatabaseCount('ledger',2);
+    }
+
     public function test_live_lobby_exit_cancels_without_awarding_a_win(): void {
         [$a,$b,$id]=$this->livePair();
         $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($a))->assertOk();
