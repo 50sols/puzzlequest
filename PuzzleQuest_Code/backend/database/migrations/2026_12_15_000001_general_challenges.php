@@ -17,6 +17,12 @@ return new class extends Migration {
                 });
             }
         }
+        if(!Schema::hasIndex('friend_challenges','arena_mode_state_deadline')){
+            Schema::table('friend_challenges',fn(Blueprint $t)=>$t->index(['mode','state','expires_at'],'arena_mode_state_deadline'));
+        }
+        if(!Schema::hasIndex('attempts','arena_verified_window')){
+            Schema::table('attempts',fn(Blueprint $t)=>$t->index(['user_id','state','rank_verified','completed_at'],'arena_verified_window'));
+        }
         // Old unstarted sessions use the previous 10-minute protocol. Close
         // neutrally so clients cannot mix readiness protocols during upgrade.
         DB::table('friend_challenges')->where('mode','live')->whereIn('state',['pending','accepted'])->where('start_confirmed',false)
