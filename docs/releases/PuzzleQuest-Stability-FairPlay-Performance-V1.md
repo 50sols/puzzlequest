@@ -129,3 +129,7 @@ Agree representative benchmark profile: two physical devices (one lower-end), st
 3. Dashboard update must be deployed/verified before new app rollout; don't force upgrade until backend and Play release compatibility verified. Old setup-lobby protocol must be handled safely during staged rollout.
 4. Candidate artifacts: `PuzzleQuest-Update-v1.0.37.zip`, `PuzzleQuest-Setup-v1.0.37.zip`, signed Play AAB with allocator-assigned unused versionCode (expected >=32), manifest/checksums/release notes/build info, QA and performance report. Final version and file paths must be verified, not assumed.
 5. Any blocked test or infrastructure prerequisite remains an explicit unchecked release gate. A planning commit or a green docs CI does not constitute implementation or production readiness.
+
+### Mobile source continuation — 2026-12-15
+
+Worker 2 source progress for A05/A08, B04/B06, C04/C10/C11, D09/D10, E01/E02/E03/E04/E05/E08 and AP02/AP03/AP04/AP10/AP11/AP12/AP15 is recorded in [the existing implementation-status audit](PuzzleQuest-Stability-Implementation-Status.md#worker-2--mobile-source-continuation-2026-12-15). Source evidence is not acceptance; retain every existing unchecked item and physical-device/CI/release gate. Owner's current source-only freeze supersedes old candidate packaging instructions. Do not create additional branches, tasks or release artifacts.
