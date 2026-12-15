@@ -1,5 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
+import 'dart:io' show ProcessInfo;
+import 'dart:ui' show FrameTiming;
+import 'package:flutter/scheduler.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 import 'offline_journal.dart';
@@ -56,15 +60,16 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     catalogRefreshSeconds=bounded('catalog_seconds',600,600,1800);
     presenceRefreshSeconds=bounded('presence_seconds',30,30,60);
   }
-  Future<void> checkServerStatus() async {
+  Future<void> checkServerStatus({bool background=false}) async {
     if(_statusChecking)return;
     _statusChecking=true;
     final before=serverReachable;
     try {
-      final result=await api.get('status').timeout(const Duration(seconds:6));
+      final result=await api.get('status',background:background).timeout(const Duration(seconds:6));
       serverReachable=result['service']=='PuzzleQuest';
       if(serverReachable==true)_applyPerformancePolicy(result['performance']);
-    } catch (_) { serverReachable=false; }
+    } on ApiException catch(error){if(error.status!=499)serverReachable=false;}
+    catch (_) { serverReachable=false; }
     finally { _statusChecking=false; if(!_disposed&&before!=serverReachable)notifyListeners(); }
   }
 
@@ -194,12 +199,27 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Retry real API health, not just Wi-Fi availability. No new native plugin.
   /// Only authenticated, foreground sessions are polled.
+  void _recordFrameTimings(List<FrameTiming> timings){
+    if(_disposed||!_foreground)return;
+    for(final timing in timings){api.diagnostics.recordFrame(timing.totalSpan.inMicroseconds);}
+  }
+  Future<void> _emitPerformanceDiagnostics() async {
+    if(_disposed||!_foreground)return;
+    final data=api.diagnostics.snapshotAndReset();
+    try{
+      final rss=ProcessInfo.currentRss;
+      if(rss>0)data['process_rss_bytes']=rss;
+    }catch(_){/* Unsupported platforms omit RSS. */}
+    developer.Timeline.instantSync('pq.mobile.performance',arguments:data);
+  }
   void startRecoveryMonitor() {
     if(_watchingRecovery)return;
     _watchingRecovery=true;
     WidgetsBinding.instance.addObserver(this);
+    SchedulerBinding.instance.addTimingsCallback(_recordFrameTimings);
     unawaited(checkServerStatus());
-    scheduler.register(this,'status',seconds:()=>60,run:checkServerStatus);
+    scheduler.register(this,'status',seconds:()=>60,run:()=>checkServerStatus(background:true));
+    scheduler.register(this,'performance-diagnostics',seconds:()=>60,run:_emitPerformanceDiagnostics);
     scheduler.register(this,'recovery',seconds:()=>10,
       enabled:()=>authenticated&&!reauthenticationRequired&&(offline||_staleResponses.isNotEmpty),
       run:()async{await recoverOnline();});
@@ -951,6 +971,9 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   bool _disposed=false;
   @override
   void dispose() { _disposed=true; scheduler.dispose();
-    if(_watchingRecovery)WidgetsBinding.instance.removeObserver(this);
+    if(_watchingRecovery){
+      WidgetsBinding.instance.removeObserver(this);
+      SchedulerBinding.instance.removeTimingsCallback(_recordFrameTimings);
+    }
     _pushService?.dispose();worldDownloads.dispose();_artworkPrefetch.dispose();api.dispose();super.dispose();}
 }

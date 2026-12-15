@@ -5,6 +5,7 @@ import 'dart:io' show HttpDate;
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
+import 'mobile_performance_diagnostics.dart';
 
 /// Transport contract: Laravel /api/v1. Never embed credentials or OAuth secrets.
 class ApiException implements Exception {
@@ -32,6 +33,7 @@ class ApiClient {
       : _http = client ?? http.Client(),
         endpoint = endpoint ?? Uri.parse('https://puzzlequest.50sols.com/api/v1/');
   final http.Client _http;
+  final MobilePerformanceDiagnostics diagnostics=MobilePerformanceDiagnostics();
   final Uri endpoint;
   String? clientVersion;
   String? _token;
@@ -186,6 +188,9 @@ class ApiClient {
       if (token != null) 'Authorization': 'Bearer $token',
       if (idempotent && method != 'GET') 'Idempotency-Key': operationKey ?? _uuid.v4(),
     };
+    final requestClock=Stopwatch()..start();
+    bool success=false,cancelled=false;
+    int responseBytes=0;
     try {
       final request = flight==null?http.Request(method,url(path)):
         http.AbortableRequest(method,url(path),abortTrigger:flight.abort.future);
@@ -194,6 +199,7 @@ class ApiClient {
       final response = await _http.send(request).then(http.Response.fromStream).timeout(const Duration(seconds:20),onTimeout:(){
         flight?.cancel();throw const ApiException(0,'Connection unavailable');
       });
+      responseBytes=response.bodyBytes.length;
       _ensureCurrent(generation, staleStatus: method=='GET'?401:499);
       if(flight?.abort.isCompleted==true)throw const ApiException(499,'Read cancelled');
       Map<String, dynamic> decoded;
@@ -211,13 +217,18 @@ class ApiClient {
         if(response.statusCode==429||response.statusCode==503)decoded['retry_after']=response.headers['retry-after'];
         throw ApiException(response.statusCode, '$detail', decoded);
       }
+      success=true;
       return decoded;
-    } on ApiException {
+    } on ApiException catch(error) {
+      cancelled=error.status==499;
       rethrow;
     } catch (_) {
       _ensureCurrent(generation, staleStatus: method=='GET'?401:499);
-      if(flight?.abort.isCompleted==true)throw const ApiException(499,'Read cancelled');
+      if(flight?.abort.isCompleted==true){cancelled=true;throw const ApiException(499,'Read cancelled');}
       throw const ApiException(0, 'Connection unavailable');
+    }finally{
+      diagnostics.recordRequest(microseconds:requestClock.elapsedMicroseconds,background:background,
+        success:success,cancelled:cancelled,responseBytes:responseBytes);
     }
   }
   /// Fetch personal exports with the player's bearer token. Never move the
