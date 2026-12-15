@@ -103,14 +103,14 @@ final class PerformanceMetrics {
         try{
             $row=\Illuminate\Support\Facades\DB::connection(config('queue.connections.database.connection'))
                 ->table(config('queue.connections.database.table','jobs'))
-                ->selectRaw('COUNT(*) AS total, SUM(CASE WHEN reserved_at IS NULL AND available_at <= ? THEN 1 ELSE 0 END) AS ready',[$now])
-                ->selectRaw('SUM(CASE WHEN reserved_at IS NULL AND available_at > ? THEN 1 ELSE 0 END) AS delayed',[$now])
-                ->selectRaw('SUM(CASE WHEN reserved_at IS NOT NULL THEN 1 ELSE 0 END) AS reserved')
-                ->selectRaw('SUM(CASE WHEN reserved_at IS NOT NULL AND reserved_at <= ? THEN 1 ELSE 0 END) AS retry_due',[$now-$retry])
-                ->selectRaw('MIN(CASE WHEN reserved_at IS NULL AND available_at <= ? THEN available_at END) AS oldest_ready',[$now])
+                ->selectRaw('COUNT(*) AS pq_total, SUM(CASE WHEN reserved_at IS NULL AND available_at <= ? THEN 1 ELSE 0 END) AS pq_ready',[$now])
+                ->selectRaw('SUM(CASE WHEN reserved_at IS NULL AND available_at > ? THEN 1 ELSE 0 END) AS pq_delayed',[$now])
+                ->selectRaw('SUM(CASE WHEN reserved_at IS NOT NULL THEN 1 ELSE 0 END) AS pq_reserved')
+                ->selectRaw('SUM(CASE WHEN reserved_at IS NOT NULL AND reserved_at <= ? THEN 1 ELSE 0 END) AS pq_retry_due',[$now-$retry])
+                ->selectRaw('MIN(CASE WHEN reserved_at IS NULL AND available_at <= ? THEN available_at END) AS pq_oldest_ready',[$now])
                 ->first();
-            return ['total'=>(int)$row->total,'ready'=>(int)$row->ready,'delayed'=>(int)$row->delayed,'reserved'=>(int)$row->reserved,
-                'retry_due'=>(int)$row->retry_due,'oldest_ready_seconds'=>$row->oldest_ready===null?null:max(0,$now-(int)$row->oldest_ready),'retry_after'=>$retry];
+            return ['total'=>(int)$row->pq_total,'ready'=>(int)$row->pq_ready,'delayed'=>(int)$row->pq_delayed,'reserved'=>(int)$row->pq_reserved,
+                'retry_due'=>(int)$row->pq_retry_due,'oldest_ready_seconds'=>$row->pq_oldest_ready===null?null:max(0,$now-(int)$row->pq_oldest_ready),'retry_after'=>$retry];
         }catch(\Throwable $e){return null;}
     }
     public function record(string $route,int $status,float $ms,?array $sql=null,bool $sampled=false,bool $authenticated=false,?string $version=null,?bool $cacheHit=null): void {

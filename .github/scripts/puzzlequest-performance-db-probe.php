@@ -8,6 +8,15 @@ $base=dirname(__DIR__,2).'/PuzzleQuest_Code/backend';
 require $base.'/vendor/autoload.php';
 $app=require $base.'/bootstrap/app.php';
 $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+ // Laravel's CLI exception renderer may return without a nonzero exit in a
+ // standalone script. A failed probe must never be reported as passing CI.
+ set_exception_handler(static function(\Throwable $error): void {
+     if(PHP_SAPI==='cli-server'){http_response_code(500);echo '{"error":"isolated_fixture_failed"}';return;}
+     fwrite(STDERR,'Isolated probe failed: '.get_class($error).' at line '.$error->getLine().PHP_EOL);
+     if($error instanceof \RuntimeException&&!$error instanceof \Illuminate\Database\QueryException)
+         fwrite(STDERR,substr($error->getMessage(),0,240).PHP_EOL);
+     exit(1);
+ });
 
 use Illuminate\Support\Facades\{Artisan,DB,Schema};
 use Illuminate\Support\Str;
@@ -121,13 +130,13 @@ try{
     $queue=\Illuminate\Support\Facades\Queue::connection('database');
     $queue->push(new PerformanceQueueProbeJob(false),'','pq-perf-probe');
     $queue->push(new PerformanceQueueProbeJob(true),'','pq-perf-probe');
-    verify($metrics::queueBacklog()['ready']===2,'Queue ready count mismatch');
+    $backlog=$metrics::queueBacklog();verify(is_array($backlog)&&$backlog['ready']===2,'Queue ready count mismatch / unavailable');
     // Running actual queue:work processes each job, including the failing one.
     foreach([1,2] as $iteration)Artisan::call('queue:work',['connection'=>'database','--queue'=>'pq-perf-probe','--once'=>true,'--tries'=>1,'--timeout'=>5,'--sleep'=>0]);
     $report=$metrics::queueReport();
     verify($report['started']===2&&$report['processed']===1&&$report['exception']===1&&$report['failed']===1,
         'Actual queue lifecycle counters mismatch');
-    verify($metrics::queueBacklog()['total']===0,'Queue did not drain');
+    $backlog=$metrics::queueBacklog();verify(is_array($backlog)&&$backlog['total']===0,'Queue did not drain');
     verify(DB::table('failed_jobs')->where('queue','pq-perf-probe')->count()===1,'Failed job persistence mismatch');
     echo json_encode(['actual_queue_worker_probe'=>$report,'queue_drained'=>true,'failed_job_persisted'=>true],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
     verify(!DB::table('system_releases')->whereIn('state',['queued','installing','recovery_required'])->exists(),'Unexpected update fixture');
@@ -161,4 +170,4 @@ finally{$peer->rollBack();}
 echo json_encode(['fixture_players'=>count($players),'fixture_attempts'=>640,'fixture_events'=>6400,
     'mission_query_count'=>count($queries),'mission_sql_ms'=>round(array_sum(array_column($queries,'time')),2),
     'plans'=>$plans,'independent_session_lock_contention'=>true,
-    'scope'=>'synthetic MariaDB CI fixture; not production or full endpoint concurrency'],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+    'performance_contract_passed'=>true,'scope'=>'synthetic MariaDB CI fixture; not production or full endpoint concurrency'],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;

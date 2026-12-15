@@ -8,6 +8,15 @@ $base=dirname(__DIR__,2).'/PuzzleQuest_Code/backend';
 require $base.'/vendor/autoload.php';
 $app=require $base.'/bootstrap/app.php';
 $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+ // Laravel's CLI exception renderer may return without a nonzero exit in a
+ // standalone script. A failed probe must never be reported as passing CI.
+ set_exception_handler(static function(\Throwable $error): void {
+     if(PHP_SAPI==='cli-server'){http_response_code(500);echo '{"error":"isolated_fixture_failed"}';return;}
+     fwrite(STDERR,'Isolated probe failed: '.get_class($error).' at line '.$error->getLine().PHP_EOL);
+     if($error instanceof \RuntimeException&&!$error instanceof \Illuminate\Database\QueryException)
+         fwrite(STDERR,substr($error->getMessage(),0,240).PHP_EOL);
+     exit(1);
+ });
 use Illuminate\Support\Facades\{DB,Http,Cache};
 use Illuminate\Support\Str;
 use App\Services\{Identity,Game};

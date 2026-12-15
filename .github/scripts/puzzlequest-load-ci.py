@@ -70,7 +70,13 @@ try:
         try:
             subprocess.run([sys.executable, str(root / ".github/scripts/puzzlequest-write-load.py"),
                             str(port), str(fixture), str(writes)], env=env, check=True)
-            subprocess.run(["php", str(script), "verify-writes", str(writes)], env=env, check=True)
+            verified = subprocess.run(["php", str(script), "verify-writes", str(writes)], env=env,
+                                      check=True, text=True, stdout=subprocess.PIPE)
+            result = json.loads(verified.stdout)
+            if (result.get("verified_players") != 20 or not result.get("first_rewards_exactly_once")
+                    or not result.get("rejected_events_absent") or not result.get("progress_unique")):
+                raise RuntimeError("Authoritative write verification did not complete")
+            print(json.dumps(result, sort_keys=True), flush=True)
         finally:
             writes.unlink(missing_ok=True)
         print("Short CI read/write workload matrix completed. Not a cPanel capacity certification.")
