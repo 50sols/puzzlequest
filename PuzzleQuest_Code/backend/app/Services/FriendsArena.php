@@ -252,7 +252,7 @@ final class FriendsArena {
         $id=(string)Str::uuid();
         DB::transaction(function()use($id,$uid,$other,$level,$rev,$mode){
             DB::table('users')->whereIn('id',[$uid,$other])->orderBy('id')->lockForUpdate()->get();
-            if(DB::table('friend_challenges')->where(fn($q)=>$q->where(fn($p)=>$p->where('creator_id',$uid)->where('opponent_id',$other))->orWhere(fn($p)=>$p->where('creator_id',$other)->where('opponent_id',$uid))))->whereIn('state',['pending','accepted'])->where('expires_at','>',now())->exists())Json::fail('challenge_already_open',409);
+            if(DB::table('friend_challenges')->where(fn($q)=>$q->where(fn($p)=>$p->where('creator_id',$uid)->where('opponent_id',$other))->orWhere(fn($p)=>$p->where('creator_id',$other)->where('opponent_id',$uid)))->whereIn('state',['pending','accepted'])->where('expires_at','>',now())->exists())Json::fail('challenge_already_open',409);
             DB::table('friend_challenges')->insert([
                 'id'=>$id,'creator_id'=>$uid,'opponent_id'=>$other,
                 'level_id'=>$level,'revision_id'=>$rev?->id,'mode'=>$mode,
