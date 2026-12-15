@@ -48,6 +48,25 @@ final class ReadPerformanceContractTest extends TestCase {
         }finally{app()->useStoragePath($old);\Illuminate\Support\Facades\File::deleteDirectory($temp);}
     }
 
+    public function test_hosting_provider_parsers_only_accept_scoped_recent_measurements(): void {
+        $controller=\App\Http\Controllers\PerformanceCenterController::class;$now=1700000000;
+        $row=['from'=>$now-120,'to'=>$now-60,'usage'=>['cpu'=>['lve'=>25.5,'mysql'=>90],'pmem'=>['lve'=>1048576],'ep'=>['lve'=>0],'io'=>['lve'=>2048]],
+            'limits'=>['cpu'=>['lve'=>200],'pmem'=>['lve'=>0]],'faults'=>['ep'=>['lve'=>0]]];
+        $result=$controller::normalizeLve(['result'=>'success','user'=>[$row]],$now);
+        $this->assertEquals(25.5,$result['values']['cpu_used']);
+        $this->assertEquals(1,$result['values']['ram_used']);
+        $this->assertEquals(2,$result['values']['io_used']);
+        $this->assertEquals(0,$result['values']['ep_used']);
+        $this->assertSame(0,$result['faults']['ep']);
+        $this->assertArrayNotHasKey('ram_limit',$result['values']);
+        $this->assertNull($controller::normalizeLve(['result'=>'success','users'=>[$row]],$now));
+        $this->assertNull($controller::normalizeLve(['result'=>'success','user'=>[array_replace($row,['to'=>$now+1])]],$now));
+        $quota=$controller::normalizeQuota(['result'=>['status'=>1,'data'=>['bytes_used'=>2097152,'byte_limit'=>0]]],$now);
+        $this->assertEquals(2,$quota['values']['disk_used']);
+        $this->assertArrayNotHasKey('disk_limit',$quota['values']);
+        $this->assertNull($controller::normalizeQuota(['result'=>['status'=>0,'data'=>['bytes_used'=>0]]],$now));
+    }
+
     public function test_activity_candidate_is_revalidated_for_privacy_and_name_changes(): void {
         $id=$this->player('Public player');
         app(Wallet::class)->change($id,'daily:read-contract',['coins'=>1]);

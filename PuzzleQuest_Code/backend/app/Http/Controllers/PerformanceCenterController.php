@@ -34,6 +34,7 @@ final class PerformanceCenterController extends Controller {
             'sampleEvery'=>PerformanceMetrics::SAMPLE_EVERY,
             'failed'=>$failed,'runtime'=>self::runtime(),'scheduled'=>PerformanceMetrics::scheduledReport(),'history'=>$capacityView?[]:$metrics->history($minutes),
             'resourceSnapshot'=>$capacityView?$settings->get('hosting_resource_snapshot',[]):[],
+            'providerSnapshot'=>$capacityView?$settings->get('hosting_provider_snapshot',[]):[],
         ])->header('Cache-Control','private, no-store');
     }
 
@@ -82,6 +83,7 @@ final class PerformanceCenterController extends Controller {
         $admin=$r->attributes->get('admin');abort_unless($admin->role==='owner',403);
         if(time()-(int)$r->session()->get('admin_reauth_at',0)>600)
             return back()->withErrors(['reauth'=>'Confirm administrator password first / أكد كلمة المرور أولًا']);
+        if($r->input('kind')==='provider_snapshot')return $this->refreshProviderSnapshot($r,$settings,$admin->id);
         if($r->input('kind')==='resource_snapshot')return $this->saveResourceSnapshot($r,$settings,$admin->id);
         $d=$r->validate(['players'=>'required|integer|min:1|max:1000000','rpm'=>'required|integer|min:1|max:100000000',
             'minutes'=>'required|integer|min:15|max:1440','p95_ms'=>'required|integer|min:1|max:120000',
@@ -100,6 +102,103 @@ final class PerformanceCenterController extends Controller {
         },3);
         return back()->with('success','Capacity baseline recorded / تم تسجيل قياس السعة');
     }
+    /**
+     * Read only the effective cPanel account. No shell, sudo, arbitrary
+     * command/host, HTTP token, raw provider output or host-wide metrics.
+     * Docs: https://docs.cloudlinux.com/cloudlinuxos/command-line_tools/
+     * https://api.docs.cpanel.net/cpanel/introduction
+     */
+    private function refreshProviderSnapshot(Request $r,Settings $settings,int $adminId) {
+        $r->validate(['confirm'=>'accepted']);
+        $previous=$settings->get('hosting_provider_snapshot',[]);
+        if(is_array($previous)&&time()-(int)($previous['checked_at']??0)<60)
+            return back()->withErrors(['resource'=>'Refresh is limited to once per minute / التحديث مرة واحدة في الدقيقة']);
+        $snapshot=['checked_at'=>time(),'lve'=>null,'quota'=>null,'status'=>'unavailable'];
+        $account=self::hostingAccount();
+        if($account!==null){
+            $lve=self::readProvider(['/usr/sbin/cloudlinux-statistics','--json','--id='.$account['uid'],'--period=5m','--time-unit=1m']);
+            if($lve!==null)$snapshot['lve']=self::normalizeLve($lve,time());
+            $quota=self::readProvider(['/usr/local/cpanel/bin/uapi','--output=json','--user='.$account['name'],'Quota','get_local_quota_info']);
+            if($quota!==null)$snapshot['quota']=self::normalizeQuota($quota,time());
+            if($snapshot['lve']!==null||$snapshot['quota']!==null)$snapshot['status']='available';
+        }
+        DB::transaction(function()use($settings,$adminId,$snapshot){
+            $settings->set('hosting_provider_snapshot',$snapshot);
+            $settings->audit($adminId,'performance.resources.provider','local-account-readonly',['status'=>$snapshot['status'],
+                'lve_available'=>$snapshot['lve']!==null,'quota_available'=>$snapshot['quota']!==null]);
+        },3);
+        return back()->with('success',$snapshot['status']==='available'?'Provider observation recorded / تم تسجيل قراءة المزود':
+            'Provider unavailable; use manual account observations / المزود غير متاح؛ استخدم القياس اليدوي');
+    }
+    private static function hostingAccount(): ?array {
+        if(PHP_OS_FAMILY!=='Linux'||!function_exists('posix_geteuid')||!function_exists('posix_getpwuid'))return null;
+        try{
+            $uid=posix_geteuid();
+            if($uid<=0)return null;
+            $user=posix_getpwuid($uid);
+            $base=realpath(base_path());
+            $home=is_array($user)?realpath($user['dir']??''):false;
+            if(!$home||!$base||$base!==$home.'/puzzlequest_app'||@fileowner($base)!==$uid||
+                !preg_match('/^[a-zA-Z0-9_]{1,32}$/D',$user['name']??''))return null;
+            return ['uid'=>$uid,'name'=>$user['name']];
+        }catch(\Throwable $e){return null;}
+    }
+    private static function readProvider(array $command): ?array {
+        if(!is_executable($command[0])||!function_exists('proc_open'))return null;
+        $process=null;
+        try{
+            $process=new \Symfony\Component\Process\Process($command,null,null,null,4);
+            $size=0;
+            $process->run(static function($type,$chunk)use(&$size){
+                $size+=strlen($chunk);
+                if($size>65536)throw new \RuntimeException('Provider response exceeded bound');
+            });
+            if(!$process->isSuccessful())return null;
+            $result=json_decode($process->getOutput(),true,16,JSON_THROW_ON_ERROR);
+            return is_array($result)?$result:null;
+        }catch(\Throwable $e){return null;}
+        finally{if($process!==null&&$process->isRunning())try{$process->stop(0);}catch(\Throwable $e){}}
+    }
+    private static function providerNumber(mixed $value): ?float {
+        if(is_bool($value)||!is_numeric($value))return null;
+        $number=(float)$value;
+        return is_finite($number)&&$number>=0&&$number<=1e15?$number:null;
+    }
+    /** Normalize only a recent completed interval from the scoped LVE query. */
+    public static function normalizeLve(array $payload,int $now): ?array {
+        if(($payload['result']??null)!=='success'||!is_array($payload['user']??null)||count($payload['user'])>20)return null;
+        $latest=null;
+        foreach($payload['user'] as $row){
+            if(!is_array($row)||!is_int($row['from']??null)||!is_int($row['to']??null)||
+                $row['from']>$row['to']||$row['to']>$now||$row['to']<$now-600||$row['to']-$row['from']>120)continue;
+            if($latest===null||$row['to']>$latest['to'])$latest=$row;
+        }
+        if($latest===null)return null;
+        $values=[];$faults=[];
+        foreach(['cpu'=>['cpu',1],'pmem'=>['ram',1048576],'ep'=>['ep',1],'nproc'=>['nproc',1],
+            'io'=>['io',1024],'iops'=>['iops',1]] as $field=>[$key,$divisor]){
+            foreach(['usage'=>'used','limits'=>'limit'] as $section=>$suffix){
+                $n=self::providerNumber($latest[$section][$field]['lve']??null);
+                // Zero limit can denote unlimited: do not turn it into a zero capacity.
+                if($n!==null&&($suffix!=='limit'||$n>0))$values[$key.'_'.$suffix]=round($n/$divisor,4);
+            }
+            $n=self::providerNumber($latest['faults'][$field]['lve']??null);
+            if($n!==null&&floor($n)===$n)$faults[$key]=(int)$n;
+        }
+        if(!$values&&!$faults)return null;
+        return ['from'=>$latest['from'],'to'=>$latest['to'],'values'=>$values,'faults'=>$faults];
+    }
+    public static function normalizeQuota(array $payload,int $now): ?array {
+        $result=$payload['result']??null;
+        if(!is_array($result)||!in_array($result['status']??null,[1,'1'],true)||!is_array($result['data']??null))return null;
+        $data=$result['data'];$values=[];
+        foreach(['bytes_used'=>'disk_used','byte_limit'=>'disk_limit'] as $field=>$key){
+            $n=self::providerNumber($data[$field]??null);
+            if($n!==null&&($key!=='disk_limit'||$n>0))$values[$key]=round($n/1048576,4);
+        }
+        return $values?['observed_at'=>$now,'values'=>$values]:null;
+    }
+
     /** Operator-transcribed account metrics, separate from a verified load baseline. */
     private function saveResourceSnapshot(Request $r,Settings $settings,int $adminId) {
         $rules=['source'=>'required|in:cpanel,cloudlinux','age_minutes'=>'required|integer|min:0|max:1440','confirm'=>'accepted'];
