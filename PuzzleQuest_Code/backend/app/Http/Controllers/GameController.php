@@ -110,12 +110,12 @@ final class GameController extends Controller {
                     ->orWhere('ledger.reference','like','daily:%');
             })->orderByDesc('ledger.created_at')->orderByDesc('ledger.id')
             ->first(['users.name','ledger.reference','ledger.created_at']);
-        if(!$row)return response()->json(['event'=>null]);
+        if(!$row)return response()->json(['event'=>null])->header('Cache-Control','no-store');
         $action=str_starts_with($row->reference,'first:')?'level':
             (str_starts_with($row->reference,'mission:')?'mission':'daily');
         return response()->json(['event'=>[
             'player_name'=>$row->name,'type'=>$action,'created_at'=>$row->created_at,
-        ]])->header('Cache-Control','public, max-age=20');
+        ]])->header('Cache-Control','no-store');
     }
 
     public function appUpdatePolicy(Request $r) {
