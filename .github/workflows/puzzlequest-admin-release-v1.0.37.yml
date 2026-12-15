@@ -113,7 +113,7 @@ jobs:
                   assert set(m['migrations'])=={'2026_12_15_000001_general_challenges'}
                   assert m['dependencies']['composer']=='unchanged'
                   spec=json.loads(pathlib.Path('release/update-files.json').read_text())
-                  assert len(m['files'])==len(spec['files'])==11
+                  assert len(m['files'])==len(spec['files'])==12
                   assert set(m['files'])==set(spec['files'])
                   for name,sha in m['files'].items():
                       assert hashlib.sha256(z.read('payload/'+name)).hexdigest()==sha
@@ -198,7 +198,7 @@ jobs:
               assert m['git_sha']==os.environ['GITHUB_SHA']
               assert m['from_version']=='1.0.36' and m['version']=='1.0.37'
               assert set(m['migrations'])=={'2026_12_15_000001_general_challenges'}
-              assert len(m['files'])==11
+              assert len(m['files'])==12
               for file,digest in m['files'].items():
                   assert hashlib.sha256(z.read('payload/'+file)).hexdigest()==digest,file
                   assert file.startswith(('app/','config/','resources/','routes/','database/migrations/','vendor/','composer.lock','composer.json'))
