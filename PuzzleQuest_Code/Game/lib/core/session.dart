@@ -564,7 +564,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> refreshCatalog() {
     if(!authenticated)return Future<void>.value();
-    return _catalogRefresh??=_refreshCatalog().whenComplete(()=>_catalogRefresh=null);
+    return _catalogRefresh??=_refreshCatalog().whenComplete((){_catalogRefresh=null;});
   }
   Future<void> _refreshCatalog() async {
     final bearer=api.token;
