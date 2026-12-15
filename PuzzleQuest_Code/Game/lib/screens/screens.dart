@@ -149,7 +149,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
 
   @override void didChangeAppLifecycleState(AppLifecycleState state){
-    if(state==AppLifecycleState.resumed)unawaited(_refreshVisible());
+    if(state==AppLifecycleState.resumed){unawaited(_refreshVisible());unawaited(_refreshRecentActivity());}
     if(state==AppLifecycleState.resumed && id==7){
       unawaited(_recoverBonusAutomatically());
     }
@@ -162,6 +162,18 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   bool _showBadges = false;
   String _leaderboardScope='global';
   bool _badgeGlow=false,_marqueeLeft=false;
+  Map<String,dynamic> _recentPublicEvent={};
+  DateTime? _recentPublicVerified;
+  bool _recentPublicLoading=false;
+  Future<void> _refreshRecentActivity() async {
+    if(id!=2||!mounted||_recentPublicLoading||!s.foreground||s.offline||!(ModalRoute.of(context)?.isCurrent??true))return;
+    _recentPublicLoading=true;
+    try{
+      final data=await s.api.get('activity/recent');
+      if(mounted)setState((){_recentPublicEvent=obj(data['event']);_recentPublicVerified=DateTime.now();});
+    }catch(_){/* Keep the last verified public event briefly, not an empty row. */}
+    finally{_recentPublicLoading=false;}
+  }
   Timer? _cosmeticTicker;
   Timer? _visibleDataTicker;
   bool _visibleRefreshing=false;
@@ -242,11 +254,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       }
       if((target==2||target==3||target==4||target==5) &&
          s.authenticated&&!s.offline){
-        try{
-          await s.refreshCatalog().timeout(const Duration(seconds:18));
-        }catch(_){
-          // Keep showing previously authorized cached stages if offline.
-        }
+        unawaited(s.refreshCatalog().catchError((Object _){}));
       }
       if(!mounted)return;
     }finally{
@@ -951,35 +959,28 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     });
   });
   Widget _recentActivityTicker(double scale){
-    if(!s.authenticated||s.offline)return const SizedBox.shrink();
-    return FutureBuilder<Map<String,dynamic>>(
-      future:_queries.putIfAbsent('activity/recent',
-        ()=>s.api.get('activity/recent')),
-      builder:(context,snapshot){
-        final event=obj(snapshot.data?['event']);
-        if(event.isEmpty)return const SizedBox.shrink();
-        final kind='${event['type']??''}';
-        final title=switch(kind){
-          'level'=>s.tr('أكمل مرحلة جديدة','completed a new stage'),
-          'mission'=>s.tr('حصل على مكافأة مهمة','claimed a mission reward'),
-          _=>s.tr('جمع مكافأة اليوم','claimed today’s reward'),
-        };
-        return Container(
-          clipBehavior:Clip.hardEdge,
-          decoration:BoxDecoration(
-            color:PQColors.gold.withValues(alpha:.12),
-            borderRadius:BorderRadius.circular(9)),
-          child:AnimatedSlide(
-            offset:Offset(_marqueeLeft?-.18:.18,0),
-            duration:const Duration(seconds:6),curve:Curves.linear,
-            child:Center(child:Text(
-              '✦ ${event['player_name']} · $title ✦',
-              maxLines:1,overflow:TextOverflow.ellipsis,
-              style:TextStyle(color:PQColors.gold,
-                fontSize:math.max(9,10*scale),fontWeight:FontWeight.bold))),
-          ),
-        );
-      },
+    final fresh=_recentPublicVerified!=null&&DateTime.now().difference(_recentPublicVerified!)<const Duration(minutes:2);
+    final event=fresh?_recentPublicEvent:<String,dynamic>{};
+    final kind='${event['type']??''}';
+    final title=switch(kind){
+      'level'=>s.tr('أكمل مرحلة جديدة','completed a new stage'),
+      'mission'=>s.tr('حصل على مكافأة مهمة','claimed a mission reward'),
+      'daily'=>s.tr('جمع مكافأة اليوم','claimed today’s reward'),
+      _=>'',
+    };
+    final message=event.isNotEmpty&&title.isNotEmpty
+      ?'✦ ${event['player_name']} · $title ✦'
+      :s.offline?s.tr('أنت تلعب بدون إنترنت','You are playing offline')
+      :s.tr('✦ أخبار اللاعبين على السيرفر ✦','✦ Server-wide player activity ✦');
+    return Container(
+      clipBehavior:Clip.hardEdge,
+      decoration:BoxDecoration(color:PQColors.gold.withValues(alpha:.12),
+        borderRadius:BorderRadius.circular(9)),
+      child:AnimatedSlide(offset:s.reduceMotion?Offset.zero:Offset(_marqueeLeft?-.18:.18,0),
+        duration:s.reduceMotion?Duration.zero:const Duration(seconds:6),
+        curve:Curves.linear,
+        child:Center(child:Text(message,maxLines:1,overflow:TextOverflow.ellipsis,
+          style:TextStyle(color:PQColors.gold,fontSize:math.max(9,10*scale),fontWeight:FontWeight.bold)))),
     );
   }
   Widget _homeHeader(double scale){
@@ -1437,8 +1438,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     final first=obj(world?['first_level']);
     final firstTitle=first.isEmpty?'':localized(first['title'],s.arabic);
     final requirement=published && levels.isEmpty
-      ?s.tr('المراحل قيد التجهيز · ${first['display_code']??'—'} · $firstTitle',
-            'Stages coming soon · ${first['display_code']??'—'} · $firstTitle')
+      ?(s.offline||s.catalogData.isEmpty||number(world?['playable_level_count'])>0
+        ?s.tr('تعذر عرض المراحل الآن','Stages temporarily unavailable')
+        :s.tr('المراحل قيد التجهيز · ${first['display_code']??'—'} · $firstTitle',
+            'Stages coming soon · ${first['display_code']??'—'} · $firstTitle'))
       :published
         ?s.tr('اختر مرحلة من هذا العالم', 'Choose a stage from this world')
         :s.tr('بانتظار نشر العالم ومراحله', 'Awaiting published world content');
@@ -1541,7 +1544,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       final world=s.worlds.map(obj).where((row)=>row['id']==_levelWorldId).toList();
       final first=world.isNotEmpty?obj(world.first['first_level']):<String,dynamic>{};
       final name=first.isEmpty?'':localized(first['title'],s.arabic);
-      final description=s.tr(
+      final uncertain=s.offline||s.catalogData.isEmpty||(world.isNotEmpty&&number(world.first['playable_level_count'])>0);
+      final description=uncertain?s.tr('تعذر تحميل المراحل حاليًا. سيتم التحديث عند عودة الاتصال.','Stages are temporarily unavailable. The catalog will refresh on reconnect.'):s.tr(
         'العالم مفتوح للعرض. المرحلة الأولى: ${first['display_code']??'—'} · $name. '
         'ستصبح متاحة للعب بعد اعتماد حزمة البازل من لوحة الإدارة.',
         'World is open for preview. First stage: ${first['display_code']??'—'} · $name. '
@@ -1646,9 +1650,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       size: size, color: earned ? Colors.white : Colors.white38),
   );
 
-  Future<void> _challengeFriendFor(LevelSpec level) async {
-    await showFriendChallengePicker(context,s,level);
-  }
   Widget _levelGridTile(LevelSpec level,int position,int stars){
     final playable=level.unlocked || stars>0;
     final completed=stars>0;
@@ -1683,14 +1684,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                   style:TextStyle(color:Colors.white,fontSize:19,
                     fontWeight:FontWeight.w800,
                     shadows:lighting.textShadows))),
-                Positioned(top:0,right:0,child:IconButton(
-                  key:ValueKey('challenge-stage-${level.id}'),
-                  onPressed:()=>unawaited(_challengeFriendFor(level)),
-                  tooltip:s.tr('تحدي صديق في هذه المرحلة','Challenge a friend on this stage'),
-                  constraints:const BoxConstraints.tightFor(width:38,height:38),
-                  padding:EdgeInsets.zero,
-                  icon:const Icon(Icons.sports_esports_rounded,
-                    color:PQColors.gold,size:23))),
                 if(completed)Positioned(left:0,right:0,bottom:4,
                   child:Row(mainAxisAlignment:MainAxisAlignment.center,
                     textDirection:TextDirection.ltr,children:[
@@ -1710,7 +1703,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     );
   }
   LevelSpec? get _currentLevel=>widget.extra['challenge']!=null?s.level('${widget.extra['level']??''}'):s.practiceMode
-      ? (s.localLevel('${widget.extra['level']??''}') ?? s.level('${widget.extra['level']??''}'))
+      ? (s.level('${widget.extra['level']??''}') ?? s.localLevel('${widget.extra['level']??''}'))
       : s.level('${widget.extra['level']??''}');
   Widget _levelPreview() {
     final level = _currentLevel;
@@ -1787,11 +1780,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             Expanded(child: PQAction(label: s.tr('ابدأ المرحلة', 'Start Level'), icon: Icons.play_arrow,
               onPressed: level.unlocked ? () => _navigate(6, {'level': level.id}) : null)),
             const SizedBox(width:8),
-            IconButton(
-              key:const ValueKey('preview-challenge-friend'),
-              tooltip:s.tr('تحدي صديق','Challenge a friend'),
-              color:PQColors.gold,icon:const Icon(Icons.sports_esports_rounded),
-              onPressed:()=>unawaited(_challengeFriendFor(level))),
             PopupMenuButton<String>(
               tooltip: s.tr('خيارات المرحلة', 'Level options'),
               onSelected: (action) {
@@ -2787,19 +2775,15 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     }
     if(widget.id==2){
       WidgetsBinding.instance.addPostFrameCallback((_){
+        unawaited(_refreshRecentActivity());
         for(final world in _homeWorldIds()) {
           unawaited(_refreshWorldTask(world));
         }
       });
       _cosmeticTicker=Timer.periodic(const Duration(seconds:6),(_){
-        if(!mounted)return;
-        setState((){
-          _badgeGlow=!_badgeGlow;
-          _marqueeLeft=!_marqueeLeft;
-          // Re-read changing server counters, never mint rewards locally.
-          _queries.remove('missions');
-          _queries.remove('activity/recent');
-        });
+        if(!mounted||!s.foreground||!(ModalRoute.of(context)?.isCurrent??true))return;
+        setState((){_badgeGlow=!_badgeGlow;_marqueeLeft=!_marqueeLeft;});
+        unawaited(_refreshRecentActivity());
       });
       _offlineTaskTimer=Timer.periodic(const Duration(seconds:15),(_){
         if(mounted && s.authenticated && !s.offline){
