@@ -40,6 +40,10 @@ jobs:
           assert p.read_bytes().startswith(bytes.fromhex('89504e470d0a1a0a'))
           PY
 
+      - name: Verify isolated performance harness accounting (no traffic)
+        working-directory: .
+        run: python3 .github/scripts/puzzlequest-load.py --self-test
+
       - name: Setup production-compatible PHP
         uses: shivammathur/setup-php@v2
         with:
