@@ -78,7 +78,7 @@ class WorldContentDownloads extends ChangeNotifier {
 
   Future<void> _download(String id,List<LevelSpec> levels) async {
     final total=levels.fold<int>(0,(sum,l)=>
-      sum+(l.downloadable?l.pieceCount+1:1));
+      sum+(l.downloadable?l.pieceCount*2+1:1));
     var done=0;
     _update(id,WorldDownloadState(total:total,running:true));
     try {
@@ -99,6 +99,9 @@ class WorldContentDownloads extends ChangeNotifier {
         _update(id,WorldDownloadState(done:done,total:total,running:true));
         for(final piece in manifest.pieces){
           await _store.bytes(level,piece.imagePath);
+          done++;
+          _update(id,WorldDownloadState(done:done,total:total,running:true));
+          if(piece.maskPath.isNotEmpty){await _store.bytes(level,piece.maskPath);}
           done++;
           _update(id,WorldDownloadState(done:done,total:total,running:true));
         }
