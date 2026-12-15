@@ -105,6 +105,21 @@ void main(){
     expect(result,{'verification_pending':true,'reward_request_id':'reward-2'});
   });
 
+  test('late confirmation cannot escape an inactive route or session',()async{
+    var active=true;
+    final result=await const PendingRewardWatcher().watch(()async{
+      active=false;
+      return {'confirmed':true};
+    },requestId:'late',isActive:()=>active);
+    expect(result['verification_pending'],true);
+    expect(result['confirmed'],isNull);
+    active=true;
+    final immediate=await const RewardConfirmationPoller().waitForGrant(()async{
+      active=false;return true;
+    },isActive:()=>active);
+    expect(immediate,isFalse);
+  });
+
   test('automatic watcher stops after navigation without granting',()async{
     final result=await const PendingRewardWatcher(
       maxChecks:4).watch(()async{

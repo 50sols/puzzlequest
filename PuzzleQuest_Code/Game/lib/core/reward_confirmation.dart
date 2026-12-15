@@ -16,12 +16,17 @@ class RewardConfirmationPoller {
 
   Future<bool> waitForGrant(Future<bool> Function() check, {
     Future<void> Function(Duration)? sleep,
+    bool Function()? isActive,
   }) async {
     final pause=sleep??Future<void>.delayed;
     for(var i=0;i<maxChecks;i++){
+      if(isActive?.call()==false)break;
       if(i>0) await pause(interval);
+      if(isActive?.call()==false)break;
       try {
-        if(await check().timeout(requestTimeout))return true;
+        final confirmed=await check().timeout(requestTimeout);
+        if(isActive?.call()==false)break;
+        if(confirmed)return true;
       }catch(_){
         // Network loss, HTTP errors or timeout must not mint any reward.
       }
@@ -56,6 +61,7 @@ class PendingRewardWatcher {
       if(isActive!=null && !isActive())break;
       try{
         final status=await check().timeout(requestTimeout);
+        if(isActive?.call()==false)break;
         if(status['confirmed']==true || status['ad_not_completed']==true)
           return status;
       }catch(_){/* Retry after network/HTTP failure, never fake a grant. */}
