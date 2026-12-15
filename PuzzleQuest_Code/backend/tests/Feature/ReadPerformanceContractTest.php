@@ -96,4 +96,25 @@ final class ReadPerformanceContractTest extends TestCase {
         config(['puzzlequest.performance'=>['mode'=>'high','enforcement'=>'observe']]);
         $this->assertSame('high',PerformancePolicy::effective(26));
     }
+
+    public function test_catalog_validator_is_stable_player_bound_and_invalidated_by_publication(): void {
+        $one=app(Identity::class)->guest(['device_name'=>'Catalog one','platform'=>'android','device_id'=>(string)Str::uuid()]);
+        $two=app(Identity::class)->guest(['device_name'=>'Catalog two','platform'=>'android','device_id'=>(string)Str::uuid()]);
+        $h=['Authorization'=>'Bearer '.$one['access_token']];
+        $full=$this->getJson('/api/v1/catalog',$h)->assertOk()->assertJsonPath('catalog_sync',1)->json();
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/D',$full['catalog_revision']);
+        $revision=$full['catalog_revision'];
+        $this->travel(2)->seconds();
+        $this->getJson('/api/v1/catalog?known_revision='.$revision,$h)->assertOk()
+            ->assertExactJson(['catalog_sync'=>1,'unchanged'=>true,'catalog_revision'=>$revision]);
+        $this->getJson('/api/v1/catalog?known_revision='.$revision,['Authorization'=>'Bearer '.$two['access_token']])
+            ->assertOk()->assertJsonStructure(['catalog','canonical_base64','sha256','catalog_revision']);
+        $world=DB::table('worlds')->where('published',true)->first();
+        $this->assertNotNull($world);
+        DB::table('worlds')->where('id',$world->id)->update(['published'=>false]);
+        $changed=$this->getJson('/api/v1/catalog?known_revision='.$revision,$h)->assertOk()->json();
+        $this->assertNotSame($revision,$changed['catalog_revision']);
+        $this->assertArrayHasKey('catalog',$changed);
+        $this->getJson('/api/v1/catalog?known_revision=invalid',$h)->assertOk()->assertJsonStructure(['catalog']);
+    }
 }

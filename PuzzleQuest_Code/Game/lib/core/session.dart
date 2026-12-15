@@ -120,6 +120,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   List<LevelSpec> _bundledLevels = const [];
   bool _catalogProjectionDirty=false;
   Future<void>? _catalogRefresh;
+  String? _catalogRefreshBearer,_catalogRevision,_catalogRevisionBearer;
   String? previousGuestToken;
   final Map<String, dynamic> _cache = {};
   // Cached server data is display-only. It must never authorize an offline claim.
@@ -360,6 +361,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   void _useBundledLevels() {
     if(_catalogProjectionDirty)return;
     _catalogProjectionDirty=true;
+    _catalogRevision=null;_catalogRevisionBearer=null;
     // Keep the last authorized remote catalog; the gameplay store enforces
     // cache-only access offline. Never lose published worlds after an outage.
     final retained=authenticated?levels.where((l)=>l.downloadable).toList():<LevelSpec>[];
@@ -481,7 +483,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     if (guest && api.token != null) previousGuestToken = api.token;
     if(player['id']!=obj(response['player'])['id']){
       worldDownloads.clearOwner();
-      _cache.clear();_staleResponses.clear();catalogData={};worlds=[];levels=_bundledLevels;
+      _cache.clear();_staleResponses.clear();catalogData={};worlds=[];levels=_bundledLevels;_catalogRevision=null;_catalogRevisionBearer=null;
       _catalogProjectionDirty=false;_artPrefetchCatalogKey=null;_shopWarmAt=null;
       final prefs=await SharedPreferences.getInstance();await prefs.remove('puzzlequest.catalog');
       for(final key in const ['missions','collections','village','shop','rewards/daily','leaderboard/weekly']){
@@ -555,7 +557,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     try { await api.post('auth/logout',{}); } catch (_) {}
     try {await _pushService?.disable();}catch(_){}
     api.token = null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;
-    worldDownloads.clearOwner();levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
+    worldDownloads.clearOwner();levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogRevision=null;_catalogRevisionBearer=null;_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
     final prefs=await SharedPreferences.getInstance();
     await _secure.delete(key:'puzzlequest.confirmed_player');
     await prefs.remove('puzzlequest.offline_guest');
@@ -576,7 +578,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     // The deletion endpoint revoked the server session. Never call auth/logout
     // or refreshPlayer with a token which has just been invalidated.
     api.token=null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;
-    worldDownloads.clearOwner();levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
+    worldDownloads.clearOwner();levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogRevision=null;_catalogRevisionBearer=null;_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
     final prefs=await SharedPreferences.getInstance();
     await _secure.delete(key:'puzzlequest.confirmed_player');
     await prefs.remove('puzzlequest.offline_guest');
@@ -624,17 +626,275 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> refreshCatalog({bool background=false}) {
     if(!authenticated)return Future<void>.value();
-    return _catalogRefresh??=_refreshCatalog(background:background).whenComplete((){_catalogRefresh=null;});
+    final bearer=api.token;
+    if(_catalogRefresh!=null&&_catalogRefreshBearer==bearer)return _catalogRefresh!;
+    _catalogRefreshBearer=bearer;
+    late final Future<void> task;
+    task=_refreshCatalog(background:background).whenComplete((){if(identical(_catalogRefresh,task))_catalogRefresh=null;});
+    _catalogRefresh=task;return task;
   }
   Future<void> _refreshCatalog({bool background=false}) async {
     final bearer=api.token;
     if(bearer==null)return;
-    final result = await api.get('catalog',background:background);
-    if(api.token!=bearer)return;
+    final known=(!_catalogProjectionDirty&&_catalogRevisionBearer==bearer&&catalogData['schema_version']==1)?_catalogRevision:null;
+    final result=await api.get(known==null?'catalog':'catalog?known_revision=$known',background:background);
+    if(_disposed||api.token!=bearer)return;
+    if(result['unchanged']==true){
+      if(known==null||result['catalog_sync']!=1||result['catalog_revision']!=known||_catalogProjectionDirty){
+        _catalogRevision=null;_catalogRevisionBearer=null;
+        throw const FormatException('Invalid unchanged catalog response');
+      }
+      // Keep exactly the existing catalog and downloaded-world projection.
+      // Avoid decoding, disk writes, artwork warming and widget invalidation.
+      offline=false;
+      return;
+    }
     final incoming=obj(result['catalog']);
     final previous=Map<String,dynamic>.of(catalogData)..remove('generated_at');
     final next=Map<String,dynamic>.of(incoming)..remove('generated_at');
     if(_catalogProjectionDirty||jsonEncode(previous)!=jsonEncode(next)){_readCatalog(result);}
+    final revision=result['catalog_revision'];
+    _catalogRevision=result['catalog_sync']==1&&revision is String&&RegExp(r'^[a-f0-9]{64}
+    await worldDownloads.restore(player['id']!=null?'${player['id']}':null,levels);
+    if(api.token!=bearer)return;
+    // Puzzles must not bulk-download on catalog refresh; the user must
+    // unlock and explicitly start one offline-world download through SSV.
+    // Bundled assets remain accessible for normal local practice.
+    _warmPublishedArtwork(catalogData);
+    if(_shopWarmAt==null||DateTime.now().difference(_shopWarmAt!)>=const Duration(minutes:5)){
+      _shopWarmAt=DateTime.now();unawaited(_warmShopArtwork());
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if(!_disposed&&api.token==bearer){
+      final encoded=jsonEncode(result);
+      if(prefs.getString('puzzlequest.catalog')!=encoded)await prefs.setString('puzzlequest.catalog',encoded);
+    }
+    await _flushPendingAvatar();
+  }
+  void _warmPublishedArtwork(Map<String,dynamic> catalog){
+    final assets=obj(catalog['studio_assets']);
+    final entries=assets.values.map(obj)
+        .where((e)=>e['sha256'] is String && e['url'] is String).toList();
+    final key=entries.map((e)=>e['sha256'].toString()).toList()..sort();
+    final stamp=key.join('|');
+    if(_artPrefetchJob!=null||_artPrefetchCatalogKey==stamp)return;
+    _artPrefetchJob=()async{
+      try{
+        // One request at a time, so shared hosting is not hammered. All
+        // published studio media (worlds/stages/villages) are warmed.
+        for(final entry in entries){
+          if(!authenticated || offline)break;
+          await _artworkPrefetch.fileFor(entry);
+        }
+        if(authenticated&&!offline)_artPrefetchCatalogKey=stamp;
+      }finally{_artPrefetchJob=null;}
+    }();
+  }
+  DateTime? _shopWarmAt;
+  Future<void> _warmShopArtwork()async{
+    if(!authenticated || offline)return;
+    try{
+      final response=await api.get('shop');
+      for(final raw in arr(response['offers'])){
+        final art=obj(obj(raw)['art']);
+        if(art.isNotEmpty)await _artworkPrefetch.fileFor(art);
+      }
+    }catch(_){/* Optional artwork prefetch must never block gameplay. */}
+  }
+  LevelSpec? localLevel(String id) {
+    for(final entry in _bundledLevels){if(entry.id==id)return entry.withUnlocked(true);}
+    return null;
+  }
+  LevelSpec? level(String id) {
+    for (final level in levels) { if (level.id == id) return level; }
+    return null;
+  }
+  Future<Map<String,dynamic>> fetch(String key,String endpoint,{bool background=false}) async {
+    const safeCache={'missions','collections','village','shop','rewards/daily','leaderboard/weekly'};
+    // A previous network outage must not prevent the next real GET.
+    // In particular, missions and daily rewards need to recover after reconnect.
+    final bearer=api.token;
+    try {
+      final data=await api.get(endpoint,background:background);
+      if(_disposed||api.token!=bearer)throw const ApiException(401,'Session changed');
+      final changed=jsonEncode(_cache[key])!=jsonEncode(data);
+      if(safeCache.contains(key)&&changed){
+        _cache[key]=data;
+        await _secure.write(key:'puzzlequest.cache.$key',value:jsonEncode(data));
+      }
+      if(_disposed||api.token!=bearer)throw const ApiException(401,'Session changed');
+      final wasOffline=offline;
+      // An authenticated success proves this API is reachable again; retain
+      // catalog recovery as a separate concern.
+      if(offline&&bearer!=null){offline=false;status=null;}
+      final wasStale=_staleResponses.remove(key);
+      if(changed||wasStale||wasOffline)notifyListeners();
+      if(wasOffline&&bearer!=null&&_catalogProjectionDirty&&!_recovering){
+        unawaited(recoverOnline());
+      }
+      return data;
+    }on ApiException catch(e){
+      if(api.token!=bearer)throw const ApiException(401,'Session changed');
+      await reportTransportError(e);
+      if(_disposed||api.token!=bearer)throw const ApiException(401,'Session changed');
+      // Never reuse private cached data after authentication or authorization
+      // failures. Restrict stale fallback to transport / temporary server faults.
+      final temporarilyUnavailable = e.status==0 ||
+          const {429,500,502,503,504}.contains(e.status);
+      if(safeCache.contains(key) && temporarilyUnavailable &&
+          _cache.containsKey(key)){
+        _staleResponses.add(key);
+        notifyListeners();
+        return cached(key);
+      }
+      rethrow;
+    }
+  }
+  Map<String,dynamic> cached(String key) => obj(_cache[key]);
+  Future<Map<String,dynamic>> mutate(String endpoint,[Map<String,dynamic> data=const {}]) => run(() async {
+    final response = await api.post(endpoint,data);
+    await refreshPlayer();return response;
+  });
+  Future<void> saveProfile(Map<String,dynamic> changes) => run(() async {
+    player = await api.patch('account/profile',changes);
+    await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+    notifyListeners();
+  });
+
+  /// Avatar selection is usable offline. Pending changes never affect coins,
+  /// progression or verified server rewards.
+  Future<void> chooseAvatar(String avatar) async {
+    const ids={'explorer_boy_blue','explorer_boy_glasses',
+      'explorer_elder_scout','explorer_elder_turquoise',
+      'explorer_girl_orange','explorer_girl_purple',
+      'explorer_man_orange','explorer_woman_yellow'};
+    if(!ids.contains(avatar))throw const FormatException('Invalid avatar');
+    player={...player,'avatar':avatar};
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setString('puzzlequest.pending_avatar',avatar);
+    notifyListeners();
+    if(authenticated && !offline) await _flushPendingAvatar();
+  }
+
+  Future<void> _flushPendingAvatar() async {
+    if(!authenticated || offline)return;
+    final prefs=await SharedPreferences.getInstance();
+    final pending=prefs.getString('puzzlequest.pending_avatar');
+    if(pending==null || pending.isEmpty)return;
+    try{
+      player=await api.patch('account/profile',{'avatar':pending});
+      await prefs.remove('puzzlequest.pending_avatar');
+      await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+      notifyListeners();
+    }on ApiException catch(e){
+      if(e.status==0){offline=true;_useBundledLevels();}
+      // Retain the queued choice; the next authenticated refresh retries it.
+      player={...player,'avatar':pending};notifyListeners();
+    }
+  }
+  /// Remembers a first-launch or Settings decision; a refusal never opens
+  /// the OS prompt. Consent and native authorization are distinct.
+  Future<bool> setNotificationChoice(bool allow, {bool? personalizedAds,bool? promotionalPush}) async {
+    // QA never invokes the native permission sheet or changes the owner's
+    // production server-side notifications consent on a shared player account.
+    if(!PushService.enabledInBuild)return false;
+    final permitted=allow && await PushService.requestSystemPermission();
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setBool(PushService.choiceKey,permitted);
+    if(authenticated && !offline){
+      final current=obj(player['preferences']);
+      final ads=personalizedAds??(current['personalized_ads']==true);
+      final promotions=permitted && (promotionalPush??(current['promotional_push']==true));
+      await api.post('account/consent',{
+        'document_version':'v1',
+        'choices':{'notifications':permitted,'personalized_ads':ads,
+          'promotional_push':promotions},
+      });
+      player={...player,'preferences':{...current,'push':permitted,
+          'personalized_ads':ads,'promotional_push':promotions}};
+      await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+      notifyListeners();
+    }
+    if(permitted){
+      // If this APK has no publisher Firebase configuration yet, choice
+      // remains saved but no FCM token is registered or delivery claimed.
+      try { await configurePush(true); } catch (_) {}
+    }else{
+      await configurePush(false);
+    }
+    return permitted;
+  }
+
+  /// Apply the installation's saved consent after guest creation, sign-in,
+  /// OTP verification and cold-start recovery (without showing OS UI again).
+  Future<void>? _notificationSync;
+  String? _notificationSyncBearer;
+  Future<void> syncStoredNotificationChoice(){
+    final bearer=api.token;
+    if(_disposed||bearer==null)return Future.value();
+    if(_notificationSync!=null&&_notificationSyncBearer==bearer)return _notificationSync!;
+    _notificationSyncBearer=bearer;
+    late final Future<void> task;
+    task=_syncStoredNotificationChoice(bearer).whenComplete((){if(identical(_notificationSync,task))_notificationSync=null;});
+    _notificationSync=task;return task;
+  }
+  Future<void> _syncStoredNotificationChoice(String bearer) async {
+    // A QA login must never disable an existing production FCM opt-in.
+    if(!PushService.enabledInBuild || !authenticated || offline)return;
+    final prefs=await SharedPreferences.getInstance();
+    final saved=prefs.getBool(PushService.choiceKey);
+    if(saved==null)return;
+    final permitted=saved && await PushService.hasSystemPermission();
+    if(_disposed||api.token!=bearer)return;
+    try {
+      final current=obj(player['preferences']);
+      if(current['push']!=permitted){
+        await api.post('account/consent',{
+          'document_version':'v1',
+          'choices':{'notifications':permitted,
+            'personalized_ads':current['personalized_ads']==true,
+            'promotional_push':current['promotional_push']==true},
+        });
+        if(_disposed||api.token!=bearer)return;
+        player={...player,'preferences':{...current,'push':permitted}};
+        await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+        notifyListeners();
+      }
+      if(_disposed||api.token!=bearer)return;
+      if(permitted)await configurePush(true);
+      else await configurePush(false);
+    } catch (_) {
+      // Retry after a later login / launch; local state is not server consent.
+    }
+  }
+
+  Future<void> configurePush(bool consent) async {
+    _pushService ??= PushService(this);
+    if(consent){await _pushService!.configure(userConsent:true);}
+    else{await _pushService!.disable();}
+    if(!_disposed)notifyListeners();
+  }
+
+  Future<bool> retryPushRegistration() async {
+    if(!PushService.enabledInBuild || !authenticated || offline) return false;
+    final prefs=await SharedPreferences.getInstance();
+    if(prefs.getBool(PushService.choiceKey)!=true) return false;
+    try {
+      await configurePush(true);
+    } catch (_) {
+      notifyListeners();
+      return false;
+    }
+    return pushRegistrationState=='registered';
+  }
+  bool _disposed=false;
+  @override
+  void dispose() { _disposed=true; scheduler.dispose();
+    if(_watchingRecovery)WidgetsBinding.instance.removeObserver(this);
+    _pushService?.dispose();worldDownloads.dispose();_artworkPrefetch.dispose();api.dispose();super.dispose();}
+}
+).hasMatch(revision)?revision:null;
+    _catalogRevisionBearer=_catalogRevision==null?null:bearer;
     offline=false;
     await worldDownloads.restore(player['id']!=null?'${player['id']}':null,levels);
     if(api.token!=bearer)return;

@@ -10,7 +10,11 @@ final class GameController extends Controller {
     public function catalog(Request $r){
         // The mobile world map is published CMS data; never cache a user's
         // world/scene catalogue at HTTP intermediaries after a new publish.
-        return response()->json($this->game->catalog($r->attributes->get('player')->id))
+        $known=$r->query('known_revision');
+        // Legacy clients receive the original full signed envelope. Invalid
+        // validators are treated as cache misses, not authorization errors.
+        $known=is_string($known)&&preg_match('/^[a-f0-9]{64}$/D',$known)?$known:null;
+        return response()->json($this->game->catalog($r->attributes->get('player')->id,$known))
             ->header('Cache-Control','private, no-store, max-age=0');
     }
     public function start(Request $r){$d=$r->validate(['level_id'=>'required|string|max:100','offline'=>'sometimes|boolean']);return response()->json($this->game->start($r->attributes->get('player'),$d['level_id'],$d['offline']??false),201);}

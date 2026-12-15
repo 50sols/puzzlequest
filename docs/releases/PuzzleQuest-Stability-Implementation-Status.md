@@ -124,3 +124,7 @@ AP09/AP13: owner opt-in Auto mode evaluated by existing minute scheduler, indepe
 ## Ad policy and notification registration source batch
 
 AP12/D06/E05: coalesce ad configuration reads and discard stale-account policy responses; retain immediate fail-closed behavior rather than lengthen monetization kill-switch staleness. Single-flight consent sync and push configuration per bearer; deduplicate same confirmed registration for 15 minutes, invalidate on consent disable/account or token change; guard delayed native callbacks and disposal. Added ad-policy account isolation test. Actual FCM/APNs/consent and SSV device acceptance remain open.
+
+## Conditional catalog transport source batch
+
+D02/AP07: opt-in stable player-bound catalog revision excludes volatile generated_at and includes signing configuration; unchanged response skips full envelope serialization/signing and client projection/disk/artwork work. Legacy clients still receive full original envelope. Publication, progress-dependent unlocks and signing changes invalidate the revision. Conditional comparison still builds authoritative catalog on server; not a row-level delta or DB-query elimination. In-memory validators reset on offline projection/account change; fresh process requests full catalog. Added cross-account, unchanged and publication regression. No new deployable path.

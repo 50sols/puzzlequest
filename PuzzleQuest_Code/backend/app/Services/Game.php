@@ -62,7 +62,7 @@ final class Game {
         return DB::table('progress')->where('user_id',$uid)
             ->where('level_id',$previous->id)->where('best_stars','>=',1)->exists();
     }
-    public function catalog(?int $uid): array {
+    public function catalog(?int $uid,?string $knownRevision=null): array {
         $displayOrder=app(WorldDisplayOrder::class);
         $hasCustomWorldOrder=$displayOrder->savedIds()!==[];
         $publishedRank=0;
@@ -128,8 +128,17 @@ final class Game {
         $catalog=['schema_version'=>1,'worlds'=>$worlds,'categories'=>$categories,
             'levels'=>$levels,'generated_at'=>now()->toIso8601String(),
             'studio_content'=>$studio['items'],'studio_assets'=>$studio['assets']];
-        $bytes=Json::encode($catalog);$key=config('puzzlequest.catalog_signing_key');
-        return ['catalog'=>$catalog,'canonical_base64'=>base64_encode($bytes),'sha256'=>hash('sha256',$bytes),'signature'=>$key?base64_encode(sodium_crypto_sign_detached($bytes,base64_decode($key))):null,'signature_algorithm'=>$key?'Ed25519':null,'public_key'=>$key?base64_encode(sodium_crypto_sign_publickey_from_secretkey(base64_decode($key))):null];
+        // A stable, player-bound representation revision excludes only the
+        // volatile generation timestamp. Include signing configuration changes.
+        $key=config('puzzlequest.catalog_signing_key');
+        $stable=$catalog;unset($stable['generated_at']);
+        $revision=hash('sha256',Json::encode(['protocol'=>1,'player'=>$uid,
+            'signer'=>$key?hash('sha256',$key):null,'catalog'=>$stable]));
+        if($knownRevision!==null&&hash_equals($revision,$knownRevision)){
+            return ['catalog_sync'=>1,'unchanged'=>true,'catalog_revision'=>$revision];
+        }
+        $bytes=Json::encode($catalog);
+        return ['catalog_sync'=>1,'catalog_revision'=>$revision,'catalog'=>$catalog,'canonical_base64'=>base64_encode($bytes),'sha256'=>hash('sha256',$bytes),'signature'=>$key?base64_encode(sodium_crypto_sign_detached($bytes,base64_decode($key))):null,'signature_algorithm'=>$key?'Ed25519':null,'public_key'=>$key?base64_encode(sodium_crypto_sign_publickey_from_secretkey(base64_decode($key))):null];
     }
     public function start(object $user,string $levelId,bool $offline=false,?string $challengeRevisionId=null): array {
         $this->identity->eligible($user);$l=DB::table('levels')->where('id',$levelId)->first();if(!$l||($challengeRevisionId===null&&!$this->unlocked($user->id,$l)))
