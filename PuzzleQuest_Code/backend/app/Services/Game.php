@@ -66,34 +66,49 @@ final class Game {
         $displayOrder=app(WorldDisplayOrder::class);
         $hasCustomWorldOrder=$displayOrder->savedIds()!==[];
         $publishedRank=0;
-        $worlds=$displayOrder->sorted(DB::table('worlds')->orderBy('position')->get())
-            ->map(function($w)use($hasCustomWorldOrder,&$publishedRank){
-            // Older Flutter builds sort by "position". Return a presentation
-            // rank once an explicit reorder exists, never modify DB/ZIP codes.
+        $worldRows=$displayOrder->sorted(DB::table('worlds')->orderBy('position')->get());
+        $allLevels=DB::table('levels')->orderBy('world_id')->orderBy('position')->get();
+        $levelById=$allLevels->keyBy('id');
+        $worldById=$worldRows->keyBy('id');
+        $revisions=DB::table('content_revisions')->whereIn('id',$allLevels->pluck('active_revision_id')->filter()->unique()->values())
+            ->where('state','published')->get()->keyBy('id');
+        $progress=$uid?DB::table('progress')->where('user_id',$uid)->where('best_stars','>=',1)->pluck('level_id')->flip():collect();
+        $levels=[];$included=[];$counts=[];
+        foreach($allLevels as $l){
+            if(!$l->published||!$worldById->get($l->world_id)?->published)continue;
+            $rev=$revisions->get($l->active_revision_id);
+            if(!$rev||$rev->level_id!==$l->id)continue;
+            $v=Json::read($rev->payload);
+            $hashes=$v['hashes']??null;
+            if(!is_array($hashes)||!$hashes||empty($v['piece_count'])||!isset($v['three_star_seconds'],$v['two_star_seconds']))continue;
+            $files=[];
+            foreach($hashes as $f=>$hash){
+                if(!is_string($f)||!is_string($hash)||!preg_match('/^[a-f0-9]{64}$/D',$hash))continue 2;
+                $files[$f]=['url'=>secure_url('api/v1/content/'.$l->id.'/'.$rev->revision.'/'.$f),'sha256'=>$hash];
+            }
+            $previous=$l->previous_level_id?$levelById->get($l->previous_level_id):null;
+            $unlocked=$uid!==null&&(!$l->previous_level_id||($previous&&(
+                $previous->world_id!==$l->world_id?(int)$l->position===1:$progress->has($previous->id))));
+            $limit=self::standardTimeLimit((int)$v['piece_count']);
+            $levels[]=['id'=>$l->id,'world_id'=>$l->world_id,'display_code'=>$l->display_code,
+                'position'=>$l->position,'title'=>Json::read($l->title),'revision'=>$rev->revision,
+                'revision_id'=>$rev->id,'piece_count'=>$v['piece_count'],'level_time_limit_seconds'=>$limit,
+                'three_star_seconds'=>min((int)$v['three_star_seconds'],(int)($limit*.6)),
+                'two_star_seconds'=>min((int)$v['two_star_seconds'],(int)($limit*.8)),
+                'schema_version'=>1,'assets'=>$files,'unlocked'=>$unlocked];
+            $included[$l->id]=true;$counts[$l->world_id]=($counts[$l->world_id]??0)+1;
+        }
+        $firstByWorld=$allLevels->where('position',1)->keyBy('world_id');
+        $worlds=$worldRows->map(function($w)use($hasCustomWorldOrder,&$publishedRank,$firstByWorld,$included,$counts){
             $rank=$w->published?++$publishedRank:null;
-            $clientPosition=$hasCustomWorldOrder
-                ?($w->published?$rank:100000+(int)$w->position)
-                :(int)$w->position;
-            // World metadata can launch before its first puzzle ZIP. Public
-            // metadata is informative only: never implies a playable stage.
-            $first=DB::table('levels')->where('world_id',$w->id)
-                ->where('position',1)->first();
-            $playableCount=DB::table('levels')->where('world_id',$w->id)
-                ->where('published',true)->whereNotNull('active_revision_id')->count();
-            return [
-                'id'=>$w->id,'title'=>Json::read($w->title),
-                'category_id'=>$w->category_id,
-                'position'=>$clientPosition,'canonical_position'=>(int)$w->position,
-                'published'=>(bool)$w->published,
-                'playable_level_count'=>$w->published?$playableCount:0,
-                'first_level'=>$w->published&&$first?[
-                    'id'=>$first->id,'display_code'=>$first->display_code,
-                    'title'=>Json::read($first->title),
-                    'playable'=>(bool)$first->published&&(bool)$first->active_revision_id,
-                ]:null,
-            ];
+            $clientPosition=$hasCustomWorldOrder?($w->published?$rank:100000+(int)$w->position):(int)$w->position;
+            $first=$firstByWorld->get($w->id);
+            return ['id'=>$w->id,'title'=>Json::read($w->title),'category_id'=>$w->category_id,
+                'position'=>$clientPosition,'canonical_position'=>(int)$w->position,'published'=>(bool)$w->published,
+                'playable_level_count'=>$counts[$w->id]??0,
+                'first_level'=>$w->published&&$first?['id'=>$first->id,'display_code'=>$first->display_code,
+                    'title'=>Json::read($first->title),'playable'=>isset($included[$first->id])]:null];
         });
-        $levels=[];foreach(DB::table('levels')->where('published',true)->orderBy('world_id')->orderBy('position')->get()as$l){$rev=DB::table('content_revisions')->where('id',$l->active_revision_id)->first();if(!$rev)continue;$v=Json::read($rev->payload);$hashes=$v['hashes'];$files=[];foreach($hashes as$f=>$hash)$files[$f]=['url'=>secure_url('api/v1/content/'.$l->id.'/'.$rev->revision.'/'.$f),'sha256'=>$hash];$levels[]=['id'=>$l->id,'world_id'=>$l->world_id,'display_code'=>$l->display_code,'position'=>$l->position,'title'=>Json::read($l->title),'revision'=>$rev->revision,'revision_id'=>$rev->id,'piece_count'=>$v['piece_count'],'level_time_limit_seconds'=>self::standardTimeLimit((int)$v['piece_count']),'three_star_seconds'=>min((int)$v['three_star_seconds'],(int)(self::standardTimeLimit((int)$v['piece_count'])*.6)),'two_star_seconds'=>min((int)$v['two_star_seconds'],(int)(self::standardTimeLimit((int)$v['piece_count'])*.8)),'schema_version'=>1,'assets'=>$files,'unlocked'=>$uid?$this->unlocked($uid,$l):false];}
         $studio=app(\App\Services\StudioDocuments::class)->publicCatalog();
         $categories=DB::table('world_categories')->where('published',true)
             ->orderBy('position')->get()->map(fn($category)=>[
