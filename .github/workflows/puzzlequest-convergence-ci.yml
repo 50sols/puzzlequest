@@ -101,7 +101,7 @@ jobs:
           assert installed['guzzlehttp/psr7']=='3.6.1'
           policy=json.loads(Path('composer.json').read_text())['config']['policy']['advisories']['ignore-id']
           assert set(policy)=={'PKSA-4hy6-m98j-dz9f','PKSA-8qx3-n5y5-vvnd'}
-          assert set(spec['files'])==set(["app/Http/Controllers/CatalogVisibilityController.php","app/Http/Controllers/FriendsArenaController.php","app/Http/Controllers/GameController.php","app/Services/FriendsArena.php","app/Services/Game.php","config/puzzlequest.php","database/migrations/2026_12_15_000001_general_challenges.php","resources/views/admin/catalog-visibility.blade.php","resources/views/admin/module.blade.php","routes/console.php","routes/web.php"])
+          assert set(spec['files'])==set(["app/Http/Controllers/CatalogVisibilityController.php","app/Http/Controllers/FriendsArenaController.php","app/Http/Controllers/GameController.php","app/Services/ArenaVoice.php","app/Services/FriendsArena.php","app/Services/Game.php","config/puzzlequest.php","database/migrations/2026_12_15_000001_general_challenges.php","resources/views/admin/catalog-visibility.blade.php","resources/views/admin/module.blade.php","routes/console.php","routes/web.php"])
           assert spec['migrations']==["2026_12_15_000001_general_challenges"]
           assert not any(f.startswith(('storage/','.env')) for f in spec['files'])
           assert Path('VERSION').read_text().strip()=='1.0.37'
@@ -130,7 +130,7 @@ jobs:
                   m=json.loads(payload)
                   assert m['from_version']=='1.0.36' and m['version']=='1.0.37'
                   assert m['git_sha']==env['GITHUB_SHA']
-                  assert len(m['files'])==11 and m['migrations']==spec_migrations
+                  assert len(m['files'])==12 and m['migrations']==spec_migrations
                   assert m['dependencies']['composer']=='unchanged'
                   assert set(m['files'])==set(json.loads(pathlib.Path('release/update-files.json').read_text())['files'])
                   for f,digest in m['files'].items():
