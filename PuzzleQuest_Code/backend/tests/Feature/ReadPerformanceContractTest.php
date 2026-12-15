@@ -109,6 +109,33 @@ final class ReadPerformanceContractTest extends TestCase {
         }finally{app()->useStoragePath($old);\Illuminate\Support\Facades\File::deleteDirectory($temp);}
     }
 
+    public function test_gameplay_batch_uses_two_event_queries_and_rejects_conflicting_replay_atomically(): void {
+        $uid=$this->player('Batch fixture');
+        $level=DB::table('levels')->join('worlds','worlds.id','=','levels.world_id')
+            ->where('worlds.published',true)->where('levels.published',true)->whereNull('levels.previous_level_id')->first(['levels.*']);
+        $game=app(\App\Services\Game::class);
+        $attempt=$game->start(DB::table('users')->find($uid),$level->id)['id'];
+        $snapshot=\App\Support\Json::read(DB::table('attempts')->where('id',$attempt)->value('snapshot'));
+        $pieces=$snapshot['manifest']['pieces'];$this->assertGreaterThanOrEqual(4,count($pieces));
+        $events=[];
+        foreach(array_slice($pieces,0,3) as $piece)$events[]=['event_id'=>(string)Str::uuid(),'piece_id'=>$piece['id'],'anchor'=>$piece['snap_anchor_px']];
+        DB::enableQueryLog();DB::flushQueryLog();
+        $result=DB::transaction(fn()=>$game->eventBatch($uid,$attempt,$events));
+        $log=DB::getQueryLog();DB::disableQueryLog();DB::flushQueryLog();
+        $eventQueries=array_filter($log,fn($row)=>str_contains(strtolower($row['query']),'game_events'));
+        $this->assertCount(2,$eventQueries);
+        $this->assertCount(3,$result['placed_piece_ids']);
+        $this->assertCount(3,DB::transaction(fn()=>$game->eventBatch($uid,$attempt,$events))['placed_piece_ids']);
+        $fresh=['event_id'=>(string)Str::uuid(),'piece_id'=>$pieces[3]['id'],'anchor'=>$pieces[3]['snap_anchor_px']];
+        $conflict=['event_id'=>$events[0]['event_id'],'piece_id'=>$pieces[3]['id'],'anchor'=>$pieces[3]['snap_anchor_px']];
+        try{
+            DB::transaction(fn()=>$game->eventBatch($uid,$attempt,[$fresh,$conflict]));
+            $this->fail('Conflicting event was accepted');
+        }catch(\Illuminate\Http\Exceptions\HttpResponseException $e){$this->assertSame(409,$e->getResponse()->getStatusCode());}
+        $this->assertSame(3,DB::table('game_events')->where('attempt_id',$attempt)->count());
+        $this->assertDatabaseMissing('game_events',['id'=>$fresh['event_id']]);
+    }
+
     public function test_activity_candidate_is_revalidated_for_privacy_and_name_changes(): void {
         $id=$this->player('Public player');
         app(Wallet::class)->change($id,'daily:read-contract',['coins'=>1]);

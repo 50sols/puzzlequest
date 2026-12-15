@@ -261,19 +261,43 @@ final class Game {
                 'active_since'=>null,'updated_at'=>now()]);
             return $this->view($uid,$id)+['clock_expired'=>true];
         }
-        $this->place($a,$events);
-        if(count(Json::read(DB::table('attempts')->where('id',$id)->value('placed')))===$snapshot['piece_count'])$this->finish($uid,$id,$elapsed,true);
+        $placedCount=$this->place($a,$events);
+        if($placedCount===$snapshot['piece_count'])$this->finish($uid,$id,$elapsed,true);
         return $this->view($uid,$id);
     }
-    private function place(object $a,array $events): void {
-        $v=Json::read($a->snapshot);$known=collect($v['manifest']['pieces'])->keyBy('id');$placed=Json::read($a->placed);
-        foreach($events as$event){$piece=$known[$event['piece_id']]??null;if(!$piece)Json::fail('unknown_piece');$anchor=$event['anchor'];$distance=hypot($anchor[0]-$piece['snap_anchor_px'][0],$anchor[1]-$piece['snap_anchor_px'][1]);if($distance>$v['manifest']['snap_threshold_board_px'])Json::fail('invalid_snap');
-            $prior=DB::table('game_events')->where('id',$event['event_id'])->first();if($prior){if($prior->user_id!==$a->user_id||$prior->attempt_id!==$a->id||$prior->piece_id!==$event['piece_id'])Json::fail('event_id_conflict',409);continue;}
+    private function place(object $a,array $events): int {
+        // The operation/attempt locks remain authoritative. Fetch event IDs
+        // once using the existing primary index; validate the whole batch
+        // before a bounded multi-row INSERT, including duplicates in this batch.
+        $v=Json::read($a->snapshot);$known=collect($v['manifest']['pieces'])->keyBy('id');
+        $placed=Json::read($a->placed);
+        $ids=array_values(array_unique(array_column($events,'event_id')));
+        $prior=DB::table('game_events')->whereIn('id',$ids)->get(['id','user_id','attempt_id','piece_id'])
+            ->keyBy(fn($row)=>strtolower($row->id))->all();
+        $inserts=[];$now=now();
+        foreach($events as $event){
+            $piece=$known[$event['piece_id']]??null;if(!$piece)Json::fail('unknown_piece');
+            $anchor=$event['anchor'];
+            $distance=hypot($anchor[0]-$piece['snap_anchor_px'][0],$anchor[1]-$piece['snap_anchor_px'][1]);
+            if($distance>$v['manifest']['snap_threshold_board_px'])Json::fail('invalid_snap');
+            $key=strtolower($event['event_id']);
+            if(isset($prior[$key])){
+                $old=$prior[$key];
+                if($old->user_id!==$a->user_id||$old->attempt_id!==$a->id||$old->piece_id!==$event['piece_id'])
+                    Json::fail('event_id_conflict',409);
+                continue;
+            }
             if(in_array($event['piece_id'],$placed,true))continue;
-            DB::table('game_events')->insert(['id'=>$event['event_id'],'user_id'=>$a->user_id,'attempt_id'=>$a->id,'type'=>'piece_placed','piece_id'=>$event['piece_id'],'payload'=>Json::encode($event),'created_at'=>now()]);$placed[]=$event['piece_id'];
+            $row=['id'=>$event['event_id'],'user_id'=>$a->user_id,'attempt_id'=>$a->id,'type'=>'piece_placed',
+                'piece_id'=>$event['piece_id'],'payload'=>Json::encode($event),'created_at'=>$now];
+            $inserts[]=$row;$prior[$key]=(object)$row;$placed[]=$event['piece_id'];
         }
+        // Route validation caps the batch at 100. Unique constraints still
+        // reject an event ID raced by another account and roll back atomically.
+        foreach(array_chunk($inserts,100) as $chunk)DB::table('game_events')->insert($chunk);
         DB::table('attempts')->where('id',$a->id)->update(['placed'=>Json::encode($placed),'updated_at'=>now()]);
         Rewards::invalidateMissionProjection((int)$a->user_id);
+        return count($placed);
     }
     public function finish(int $uid,string $id,int $elapsed,bool $verified): void {
         $a=$this->owned($uid,$id);if($a->state==='completed')return;$v=Json::read($a->snapshot);$helps=$a->hints_used+$a->shuffles_used+$a->full_images_used;
@@ -336,7 +360,7 @@ final class Game {
         $wall=(int)max(0,CarbonImmutable::parse($a->created_at)->diffInMilliseconds(now()));if($elapsed<0||$elapsed>$wall+2000)Json::fail('invalid_offline_elapsed');
         $counts=['hints'=>0,'shuffle_uses'=>0,'full_image_uses'=>0];foreach($uses as$use){$allocation=DB::table('offline_allocations')->where('id',$use['allocation_id'])->where('user_id',$uid)->where('attempt_id',$id)->lockForUpdate()->first();if(!$allocation||$use['used']<0||$use['used']>$allocation->quantity)Json::fail('unauthorized_offline_booster');$counts[$allocation->resource]+=$use['used'];DB::table('offline_allocations')->where('id',$allocation->id)->update(['used'=>$use['used'],'updated_at'=>now()]);}
         if(count(array_unique(array_column($uses,'allocation_id')))!==count($uses))Json::fail('duplicate_allocation');
-        $this->place($a,$journal);$v=Json::read($a->snapshot);if(count(Json::read(DB::table('attempts')->where('id',$id)->value('placed')))!==$v['piece_count'])Json::fail('incomplete_offline_journal');
+        $placedCount=$this->place($a,$journal);$v=Json::read($a->snapshot);if($placedCount!==$v['piece_count'])Json::fail('incomplete_offline_journal');
         DB::table('attempts')->where('id',$id)->update(['hints_used'=>$counts['hints'],'shuffles_used'=>$counts['shuffle_uses'],'full_images_used'=>$counts['full_image_uses']]);
         foreach(DB::table('offline_allocations')->where('attempt_id',$id)->get()as$allocation){$remaining=$allocation->quantity-$allocation->used;if($remaining){$m=Json::read(DB::table('ledger')->where('user_id',$uid)->where('reference','reserve:'.$allocation->id)->value('metadata'));$this->wallet->change($uid,'reserve-refund:'.$allocation->id,[$allocation->resource=>$remaining],[],(bool)$m['spent_transferable'],$m['spent_origins']);}}
         $this->finish($uid,$id,$elapsed,false);return $this->view($uid,$id)+['verification'=>'journal_validated_no_weekly_rank','client_journal_not_human_play_attestation'=>true];
