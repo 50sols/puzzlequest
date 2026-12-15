@@ -15,6 +15,7 @@ Artisan::command('pq:tick',function(){
     DB::table('inbox')->where('expires_at','<',now())->delete();
     app(\App\Services\FriendsArena::class)->expireLiveLobbies();
     app(\App\Services\FriendsArena::class)->expireGeneralChallenges();
+    app(\App\Services\FriendsArena::class)->reconcileLiveSessions();
     DB::table('friend_challenge_voice_signals')->where('created_at','<',now()->subMinutes(10))->delete();
     foreach(DB::table('exports')->where('state','ready')->where('expires_at','<',now())->get()as$e){Storage::disk('local')->delete($e->path);DB::table('exports')->where('id',$e->id)->update(['state'=>'expired','updated_at'=>now()]);}
     foreach(DB::table('offline_allocations')->where('expires_at','<',now())->get()as$allocation){DB::transaction(function()use($allocation){DB::table('users')->where('id',$allocation->user_id)->lockForUpdate()->first();$remaining=$allocation->quantity-$allocation->used;if($remaining){$meta=Json::read(DB::table('ledger')->where('user_id',$allocation->user_id)->where('reference','reserve:'.$allocation->id)->value('metadata'));app(\App\Services\Wallet::class)->change($allocation->user_id,'reserve-refund:'.$allocation->id,[$allocation->resource=>$remaining],[],(bool)($meta['spent_transferable']??false),$meta['spent_origins']??['initial']);}DB::table('offline_allocations')->where('id',$allocation->id)->delete();});}
