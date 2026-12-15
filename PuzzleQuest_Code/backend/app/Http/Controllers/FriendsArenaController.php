@@ -44,10 +44,10 @@ final class FriendsArenaController extends Controller {
     public function create(Request $r) {
         $d=$r->validate([
             'friend_user_id'=>'required|integer|min:1',
-            'level_id'=>'required|string|max:100',
-            'mode'=>'required|in:live,async'
+            'level_id'=>'required_unless:mode,general|nullable|string|max:100',
+            'mode'=>'required|in:live,async,general'
         ]);
-        return $this->noStore($this->arena->createChallenge($this->u($r),$d['friend_user_id'],$d['level_id'],$d['mode']));
+        return $this->noStore($this->arena->createChallenge($this->u($r),$d['friend_user_id'],$d['level_id']??null,$d['mode']));
     }
     public function challengeAccept(Request $r,string $id) {return $this->noStore($this->arena->decision($this->u($r),$id,'accept'));}
     public function challengeDecline(Request $r,string $id) {return $this->noStore($this->arena->decision($this->u($r),$id,'decline'));}
