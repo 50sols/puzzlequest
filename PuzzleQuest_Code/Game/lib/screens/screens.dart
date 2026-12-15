@@ -216,6 +216,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   int _seenRecoveryEpoch=0;
   int _seenCatalogEpoch=0;
   String? _seenBearer;
+  int _screenIdentityEpoch=0;
+  bool _seenRevoked=false;
   @override void didUpdateWidget(covariant ScreenPage oldWidget){
     super.didUpdateWidget(oldWidget);
     if(!identical(oldWidget.session,widget.session)){
@@ -236,9 +238,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
   void _onRecoveredSession(){
     if(!mounted)return;
-    final bearerChanged=_seenBearer!=widget.session.api.token;
+    final bearerChanged=_seenBearer!=widget.session.api.token||_seenRevoked!=widget.session.reauthenticationRequired;
     if(bearerChanged){
-      _seenBearer=widget.session.api.token;
+      _seenBearer=widget.session.api.token;_seenRevoked=widget.session.reauthenticationRequired;_screenIdentityEpoch++;
       _visibleRefreshAt=null;
       _recentPublicAttempt=null;
       _recentPublicVerified=null;
@@ -2170,7 +2172,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         'Sign in or play as guest to view your data'));
     }
     return FutureBuilder<Map<String,dynamic>>(
-      key:ValueKey('${s.api.token==null?'guest':_seenBearer.hashCode}:$path'),
+      key:ValueKey('$_screenIdentityEpoch:$path'),
       future:_queries.putIfAbsent(path,()=>s.fetch(path,path)),
       builder:(ctx,snapshot){
         final stored=s.cached(path);

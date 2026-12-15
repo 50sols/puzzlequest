@@ -257,11 +257,15 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   void initState(){
     super.initState();
     // Capture the original identity before any asynchronous initialization.
-    assert(_sameAttemptAccount);
-    // Force initialization outside assertions in release mode as well.
+    // A revoked session can reach this route during an in-flight navigation.
+    // Balance enter/leave even in that case, and exit without sending a write.
     final originalAccount=_sameAttemptAccount;
-    if(!originalAccount)return;
     widget.session.enterGameplay(owner:this,challengeId:widget.challengeId,prepareExit:prepareToLeave);
+    if(!originalAccount){
+      _exiting=true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)widget.onExit();});
+      return;
+    }
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     widget.session.addListener(_onRecoveredSession);
     WidgetsBinding.instance.addObserver(this);

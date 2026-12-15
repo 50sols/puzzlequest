@@ -125,11 +125,11 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
       if(session.level(levelId)==null||!session.level(levelId)!.downloadable){
         await session.refreshCatalog();
       }
-      if(!mounted||!_inForeground||session.api.token!=bearer||session.level(levelId)==null||session.offline)return;
+      if(!mounted||!_inForeground||_updateRequired||session.reauthenticationRequired||session.api.token!=bearer||session.level(levelId)==null||session.offline)return;
       final nav=_navigator.currentState;
       if(nav==null)return;
       final replacing=session.gameplayMounted;
-      if(!await session.prepareForLiveChallenge()||!mounted||!_inForeground||session.api.token!=bearer)return;
+      if(!await session.prepareForLiveChallenge()||!mounted||!_inForeground||_updateRequired||session.reauthenticationRequired||session.api.token!=bearer)return;
       _openedLiveChallenges.add(id);
       final route=MaterialPageRoute<void>(builder:(_)=>ScreenPage(
         session:session,id:6,extra:{

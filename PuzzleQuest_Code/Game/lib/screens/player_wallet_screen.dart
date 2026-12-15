@@ -88,7 +88,7 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
   }
   Future<void> _more() async {
     final page=_nextPage;
-    if(page==null||_moreBusy||s.offline)return;
+    if(page==null||_moreBusy||s.offline||s.reauthenticationRequired||!s.authenticated)return;
     final epoch=_epoch,bearer=s.api.token;
     setState((){_moreBusy=true;_moreError=null;});
     try{
