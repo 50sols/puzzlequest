@@ -19,6 +19,7 @@ import '../core/session.dart';
 import '../core/theme.dart';
 import '../widgets/pq_widgets.dart';
 import '../widgets/component_library.dart';
+import '../core/studio_artwork.dart' show StudioArtworkStore;
 import '../widgets/verified_level_image.dart';
 import '../widgets/waterfall_motion.dart';
 import '../widgets/reward_shine.dart';
@@ -1372,13 +1373,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   Widget _worldCategoryTile(Map<String,dynamic> category,
       List<(String,String,String,Color)> worlds,
       Map<dynamic,dynamic> catalog){
-    final image='${category['image_url']??''}';
+    final image=obj(category['image']);
     final title=localized(category['title'],s.arabic);
-    final photo=image.startsWith('https://')
-      ?Image.network(image,fit:BoxFit.cover,
-        errorBuilder:(_,__,___)=>Image.asset(
-          'assets/branding/logo.png',fit:BoxFit.contain))
-      :Image.asset('assets/branding/logo.png',fit:BoxFit.contain);
+    final photo=_CachedCategoryArtwork(key:ValueKey(image['sha256']??category['id']),entry:image);
     return Semantics(button:worlds.isNotEmpty,label:'$title • ${worlds.length}',
       child:InkWell(
         key:ValueKey('world-category-${category['id']}'),
@@ -3530,3 +3527,19 @@ class _HomePlayShineState extends State<_HomePlayShine> with SingleTickerProvide
 }
 
 
+
+class _CachedCategoryArtwork extends StatefulWidget {
+  const _CachedCategoryArtwork({super.key,required this.entry});
+  final Map<String,dynamic> entry;
+  @override State<_CachedCategoryArtwork> createState()=>_CachedCategoryArtworkState();
+}
+class _CachedCategoryArtworkState extends State<_CachedCategoryArtwork>{
+  final _store=StudioArtworkStore();
+  late final _image=_store.fileFor(widget.entry);
+  @override void dispose(){_store.dispose();super.dispose();}
+  @override Widget build(BuildContext context)=>FutureBuilder(future:_image,builder:(_,snapshot){
+    final file=snapshot.data;
+    return file==null?Image.asset('assets/branding/logo.png',fit:BoxFit.contain):
+      Image.file(file,fit:BoxFit.cover,gaplessPlayback:true);
+  });
+}
