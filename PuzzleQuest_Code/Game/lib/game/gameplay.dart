@@ -58,7 +58,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   int _seenRecoveryEpoch=0;
   bool _lifecyclePaused=false,_watchingAd=false;
   final PuzzleClockActions _clockActions=PuzzleClockActions();
-  bool _clockUnverified=false;
+  bool _clockUnverified=false,_resumeInFlight=false;
   DateTime? _lastExpiryCheck;
   bool _pendingSave=false,_restoringPreview=false;
   double _loadProgress=0;
@@ -298,6 +298,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
     if(_seenRecoveryEpoch==widget.session.recoveryEpoch)return;
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
+    if(_gameForeground&&!_finished&&_clockUnverified)unawaited(_resolveClockExpiry());
+    if(_gameForeground&&!_finished&&_lifecyclePaused&&_paused&&!_watchingAd&&!_rewardActionBusy)unawaited(_resume());
     if(!_practice && !_finished && (_pendingSave||_syncPending)){
       // Gameplay owns live journals; replay here, not concurrently in Session.
       unawaited(retryCompletion());
@@ -1129,7 +1131,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     _stopwatch.stop();_elapsed=_activeMs; // stopwatch elapsed is captured below before reset
     _stopwatch.reset();
     setState(()=>_paused=true);
-    if(_journal!=null){_journal!.elapsedMs=_elapsed;await _journal!.persist();}
+    if(_journal!=null){
+      _journal!.elapsedMs=_elapsed;
+      try{await _journal!.persist();}catch(_){/* Still send the authoritative pause. */}
+    }
     if(!mounted||!_sameAttemptAccount)return;
     if(_attemptId!=null && !_offlineTicket && !_practice){
       try{
@@ -1142,9 +1147,13 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
     if(!fromLifecycle&&mounted&&_sameAttemptAccount&&!_exiting&&_gameForeground)unawaited(_showPause());
   }
-  Future<void> _resume() => _clockActions.run(_resumeNow);
+  Future<void> _resume() => _clockActions.run(()async{
+    _resumeInFlight=true;
+    try{await _resumeNow();}finally{_resumeInFlight=false;}
+  });
   Future<void> _resumeNow() async {
     if(_finished||_remaining<=0||!mounted||!_sameAttemptAccount||!_gameForeground||_exiting)return;
+    if(!_paused&&_stopwatch.isRunning)return;
     if(_isLive){
       if(!_waitingLiveStart){setState(()=>_paused=false);if(!_stopwatch.isRunning)_stopwatch.start();}
       return;
@@ -1173,10 +1182,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
     if(!mounted||!_sameAttemptAccount||_exiting)return;
     if(!_gameForeground){
-      // A resume ACK arrived after backgrounding. Queue a compensating
-      // pause after this action completes; never restart the local HUD.
+      // Compensate within the serialized action, before any queued resume.
+      // Otherwise a rapid foreground return can leave a late pause last.
       _paused=false;_lifecyclePaused=true;
-      unawaited(_pause(fromLifecycle:true));return;
+      await _pauseNow(fromLifecycle:true);return;
     }
     _lifecyclePaused=false;
     _stopwatch.start();
@@ -1191,7 +1200,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       return;
     }
     if(state==AppLifecycleState.paused||state==AppLifecycleState.inactive||state==AppLifecycleState.hidden){
-      if(!_paused&&!_finished)_lifecyclePaused=true;
+      if((!_paused||_resumeInFlight)&&!_finished)_lifecyclePaused=true;
       unawaited(_pause(fromLifecycle:true));
     } else if(state==AppLifecycleState.resumed&&_lifecyclePaused&&!_finished&&!_watchingAd&&_remaining>0){
       // Resume only after foreground return; the app is never ticking in the background.
