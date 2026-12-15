@@ -251,7 +251,7 @@ final class FriendsArena {
             DB::table('friend_challenges')->insert([
                 'id'=>$id,'creator_id'=>$uid,'opponent_id'=>$other,
                 'level_id'=>$level,'revision_id'=>$rev->id,'mode'=>$mode,
-                'state'=>'pending','expires_at'=>now()->addDay(),
+                'state'=>'pending','expires_at'=>$mode==='live'?now()->addMinute():now()->addDay(),
                 'created_at'=>now(),'updated_at'=>now()]);
             foreach([$uid,$other] as $player)DB::table('friend_challenge_runs')->insert([
                 'challenge_id'=>$id,'user_id'=>$player,'state'=>'waiting',
@@ -261,6 +261,22 @@ final class FriendsArena {
             $this->notifications->arenaInvite($other,$id);
         },3);
         return $this->detail($u,$id);
+    }
+    /** Bounded scheduler cleanup; access-time validation remains authoritative. */
+    public function expireLiveLobbies(): int {
+        $count=0;
+        $ids=DB::table('friend_challenges')->where('mode','live')
+            ->whereIn('state',['pending','accepted'])->where('start_confirmed',false)
+            ->where('expires_at','<=',now())->orderBy('expires_at')->limit(250)->pluck('id');
+        foreach($ids as $id){
+            $count+=DB::transaction(function()use($id){
+                $row=DB::table('friend_challenges')->where('id',$id)->lockForUpdate()->first();
+                if(!$row||$row->mode!=='live'||$row->start_confirmed||!in_array($row->state,['pending','accepted'],true)||now()->lt($row->expires_at))return 0;
+                return DB::table('friend_challenges')->where('id',$id)->update([
+                    'state'=>'expired','winner_id'=>null,'finish_reason'=>'setup_timeout','finished_at'=>now(),'updated_at'=>now()]);
+            },3);
+        }
+        return $count;
     }
     public function challenge(int $uid,string $id,bool $lock=false): object {
         $q=DB::table('friend_challenges')->where('id',$id)
@@ -279,6 +295,7 @@ final class FriendsArena {
             DB::table('friend_challenges')->where('id',$id)
                 ->whereIn('state',['pending','accepted'])
                 ->update(['state'=>$state,'winner_id'=>$winner,
+                    'finish_reason'=>$row->mode==='live'&&!$row->start_confirmed?'setup_timeout':$row->finish_reason,
                     'finished_at'=>now(),'updated_at'=>now()]);
             $row->state=$state;
             $row->winner_id=$winner;
@@ -338,6 +355,7 @@ final class FriendsArena {
             'state'=>$row->state,'creator_id'=>$row->creator_id,
             'opponent_id'=>$row->opponent_id,'winner_id'=>$row->winner_id,
             'expires_at'=>$row->expires_at,'accepted_at'=>$row->accepted_at,
+            'setup_deadline_ms'=>$row->mode==='live'?(int)\Carbon\CarbonImmutable::parse($row->created_at)->addMinute()->getTimestampMs():null,
             'participants'=>$players,
             'start_at_ms'=>$row->start_at_ms===null?null:(int)$row->start_at_ms,
             'start_confirmed'=>(bool)$row->start_confirmed,'server_time_ms'=>self::nowMs()];
@@ -382,7 +400,7 @@ final class FriendsArena {
                 }
                 DB::table('friend_challenges')->where('id',$id)->update([
                     'state'=>'accepted','accepted_at'=>now(),
-                    'expires_at'=>$row->mode==='live'?now()->addMinutes(10):now()->addDays(2),
+                    'expires_at'=>$row->mode==='live'?$row->expires_at:now()->addDays(2),
                     'updated_at'=>now()]);
                 $this->alert((int)$row->creator_id,'challenge-accepted:'.$id,
                     'صديقك قبل التحدي. ادخل المرحلة الآن.','Your challenge was accepted. Play now.',$id);
@@ -452,7 +470,8 @@ final class FriendsArena {
                 $runs=DB::table('friend_challenge_runs')->where('challenge_id',$id)->get();
                 $bothReady=$runs->count()===2 && $runs->every(fn($r)=>$r->attempt_id && $r->ready_at &&
                     \Carbon\Carbon::parse($r->ready_at)->gte(now()->subSeconds(12)));
-                if($bothReady && $proposal===null){
+                if($bothReady && $proposal===null &&
+                    $now+9000<\Carbon\CarbonImmutable::parse($row->expires_at)->getTimestampMs()){
                     $proposal=(int)(ceil(($now+8000)/1000)*1000);
                     DB::table('friend_challenges')->where('id',$id)->update([
                         'start_at_ms'=>$proposal,'updated_at'=>now()]);
@@ -462,7 +481,9 @@ final class FriendsArena {
                     $runs=DB::table('friend_challenge_runs')->where('challenge_id',$id)->get();
                     if($runs->every(fn($r)=>(int)$r->start_ack_ms===$proposal)){
                         DB::table('friend_challenges')->where('id',$id)->update([
-                            'start_confirmed'=>true,'updated_at'=>now()]);
+                            'start_confirmed'=>true,
+                            'expires_at'=>\Carbon\CarbonImmutable::createFromTimestampMs($proposal,'UTC')->addSeconds(max(600,Game::standardTimeLimit((int)(Json::read(DB::table('content_revisions')->where('id',$row->revision_id)->value('payload'))['piece_count']??16))+120)),
+                            'updated_at'=>now()]);
                         DB::table('friend_challenge_runs')->where('challenge_id',$id)
                             ->update(['state'=>'playing','last_seen_at'=>now(),'updated_at'=>now()]);
                         DB::table('attempts')->whereIn('id',$runs->pluck('attempt_id'))
