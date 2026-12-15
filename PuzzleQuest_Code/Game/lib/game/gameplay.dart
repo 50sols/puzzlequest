@@ -41,7 +41,7 @@ class PuzzleGameplay extends StatefulWidget {
   @override State<PuzzleGameplay> createState()=>PuzzleGameplayState();
 }
 class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObserver {
-  final ContentStore _content = ContentStore();
+  late final ContentStore _content = ContentStore(cacheOnly:widget.practice&&widget.session.offline);
   final GlobalKey _boardDropKey = GlobalKey();
   final ScrollController _trayScroll = ScrollController();
   PuzzleManifest? _manifest;
@@ -346,11 +346,14 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       if(!manifest.valid||manifest.pieces.length!=widget.level.pieceCount)throw StateError('Invalid puzzle geometry');
       final images=<String,Uint8List>{};
       final guideContours=<String,Path>{};
-      for(final piece in manifest.pieces){
-        images[piece.id]=await _content.bytes(widget.level,piece.imagePath,
-          bundledPath:widget.level.downloadable?null:widget.level.bundledPiece(piece));
-        _reportLoading(0.08+0.72*images.length/manifest.pieces.length,
-          'Loading pieces (${images.length}/${manifest.pieces.length})');
+      for(var start=0;start<manifest.pieces.length;start+=4){
+        if(!mounted||_exiting)return;
+        await Future.wait(manifest.pieces.skip(start).take(4).map((piece) async {
+          images[piece.id]=await _content.bytes(widget.level,piece.imagePath,
+            bundledPath:widget.level.downloadable?null:widget.level.bundledPiece(piece));
+          _reportLoading(0.08+0.72*images.length/manifest.pieces.length,
+            'Loading pieces (${images.length}/${manifest.pieces.length})');
+        }));
       }
       // Fetch the exact shapes from the same checksum-verified revision as the
       // PNGs. Cap concurrency to avoid overwhelming cPanel on 100-piece levels.
@@ -384,7 +387,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       Map<String,dynamic>? attempt;
       if(widget.practice){
         // Device-local attempt. Reward/leaderboard state is never fabricated.
-        final practiceId='practice_${widget.level.id}';
+        final practiceId='practice_${widget.level.id}_${widget.level.revision.isEmpty?"bundled":widget.level.revision}';
         final saved=await PlacementJournal.restore(practiceId);
         attempt={'id':practiceId,'state':'playing','offline':false,
           'placed_piece_ids':saved.placed.toList(),'elapsed_ms':saved.elapsedMs};
