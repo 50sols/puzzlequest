@@ -29,7 +29,7 @@ final class FriendsArenaController extends Controller {
         return $this->noStore(app(\App\Services\ArenaVoice::class)->state($this->u($r),$id,(int)($d['after']??0)));
     }
     public function voiceAction(Request $r,string $id) {
-        $d=$r->validate(['action'=>'required|in:join,leave,mute,signal',
+        $d=$r->validate(['action'=>'required|in:join,leave,mute,signal,restart',
             'muted'=>'sometimes|boolean','generation'=>'sometimes|integer|min:0',
             'kind'=>'sometimes|in:offer,answer,ice','payload'=>'sometimes|array','after'=>'sometimes|integer|min:0']);
         return $this->noStore(app(\App\Services\ArenaVoice::class)->action($this->u($r),$id,$d));
