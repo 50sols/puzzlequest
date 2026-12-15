@@ -19,7 +19,6 @@ import '../core/session.dart';
 import '../core/theme.dart';
 import '../widgets/pq_widgets.dart';
 import '../widgets/component_library.dart';
-import '../core/studio_artwork.dart' show StudioArtworkStore;
 import '../widgets/verified_level_image.dart';
 import '../widgets/waterfall_motion.dart';
 import '../widgets/reward_shine.dart';
