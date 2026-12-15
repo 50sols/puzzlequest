@@ -13,10 +13,15 @@ class PlacementJournal {
   static const _uuid = Uuid();
   int elapsedMs = 0;
   bool serverConfirmed = false;
+  Future<void> _writes=Future<void>.value();
   /// Events are persisted before submission; an uncertain request may be
   /// retried using the same IDs, never a second wallet/placement operation.
   Future<void> markAcknowledged() async {
     events.clear();
+    await persist();
+  }
+  Future<void> acknowledgePieces(Set<String> pieceIds) async {
+    events.removeWhere((event)=>pieceIds.contains('${event['piece_id']}'));
     await persist();
   }
   Future<void> add(PuzzlePieceSpec p) async {
@@ -25,11 +30,16 @@ class PlacementJournal {
     await persist();
   }
   Future<void> persist() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('pq.attempt.$attemptId',jsonEncode({
+    final snapshot=jsonEncode({
       'attempt_id':attemptId,'offline_ticket':offlineTicket,
       'events':events,'placed':placed.toList(),'elapsed_ms':elapsedMs,
-    }));
+    });
+    final next=_writes.catchError((Object _){}).then((_)async{
+      final prefs=await SharedPreferences.getInstance();
+      if(!await prefs.setString('pq.attempt.$attemptId',snapshot))throw StateError('Unable to persist placement journal');
+    });
+    _writes=next;
+    await next;
   }
   static Future<PlacementJournal> restore(String attemptId) async {
     final prefs=await SharedPreferences.getInstance();
@@ -44,6 +54,7 @@ class PlacementJournal {
   }
   Future<void> discardAfterServerConfirmation() async {
     serverConfirmed=true;
+    await _writes.catchError((Object _){});
     await (await SharedPreferences.getInstance()).remove('pq.attempt.$attemptId');
   }
 }
