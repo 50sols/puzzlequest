@@ -572,6 +572,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   bool _openingArenaAttempt=false;
   Future<void> _openArenaAttempt(String challengeId,String levelId,String mode)async{
     if(_openingArenaAttempt||s.activeGameplayChallenge!=null||s.offline||s.reauthenticationRequired)return;
+    final session=s,reservation=Object();
+    if(!session.claimArenaNavigation(reservation))return;
     _openingArenaAttempt=true;
     final bearer=s.api.token;
     try{
@@ -584,7 +586,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         else if(mode=='live'&&number(match['setup_deadline_ms'])>0&&number(match['server_time_ms'])>0)
           'setup_remaining_ms':number(match['setup_deadline_ms'])-number(match['server_time_ms'])});
     }catch(e){if(mounted&&s.api.token==bearer)_notice(_errorText(e));}
-    finally{_openingArenaAttempt=false;}
+    finally{session.releaseArenaNavigation(reservation);_openingArenaAttempt=false;}
   }
   Widget _scroll(Widget child)=>SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,8,16,24),child:child);
   Widget _stack(List<Widget> children)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children);

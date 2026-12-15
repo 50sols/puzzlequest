@@ -97,10 +97,11 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
   bool _loading=true,_acting=false,_refreshing=false;
   String? _error,_bearer;
   int _identityEpoch=0;
+  bool _revoked=false;
   bool _current(int epoch,String? bearer)=>mounted&&epoch==_identityEpoch&&s.api.token==bearer&&!s.reauthenticationRequired;
   void _identityChanged(){
-    if(_bearer==s.api.token&&!s.reauthenticationRequired)return;
-    _bearer=s.api.token;_identityEpoch++;
+    if(_bearer==s.api.token&&_revoked==s.reauthenticationRequired)return;
+    _bearer=s.api.token;_revoked=s.reauthenticationRequired;_identityEpoch++;
     if(!mounted)return;
     setState((){_me={};_friends={};_challenges={};_error=null;_loading=true;_id.clear();});
     unawaited(_reload());
@@ -109,7 +110,7 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
   PuzzleSession get s=>widget.session;
   @override void initState(){
     super.initState();
-    _bearer=s.api.token;s.addListener(_identityChanged);
+    _bearer=s.api.token;_revoked=s.reauthenticationRequired;s.addListener(_identityChanged);
     if(widget.initialFriendCode!=null)_id.text=widget.initialFriendCode!;
     unawaited(_reload());
     s.scheduler.register(this,'arena',seconds:()=>(s.visibleRefreshSeconds~/6).clamp(10,30).toInt(),

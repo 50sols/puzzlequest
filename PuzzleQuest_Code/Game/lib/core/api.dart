@@ -87,7 +87,7 @@ class ApiClient {
   final Map<String,int> _readFailures={};
   static const _optionalReads = {
     'missions','activity/recent','collections','village','shop','catalog','me','status',
-    'social/live','social/me','social/friends','social/challenges','ads/config','inbox','rewards/daily',
+    'social/live','social/me','social/friends','social/challenges','wallet/overview','ads/config','inbox','rewards/daily',
   };
 
   Future<Map<String,dynamic>> get(String path, {bool background=false}) {

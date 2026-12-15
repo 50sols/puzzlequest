@@ -116,6 +116,8 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     final id='${match['id']??''}',levelId='${match['level_id']??''}';
     if(id.isEmpty||levelId.isEmpty||_openingLiveId!=null||
        _openedLiveChallenges.contains(id)||session.activeGameplayChallenge!=null)return;
+    final reservation=Object();
+    if(!session.claimArenaNavigation(reservation))return;
     _openingLiveId=id;
     try{
       // A published stage can have changed since login. Fetch the real
@@ -140,13 +142,13 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
             'setup_remaining_ms':number(match['setup_deadline_ms'])-number(match['server_time_ms']),
         }));
       if(replacing&&nav.canPop()){
-        unawaited(nav.pushReplacement(route));
+        await nav.pushReplacement(route);
       }else{
-        unawaited(nav.push(route));
+        await nav.push(route);
       }
     }catch(_){
       // Retry the verified match feed; never enter an unverified stage.
-    }finally{_openingLiveId=null;}
+    }finally{session.releaseArenaNavigation(reservation);_openingLiveId=null;}
   }
 
   Future<void> _pollChallengeInvitations({bool priority=false}) async {

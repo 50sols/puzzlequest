@@ -162,6 +162,12 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       WidgetsBinding.instance.addPostFrameCallback((_){notifyListeners();});
     }
   }
+  Object? _arenaNavigationOwner;
+  bool claimArenaNavigation(Object owner){
+    if(_disposed||reauthenticationRequired||activeGameplayChallenge!=null||_arenaNavigationOwner!=null)return false;
+    _arenaNavigationOwner=owner;return true;
+  }
+  void releaseArenaNavigation(Object owner){if(identical(_arenaNavigationOwner,owner))_arenaNavigationOwner=null;}
   Future<bool> prepareForLiveChallenge() async {
     if(activeGameplayChallenge!=null)return false;
     return await _prepareGameplayExit?.call()??true;
