@@ -9,9 +9,14 @@ Artisan::command('pq:install {--email=} {--name=Owner}',function(){
 })->purpose('Install an explicitly configured database; no default owner credentials');
 Artisan::command('pq:backup',function(){try{$this->line(Json::encode(app(\App\Services\Backups::class)->create()));return 0;}catch(\Throwable $e){$this->error('Backup failed; no successful backup was recorded.');return 1;}});
 Artisan::command('pq:tick',function(){
+    // cPanel may invoke pq:tick directly rather than schedule:run. Track both
+    // entrypoints exactly once, including maintenance/update-only exits.
+    \App\Services\PerformanceMetrics::scheduledOutcome('housekeeping','started');
+    $outcome='failure';
+    try{
     \App\Services\Updates::schedulerHeartbeat();
-    if(app()->isDownForMaintenance()){app(\App\Services\Updates::class)->runQueuedRecovery();return 0;}
-    if(app(\App\Services\Updates::class)->runQueued())return 0;
+    if(app()->isDownForMaintenance()){app(\App\Services\Updates::class)->runQueuedRecovery();$outcome='success';return 0;}
+    if(app(\App\Services\Updates::class)->runQueued()){$outcome='success';return 0;}
     \App\Jobs\DispatchPushBatch::dispatch();
     try{\App\Services\PerformancePolicy::tick(app(\App\Services\Settings::class),app(\App\Services\PerformanceMetrics::class));}catch(\Throwable $e){/* Never block scheduled housekeeping for optional telemetry. */}
     DB::table('reward_requests')->where('state','pending')->where('expires_at','<',now())->update(['state'=>'expired','updated_at'=>now()]);
@@ -25,7 +30,8 @@ Artisan::command('pq:tick',function(){
     foreach(DB::table('offline_allocations')->where('expires_at','<',now())->get()as$allocation){DB::transaction(function()use($allocation){DB::table('users')->where('id',$allocation->user_id)->lockForUpdate()->first();$remaining=$allocation->quantity-$allocation->used;if($remaining){$meta=Json::read(DB::table('ledger')->where('user_id',$allocation->user_id)->where('reference','reserve:'.$allocation->id)->value('metadata'));app(\App\Services\Wallet::class)->change($allocation->user_id,'reserve-refund:'.$allocation->id,[$allocation->resource=>$remaining],[],(bool)($meta['spent_transferable']??false),$meta['spent_origins']??['initial']);}DB::table('offline_allocations')->where('id',$allocation->id)->delete();});}
     if(config('puzzlequest.delete_enabled')&&config('puzzlequest.legal_approved'))foreach(DB::table('users')->where('status','deletion_pending')->where('purge_after','<=',now())->get()as$u){foreach(DB::table('support_tickets')->where('user_id',$u->id)->whereNotNull('image_path')->get()as$t)Storage::disk('local')->delete($t->image_path);foreach(DB::table('exports')->where('user_id',$u->id)->whereNotNull('path')->get()as$e)Storage::disk('local')->delete($e->path);DB::table('users')->where('id',$u->id)->delete();}
     // Backups are never silently pruned by the minute scheduler. Owner review protects recovery dependencies.
-    $this->info('Housekeeping completed; Push transport runs through the database queue.');return 0;
+    $this->info('Housekeeping completed; Push transport runs through the database queue.');$outcome='success';return 0;
+    }finally{\App\Services\PerformanceMetrics::scheduledOutcome('housekeeping',$outcome);}
 })->purpose('Privacy retention, stale sessions/entitlements and queued notification dispatch');
 // Observe actual scheduled command outcomes, not merely cron heartbeat.
 $observeSchedule=static function($event,string $task){
@@ -33,6 +39,6 @@ $observeSchedule=static function($event,string $task){
         ->onSuccess(static fn()=>\App\Services\PerformanceMetrics::scheduledOutcome($task,'success'))
         ->onFailure(static fn()=>\App\Services\PerformanceMetrics::scheduledOutcome($task,'failure'));
 };
-$observeSchedule(Schedule::command('pq:tick')->everyMinute()->withoutOverlapping(10)->evenInMaintenanceMode(),'housekeeping');
+Schedule::command('pq:tick')->everyMinute()->withoutOverlapping(10)->evenInMaintenanceMode();
 $observeSchedule(Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3 --timeout=45')->everyMinute()->withoutOverlapping(10),'queue_worker');
 $observeSchedule(Schedule::command('queue:prune-failed --hours=24')->daily(),'failed_job_prune');

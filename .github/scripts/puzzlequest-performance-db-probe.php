@@ -102,6 +102,8 @@ try{
 }finally{DB::statement('DROP INDEX '.$index.' ON attempts');}
 echo json_encode(['candidate_index_experiment'=>['historical_attempts'=>4000,'before'=>$before,'after'=>$after,
     'index'=>'(user_id,state,completed_at)','scope'=>'temporary CI index only; production DDL requires measured review and signed migration contract']],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+// Restore the real clock before queue scheduling (available_at is epoch-based).
+\Carbon\Carbon::setTestNow();CarbonImmutable::setTestNow();
 // Validate real Laravel queue worker events on the same disposable schema.
 // Job is intentionally defined only in this isolated probe, never delivered.
 class PerformanceQueueProbeJob implements \Illuminate\Contracts\Queue\ShouldQueue {
@@ -113,6 +115,7 @@ $storage=$app->storagePath();
 $queueStorage=sys_get_temp_dir().'/pq-ci-queue-'.Str::uuid();
 $app->useStoragePath($queueStorage);
 try{
+    if(!is_dir($queueStorage.'/framework'))mkdir($queueStorage.'/framework',0700,true);
     config(['queue.default'=>'database','queue.failed.database'=>'mysql','queue.failed.driver'=>'database-uuids',
         'queue.connections.database.queue'=>'pq-perf-probe']);
     $queue=\Illuminate\Support\Facades\Queue::connection('database');
@@ -127,6 +130,15 @@ try{
     verify($metrics::queueBacklog()['total']===0,'Queue did not drain');
     verify(DB::table('failed_jobs')->where('queue','pq-perf-probe')->count()===1,'Failed job persistence mismatch');
     echo json_encode(['actual_queue_worker_probe'=>$report,'queue_drained'=>true,'failed_job_persisted'=>true],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+    verify(!DB::table('system_releases')->whereIn('state',['queued','installing','recovery_required'])->exists(),'Unexpected update fixture');
+    \Illuminate\Support\Facades\Http::preventStrayRequests();
+    verify(Artisan::call('pq:tick')===0,'Actual scheduler command failed');
+    $tick=$metrics::scheduledReport()['housekeeping'];
+    verify(($tick['status']??null)==='success'&&isset($tick['last_success_at'],$tick['started_at']),'Direct scheduler outcome missing');
+    verify(\App\Services\Updates::schedulerReady(),'Scheduler heartbeat missing');
+    // No notification transport invoked; remove only the isolated queued dispatch job.
+    DB::table('jobs')->where('queue','pq-perf-probe')->delete();
+    echo json_encode(['actual_scheduler_tick'=>$tick,'heartbeat_confirmed'=>true],JSON_THROW_ON_ERROR).PHP_EOL;
 }finally{$app->useStoragePath($storage);\Illuminate\Support\Facades\File::deleteDirectory($queueStorage);}
 // Two independent real MariaDB sessions: demonstrate serialization of a player row.
 // This is not an end-to-end gameplay race or production capacity measurement.
