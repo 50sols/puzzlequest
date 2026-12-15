@@ -2654,7 +2654,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   ]));
   Widget _chest()=>_scroll(_stack([
     Image.asset('assets/images/chest.png',height:180,errorBuilder:(context,error,stackTrace)=>const Icon(Icons.card_giftcard,size:120)),
-    const PQSectionTitle(text:'300 Coins + 2 Hints'),
+    PQSectionTitle(text:s.tr('300 عملة + تلميحان','300 Coins + 2 Hints')),
     PQCard(child:Text(s.tr('يُفتح مرة واحدة بعد إكمال المراحل الخمس وجمع 10 نجوم على الأقل.','Claim once after completing all five stages and earning at least ten stars.'))),
     PQAction(label:s.tr('استلام الصندوق','Claim Chest'),onPressed:()=>_perform(()async{await s.mutate('rewards/chest/claim');})),
   ]));

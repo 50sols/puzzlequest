@@ -293,10 +293,10 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
           const SizedBox(width:6),
           Expanded(child:Text(names,overflow:TextOverflow.ellipsis,
             style:const TextStyle(fontWeight:FontWeight.bold))),
-          Text(c['mode']=='live'?'LIVE':general?'GENERAL':'ASYNC',style:const TextStyle(
+          Text(c['mode']=='live'?s.tr('مباشر','LIVE'):general?s.tr('عام','GENERAL'):s.tr('غير متزامن','ASYNC'),style:const TextStyle(
             color:PQColors.gold,fontSize:11,fontWeight:FontWeight.bold))]),
         const SizedBox(height:4),
-        Text('$label · $state',
+        Text('$label · ${switch(state){'pending'=>s.tr('قيد الانتظار','Pending'),'accepted'=>s.tr('نشط','Active'),'completed'=>s.tr('مكتمل','Completed'),'cancelled'=>s.tr('ملغى','Cancelled'),'declined'=>s.tr('مرفوض','Declined'),'expired'=>s.tr('منتهي','Expired'),_=>s.tr('غير متاح','Unavailable')}}',
           style:const TextStyle(fontSize:12)),
         if(accepted||state=='completed')Row(children:[
           for(final participant in participants)
@@ -315,7 +315,7 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
         ]),
         if(state=='completed')Text(scores,style:const TextStyle(color:PQColors.gold)),
         if(state=='completed'&&c['finish_reason']=='forfeit'||state=='completed'&&c['finish_reason']=='disconnect')
-          Text(s.tr('انتهى التحدي بانسحاب اللاعب الآخر','Challenge decided by forfeit'),
+          Text(s.tr('انتهى التحدي بسبب انسحاب أو انقطاع الاتصال','Challenge decided by forfeit or disconnect'),
             style:const TextStyle(fontSize:11,color:PQColors.gold)),
         if(state=='completed')Text(
           c['winner_id']==null?s.tr('تعادل','Draw'):
