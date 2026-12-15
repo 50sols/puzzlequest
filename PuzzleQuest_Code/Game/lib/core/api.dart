@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:io' show HttpDate;
@@ -18,6 +19,14 @@ class ApiException implements Exception {
 Map<String,dynamic> objJson(dynamic value) => value is Map
   ? Map<String,dynamic>.from(value):<String,dynamic>{};
 
+class _ReadFlight {
+  _ReadFlight({required this.backgroundOnly});
+  bool backgroundOnly;
+  final abort=Completer<void>();
+  late final Future<Map<String,dynamic>> future;
+  void cancel(){if(!abort.isCompleted)abort.complete();}
+}
+
 class ApiClient {
   ApiClient({http.Client? client, Uri? endpoint})
       : _http = client ?? http.Client(),
@@ -31,7 +40,7 @@ class ApiClient {
     if (_token == value) return;
     _token = value;
     _sessionGeneration++;
-    _reads.clear();
+    _cancelReads();
     _readBackoff.clear();
     _transportCooldown.clear();
     _readFailures.clear();
@@ -56,25 +65,41 @@ class ApiClient {
     return endpoint.resolve(clean);
   }
 
-  final Map<String,Future<Map<String,dynamic>>> _reads={};
+  final Map<String,_ReadFlight> _reads={};
+  void _cancelReads({bool optionalOnly=false}){
+    for(final entry in _reads.entries.toList()){
+      if(!optionalOnly||entry.value.backgroundOnly){
+        _reads.remove(entry.key);entry.value.cancel();
+      }
+    }
+  }
   static const _backgroundLimit=4;
   int _backgroundInFlight=0;
   bool _backgroundEnabled=true,_disposed=false;
-  void setBackgroundEnabled(bool enabled){_backgroundEnabled=enabled;}
+  void setBackgroundEnabled(bool enabled){
+    _backgroundEnabled=enabled;
+    if(!enabled)_cancelReads(optionalOnly:true);
+  }
   final Map<String,DateTime> _readBackoff={};
   final Set<String> _transportCooldown={};
   final Map<String,int> _readFailures={};
   static const _optionalReads = {
     'missions','activity/recent','collections','village','shop','catalog','me','status',
-    'social/live','ads/config','inbox','rewards/daily',
+    'social/live','social/me','social/friends','social/challenges','ads/config','inbox','rewards/daily',
   };
 
   Future<Map<String,dynamic>> get(String path, {bool background=false}) {
     if(_disposed)return Future.error(const ApiException(499,'Client closed'));
     final key = url(path).toString();
     final generation = _sessionGeneration;
+    if(background&&!_backgroundEnabled)return Future.error(const ApiException(499,'Background read deferred'));
     final existing = _reads[key];
-    if(existing != null) return existing;
+    if(existing != null){
+      // A foreground waiter promotes the shared request; suspension must not
+      // cancel a read that is now needed by an interactive operation.
+      if(!background)existing.backgroundOnly=false;
+      return existing.future;
+    }
     final until = _readBackoff[key];
     if(until != null && DateTime.now().isBefore(until) &&
         (background||!_transportCooldown.contains(key))){
@@ -96,8 +121,8 @@ class ApiClient {
       return Future.error(const ApiException(499,'Background read deferred'));
     }
     if(background)_backgroundInFlight++;
-    late final Future<Map<String,dynamic>> future;
-    future = _send('GET',path,null,false,null,background).then((data){
+    final flight=_ReadFlight(backgroundOnly:background);
+    flight.future = _send('GET',path,null,false,null,background,flight).then((data){
       if(_disposed||generation != _sessionGeneration) {
         throw const ApiException(401,'Session changed');
       }
@@ -134,10 +159,10 @@ class ApiClient {
       throw error;
     }).whenComplete((){
       if(background)_backgroundInFlight--;
-      if(identical(_reads[key],future)) _reads.remove(key);
+      if(identical(_reads[key],flight)) _reads.remove(key);
     });
-    _reads[key] = future;
-    return future;
+    _reads[key] = flight;
+    return flight.future;
   }
   Future<Map<String, dynamic>> post(String path, [Map<String, dynamic> json = const {}, bool idempotent = true]) =>
       _send('POST', path, json, idempotent);
@@ -149,7 +174,7 @@ class ApiClient {
       _send('POST', path, json, true, operationKey);
 
   Future<Map<String, dynamic>> _send(String method, String path,
-      [Map<String, dynamic>? body, bool idempotent = false, String? operationKey, bool background=false]) async {
+      [Map<String, dynamic>? body, bool idempotent = false, String? operationKey, bool background=false,_ReadFlight? flight]) async {
     final generation = _sessionGeneration;
     _ensureCurrent(generation);
     final headers = <String, String>{
@@ -162,11 +187,15 @@ class ApiClient {
       if (idempotent && method != 'GET') 'Idempotency-Key': operationKey ?? _uuid.v4(),
     };
     try {
-      final request = http.Request(method, url(path));
+      final request = flight==null?http.Request(method,url(path)):
+        http.AbortableRequest(method,url(path),abortTrigger:flight.abort.future);
       request.headers.addAll(headers);
       if (body != null) request.body = jsonEncode(body);
-      final response = await _http.send(request).then(http.Response.fromStream).timeout(const Duration(seconds:20));
+      final response = await _http.send(request).then(http.Response.fromStream).timeout(const Duration(seconds:20),onTimeout:(){
+        flight?.cancel();throw const ApiException(0,'Connection unavailable');
+      });
       _ensureCurrent(generation, staleStatus: method=='GET'?401:499);
+      if(flight?.abort.isCompleted==true)throw const ApiException(499,'Read cancelled');
       Map<String, dynamic> decoded;
       try {
         final value = jsonDecode(response.body);
@@ -187,6 +216,7 @@ class ApiClient {
       rethrow;
     } catch (_) {
       _ensureCurrent(generation, staleStatus: method=='GET'?401:499);
+      if(flight?.abort.isCompleted==true)throw const ApiException(499,'Read cancelled');
       throw const ApiException(0, 'Connection unavailable');
     }
   }
@@ -243,7 +273,7 @@ class ApiClient {
   void dispose(){
     if(_disposed)return;
     _disposed=true;_backgroundEnabled=false;
-    _sessionGeneration++;_reads.clear();_readBackoff.clear();_transportCooldown.clear();_readFailures.clear();
+    _sessionGeneration++;_cancelReads();_readBackoff.clear();_transportCooldown.clear();_readFailures.clear();
     _activity=null;_activityAt=null;
     _http.close();
   }

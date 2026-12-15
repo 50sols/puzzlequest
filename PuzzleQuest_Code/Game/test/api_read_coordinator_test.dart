@@ -55,6 +55,30 @@ void main() {
     await Future.wait([writeCheck,exportCheck]);
   });
 
+  test('background cancellation does not cancel a foreground waiter', () async {
+    final pending=<Completer<http.Response>>[];
+    final api=ApiClient(client:MockClient((request){
+      final gate=Completer<http.Response>();pending.add(gate);return gate.future;
+    }));
+    addTearDown(api.dispose);
+    final optional=api.get('missions',background:true);
+    final required=api.get('missions');
+    await Future<void>.delayed(Duration.zero);
+    expect(pending.length,1);
+    api.setBackgroundEnabled(false);
+    pending.single.complete(http.Response('{}',200));
+    await Future.wait([optional,required]);
+
+    api.setBackgroundEnabled(true);
+    final cancelled=api.get('collections',background:true);
+    final check=expectLater(cancelled,
+      throwsA(isA<ApiException>().having((e)=>e.status,'status',499)));
+    await Future<void>.delayed(Duration.zero);
+    api.setBackgroundEnabled(false);
+    pending.last.complete(http.Response('{}',200));
+    await check;
+  });
+
   test('disposed transport rejects new mutations without sending', () async {
     var calls=0;
     final api=ApiClient(client:MockClient((request) async {
