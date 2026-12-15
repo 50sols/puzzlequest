@@ -95,6 +95,8 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   List<LevelSpec> levels = const [];
   List<dynamic> worlds = const [];
   List<LevelSpec> _bundledLevels = const [];
+  bool _catalogProjectionDirty=false;
+  Future<void>? _catalogRefresh;
   String? previousGuestToken;
   final Map<String, dynamic> _cache = {};
   // Cached server data is display-only. It must never authorize an offline claim.
@@ -310,9 +312,13 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   /// Keep the signed-in user on the home screen during network outages.
   /// Bundled levels are independent practice content; no offline minting.
   void _useBundledLevels() {
-    if (_bundledLevels.isEmpty) return;
-    // All bundled stages are accessible in local practice, not as server unlocks.
-    levels=_bundledLevels.map((level)=>level.withUnlocked(true)).toList();
+    _catalogProjectionDirty=true;
+    // Keep the last authorized remote catalog; the gameplay store enforces
+    // cache-only access offline. Never lose published worlds after an outage.
+    final retained=authenticated?levels.where((l)=>l.downloadable).toList():<LevelSpec>[];
+    final ids=retained.map((l)=>l.id).toSet();
+    levels=[...retained,..._bundledLevels.where((l)=>!ids.contains(l.id)).map((l)=>l.withUnlocked(true))];
+    catalogEpoch++;
     notifyListeners();
   }
 
@@ -541,8 +547,9 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     final inner = obj(envelope['catalog']);
     if (inner['schema_version'] != 1) throw const FormatException('Unsupported content schema');
     final data = arr(inner['levels']).map((e)=>LevelSpec.fromCatalog(obj(e))).toList();
-    if (data.isEmpty) throw const FormatException('Empty content catalog');
+    if(inner['levels'] is! List||inner['worlds'] is! List)throw const FormatException('Incomplete content catalog');
     levels = data;worlds=arr(inner['worlds']); catalogData = inner;
+    _catalogProjectionDirty=false;
     catalogEpoch++;
     if(worlds.isNotEmpty && !worlds.map(obj).any((world) =>
       world['id']==selectedWorldId && world['published']==true)){
@@ -551,13 +558,19 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     notifyListeners();
   }
-  Future<void> refreshCatalog() async {
-    if (!authenticated) return;
+  Future<void> refreshCatalog() {
+    if(!authenticated)return Future<void>.value();
+    return _catalogRefresh??=_refreshCatalog().whenComplete(()=>_catalogRefresh=null);
+  }
+  Future<void> _refreshCatalog() async {
+    final bearer=api.token;
+    if(bearer==null)return;
     final result = await api.get('catalog');
+    if(api.token!=bearer)return;
     final incoming=obj(result['catalog']);
     final previous=Map<String,dynamic>.of(catalogData)..remove('generated_at');
     final next=Map<String,dynamic>.of(incoming)..remove('generated_at');
-    if(jsonEncode(previous)!=jsonEncode(next)){_readCatalog(result);}
+    if(_catalogProjectionDirty||jsonEncode(previous)!=jsonEncode(next)){_readCatalog(result);}
     offline=false;
     // Puzzles must not bulk-download on catalog refresh; the user must
     // unlock and explicitly start one offline-world download through SSV.
@@ -565,7 +578,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     _warmPublishedArtwork(catalogData);
     unawaited(_warmShopArtwork());
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('puzzlequest.catalog',jsonEncode(result));
+    if(api.token==bearer){
+      final encoded=jsonEncode(result);
+      if(prefs.getString('puzzlequest.catalog')!=encoded)await prefs.setString('puzzlequest.catalog',encoded);
+    }
     await _flushPendingAvatar();
   }
   void _warmPublishedArtwork(Map<String,dynamic> catalog){
