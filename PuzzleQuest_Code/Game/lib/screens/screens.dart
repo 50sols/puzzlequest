@@ -375,7 +375,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         }),
       )));
     }
-    final showGameFooter=(id>=2 && id<=17) || (id>=25 && id<=42);
+    final showGameFooter=((id>=2 && id<=17) || (id>=25 && id<=42)) && !(id==6&&widget.extra['challenge_mode']=='live');
     return _blocking(Scaffold(
       bottomNavigationBar:showGameFooter?_bottomNavigation():null,
       body:PQBackdrop(bright:[2,3,4].contains(id),child:SafeArea(bottom:false,child:Column(children:[
