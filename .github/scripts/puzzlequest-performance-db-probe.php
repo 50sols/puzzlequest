@@ -63,6 +63,71 @@ foreach($queries as $query){
     $explain=DB::select('EXPLAIN '.$query['query'],$query['bindings']);
     $plans[]=array_map(fn($row)=>array_intersect_key((array)$row,array_flip(['table','type','possible_keys','key','rows','Extra'])),$explain);
 }
+// Examine a mature player's historical data rather than assuming a new
+// index pays for itself on a tiny fresh account. This index exists ONLY in
+// the disposable CI database and is removed before the HTTP scenarios.
+$old=[];
+for($i=0;$i<4000;$i++){
+    $at=now()->copy()->subDays(30+($i%365));
+    $old[]=['id'=>(string)Str::uuid(),'user_id'=>$uid,'level_id'=>$level->id,'revision_id'=>$level->active_revision_id,
+        'state'=>'completed','snapshot'=>'{}','hints_used'=>$i%2,'completed_at'=>$at,'created_at'=>$at,'updated_at'=>$at];
+}
+foreach(array_chunk($old,200) as $chunk)DB::table('attempts')->insert($chunk);
+DB::statement('ANALYZE TABLE attempts');
+$missionQuery=$queries[0];
+$runPlan=static function()use($missionQuery): array {
+    $explain=DB::select('EXPLAIN '.$missionQuery['query'],$missionQuery['bindings']);
+    $analysis=(array)DB::selectOne('ANALYZE FORMAT=JSON '.$missionQuery['query'],$missionQuery['bindings']);
+    $tree=json_decode(array_values($analysis)[0],true,32,JSON_THROW_ON_ERROR);
+    // MariaDB reports actual rows read as r_rows; preserve only numeric
+    // counters and selected index, not SQL text or query bindings.
+    $nodes=[];
+    $walk=static function(array $node)use(&$walk,&$nodes){
+        if(($node['table_name']??null)==='attempts'){
+            $nodes[] = array_intersect_key($node,array_flip(['access_type','key','rows','r_rows','r_loops','r_total_time_ms','r_table_time_ms']));
+        }
+        foreach($node as $value)if(is_array($value))$walk($value);
+    };
+    $walk($tree);
+    return ['explain'=>array_map(fn($row)=>array_intersect_key((array)$row,array_flip(['table','type','key','rows','Extra'])),$explain),
+        'actual_nodes'=>$nodes];
+};
+$before=$runPlan();
+$index='ci_candidate_mission_window';
+DB::statement('CREATE INDEX '.$index.' ON attempts (user_id,state,completed_at)');
+try{
+    DB::statement('ANALYZE TABLE attempts');
+    $after=$runPlan();
+    verify(app(Rewards::class)->missions($uid)===$rows->values()->all(),'Candidate index changed mission results');
+}finally{DB::statement('DROP INDEX '.$index.' ON attempts');}
+echo json_encode(['candidate_index_experiment'=>['historical_attempts'=>4000,'before'=>$before,'after'=>$after,
+    'index'=>'(user_id,state,completed_at)','scope'=>'temporary CI index only; production DDL requires measured review and signed migration contract']],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+// Validate real Laravel queue worker events on the same disposable schema.
+// Job is intentionally defined only in this isolated probe, never delivered.
+class PerformanceQueueProbeJob implements \Illuminate\Contracts\Queue\ShouldQueue {
+    public function __construct(public bool $fail=false){}
+    public function handle(): void {if($this->fail)throw new RuntimeException('Intentional isolated queue fixture failure');}
+}
+$metrics=\App\Services\PerformanceMetrics::class;
+$storage=$app->storagePath();
+$queueStorage=sys_get_temp_dir().'/pq-ci-queue-'.Str::uuid();
+$app->useStoragePath($queueStorage);
+try{
+    config(['queue.default'=>'database','queue.failed.database'=>'mysql','queue.failed.driver'=>'database-uuids',
+        'queue.connections.database.queue'=>'pq-perf-probe']);
+    $queue=\Illuminate\Support\Facades\Queue::connection('database');
+    $queue->push(new PerformanceQueueProbeJob(false),'','pq-perf-probe');
+    $queue->push(new PerformanceQueueProbeJob(true),'','pq-perf-probe');
+    verify($metrics::queueBacklog()['ready']===2,'Queue ready count mismatch');
+    // Running actual queue:work processes each job, including the failing one.
+    foreach([1,2] as $iteration)Artisan::call('queue:work',['connection'=>'database','--queue'=>'pq-perf-probe','--once'=>true,'--tries'=>1,'--timeout'=>5,'--sleep'=>0]);
+    $report=$metrics::queueReport();
+    verify($report['started']===2&&$report['processed']===1&&$report['exception']===1&&$report['failed']===1,
+        'Actual queue lifecycle counters mismatch');
+    verify($metrics::queueBacklog()['total']===0,'Queue did not drain');
+    verify(DB::table('failed_jobs')->where('queue','pq-perf-probe')->count()===1,'Failed job persistence mismatch');
+    echo json_encode(['actual_queue_worker_probe'=>$report,'queue_drained'=>true,'failed_job_persisted'=>true],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+}finally{$app->useStoragePath($storage);\Illuminate\Support\Facades\File::deleteDirectory($queueStorage);}
 // Two independent real MariaDB sessions: demonstrate serialization of a player row.
 // This is not an end-to-end gameplay race or production capacity measurement.
 config(['database.connections.pq_perf_peer'=>config('database.connections.mysql')]);
