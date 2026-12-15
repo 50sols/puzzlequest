@@ -43,6 +43,7 @@ class PuzzleGameplay extends StatefulWidget {
 }
 class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObserver {
   late final ContentStore _content = ContentStore(cacheOnly:widget.practice&&widget.session.offline);
+  late LevelSpec _playLevel=widget.level;
   final GlobalKey _boardDropKey = GlobalKey();
   final ScrollController _trayScroll = ScrollController();
   PuzzleManifest? _manifest;
@@ -197,7 +198,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(_isLive){
       final budget=(widget.setupRemainingMs??60000).clamp(0,60000).toInt();
       _lobbyDeadlineTimer=Timer(Duration(milliseconds:budget),(){
-        if(!mounted||_exiting||_finished||(!_loading&&!_waitingLiveStart))return;
+        if(!mounted||_exiting||_finished||(!_loading&&!_waitingLiveStart&&_error==null))return;
         _exiting=true;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(widget.session.tr('انتهت مهلة تجهيز التحدي','Challenge setup timed out'))));
         widget.onExit();
@@ -230,7 +231,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   }
   int get _activeMs=>_elapsed+_stopwatch.elapsedMilliseconds;
   int get _limitMs=>_serverTimeLimitMs??
-    (PuzzleGameplayPolicy.durationSeconds(widget.level.pieceCount)+30*_extraTimeAds)*1000;
+    (PuzzleGameplayPolicy.durationSeconds(_playLevel.pieceCount)+30*_extraTimeAds)*1000;
   int get _remaining=>math.max(0,_limitMs-_activeMs);
 
   /// An online attempt's server elapsed/remaining time is authoritative.
@@ -340,7 +341,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _pollingServerClock=false;
     }
   }
-  int get _skipTarget=>PuzzleGameplayPolicy.skipAdsRequired(widget.level.pieceCount);
+  int get _skipTarget=>PuzzleGameplayPolicy.skipAdsRequired(_playLevel.pieceCount);
   bool get _terminal=>_finished||_remaining<=0||_localComplete;
   List<PuzzlePieceSpec> get _remainingPieces {
     final list=_manifest?.pieces.where((p)=>!(_journal?.placed.contains(p.id)??false)).toList()??[];
@@ -354,16 +355,26 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   Future<void> _initialize() async {
     try{
       _reportLoading(0.02, 'Loading level information');
-      final manifest=await _content.manifest(widget.level);
+      Map<String,dynamic>? preparedChallenge;
+      if(_challenge){
+        preparedChallenge=await widget.session.api.post('social/challenges/${widget.challengeId}/start');
+        if(!mounted||_exiting)return;
+        final spec=obj(preparedChallenge['level_spec']);
+        if(spec.isNotEmpty){
+          if(spec['id']!=widget.level.id||spec['revision_id']!=preparedChallenge['revision_id'])throw const FormatException('Challenge revision mismatch');
+          _playLevel=LevelSpec.fromCatalog(spec);
+        }else if(_isLive){throw const FormatException('Dashboard update required for pinned live content');}
+      }
+      final manifest=await _content.manifest(_playLevel);
       _reportLoading(0.08, 'Preparing puzzle pieces');
-      if(!manifest.valid||manifest.pieces.length!=widget.level.pieceCount)throw StateError('Invalid puzzle geometry');
+      if(!manifest.valid||manifest.pieces.length!=_playLevel.pieceCount)throw StateError('Invalid puzzle geometry');
       final images=<String,Uint8List>{};
       final guideContours=<String,Path>{};
       for(var start=0;start<manifest.pieces.length;start+=4){
         if(!mounted||_exiting)return;
         await Future.wait(manifest.pieces.skip(start).take(4).map((piece) async {
-          images[piece.id]=await _content.bytes(widget.level,piece.imagePath,
-            bundledPath:widget.level.downloadable?null:widget.level.bundledPiece(piece));
+          images[piece.id]=await _content.bytes(_playLevel,piece.imagePath,
+            bundledPath:_playLevel.downloadable?null:_playLevel.bundledPiece(piece));
           _reportLoading(0.08+0.72*images.length/manifest.pieces.length,
             'Loading pieces (${images.length}/${manifest.pieces.length})');
         }));
@@ -376,20 +387,20 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         final batch=masked.skip(start).take(8);
         await Future.wait(batch.map((piece) async {
           try {
-            final mask=await _content.bytes(widget.level,piece.maskPath,
-              bundledPath:widget.level.downloadable?null:
-                'assets/puzzles/${widget.level.assetFolder}/${piece.maskPath}');
+            final mask=await _content.bytes(_playLevel,piece.maskPath,
+              bundledPath:_playLevel.downloadable?null:
+                'assets/puzzles/${_playLevel.assetFolder}/${piece.maskPath}');
             guideContours[piece.id]=PuzzleBoardGuides.pathFromMaskSvg(
               utf8.decode(mask),piece.target);
           } catch (_) {
             // Never mistake a straight grid for the actual cut shape.
             // The published manifest mandates SVGs; surface broken revisions.
-            if(widget.level.downloadable&&!widget.practice) rethrow;
+            if(_playLevel.downloadable&&!widget.practice) rethrow;
           }
         }));
       }
       _reportLoading(0.82, 'Loading completed image');
-      final master=await _content.master(widget.level);
+      final master=await _content.master(_playLevel);
       _reportLoading(0.90, 'Restoring your puzzle');
       // Restore an active server-authorized attempt; never mint a new attempt
       // on app restart when a resumable one already exists.
@@ -428,7 +439,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         if(cached!=null){attempt=obj(jsonDecode(cached));}
       }
       if(attempt==null&&_challenge){
-        attempt=await widget.session.api.post('social/challenges/${widget.challengeId}/start');
+        attempt=preparedChallenge;
       }
       if(attempt==null){
         final opKey='pq.attempt_creation_op.${widget.level.id}';
@@ -459,7 +470,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       // Mount the Flame widget before restoring sprites. Waiting for add()
       // here blocks startup because the game has no mounted component tree.
       _reportLoading(0.97, 'Preparing game board');
-      final game=PuzzleBoardGame(manifest,images,restoredPieces:
+      final game=PuzzleBoardGame(manifest,images,predecode:live,restoredPieces:
         manifest.pieces.where((p)=>journal.placed.contains(p.id)).toList());
       if(!mounted||_exiting)return;
       setState((){
@@ -468,7 +479,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         // Each attempt receives a shuffled visual tray, without consuming
         // server-authoritative paid Shuffle assistance or touching positions.
         _trayOrder=initialPuzzleTrayOrder(
-          manifest.pieces.map((piece)=>piece.id).toList(),id);
+          manifest.pieces.map((piece)=>piece.id).toList(),live?widget.challengeId!:id);
         if(!widget.practice)widget.session.registerGameplayAttempt(id);
         _loading=false;_loadProgress=1;
         _liveMode=live;_waitingLiveStart=live;
@@ -593,7 +604,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         await Future<void>.delayed(const Duration(milliseconds:900));
       }
     }catch(e){
-      if(mounted&&!_exiting)setState((){_waitingLiveStart=false;_error='$e';});
+      if(mounted&&!_exiting)setState((){_error='$e';});
     }
   }
 
