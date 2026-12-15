@@ -565,11 +565,27 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     case 40:return _consent();case 41:return PlayerWalletScreen(session:s);
     case 42:return FriendsArenaScreen(
       session:s,initialFriendCode:widget.extra['friend_code']?.toString(),
-      onPlay:(challengeId,levelId,mode)=>_navigate(6,{
-        'level':levelId,'challenge':challengeId,'challenge_mode':mode}),
+      onPlay:(challengeId,levelId,mode)=>unawaited(_openArenaAttempt(challengeId,levelId,mode)),
       onSelectStage:(level)=>showFriendChallengePicker(context,s,level));
     default:return PQEmpty(text:_title());
   }}
+  bool _openingArenaAttempt=false;
+  Future<void> _openArenaAttempt(String challengeId,String levelId,String mode)async{
+    if(_openingArenaAttempt||s.activeGameplayChallenge!=null||s.offline||s.reauthenticationRequired)return;
+    _openingArenaAttempt=true;
+    final bearer=s.api.token;
+    try{
+      final match=await s.api.get('social/challenges/$challengeId');
+      if(!mounted||s.api.token!=bearer||s.activeGameplayChallenge!=null||match['state']!='accepted'||match['mode']!=mode||match['level_id']!=levelId)return;
+      if(s.level(levelId)==null)await s.refreshCatalog();
+      if(!mounted||s.api.token!=bearer||s.activeGameplayChallenge!=null||s.level(levelId)==null||!s.foreground)return;
+      await _navigate(6,{'level':levelId,'challenge':challengeId,'challenge_mode':mode,
+        if(mode=='live'&&match['phase']=='active'&&match['start_confirmed']==true)'setup_remaining_ms':45000
+        else if(mode=='live'&&number(match['setup_deadline_ms'])>0&&number(match['server_time_ms'])>0)
+          'setup_remaining_ms':number(match['setup_deadline_ms'])-number(match['server_time_ms'])});
+    }catch(e){if(mounted&&s.api.token==bearer)_notice(_errorText(e));}
+    finally{_openingArenaAttempt=false;}
+  }
   Widget _scroll(Widget child)=>SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,8,16,24),child:child);
   Widget _stack(List<Widget> children)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children);
   Widget _splash() => LayoutBuilder(builder: (context, bounds) {

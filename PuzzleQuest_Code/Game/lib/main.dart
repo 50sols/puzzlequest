@@ -87,9 +87,23 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
   bool _arenaPolling=false;
   String? _openingLiveId;
   int _arenaPlayerId=0,_seenArenaPushEpoch=0;
+  String? _arenaBearer;
+  BuildContext? _invitationContext;
+  void _invalidateArenaIdentity(){
+    final session=widget.session;
+    final uid=number(session.player['id']);
+    if(_arenaBearer==session.api.token&&_arenaPlayerId==uid&&!session.reauthenticationRequired)return;
+    _arenaBearer=session.api.token;_arenaPlayerId=uid;
+    _handledChallengeRequests.clear();_openedLiveChallenges.clear();
+    final dialog=_invitationContext;
+    if(dialog!=null){WidgetsBinding.instance.addPostFrameCallback((_){
+      if(dialog.mounted&&(ModalRoute.of(dialog)?.isCurrent??false))Navigator.pop(dialog);
+    });}
+  }
   final Set<String> _openedLiveChallenges={};
 
   void _onArenaPush(){
+    _invalidateArenaIdentity();
     final epoch=widget.session.arenaNotificationEpoch;
     if(epoch==_seenArenaPushEpoch)return;
     _seenArenaPushEpoch=epoch;
@@ -139,16 +153,13 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     final session=widget.session;
     if(_arenaPolling||_showingChallengeRequest||_updateRequired||
        !session.ready||!_startupComplete||!session.authenticated||
-       session.guest||session.offline||!mounted||!_inForeground||
+       session.guest||session.offline||session.reauthenticationRequired||!mounted||!_inForeground||
        session.activeGameplayChallenge!=null||_navigator.currentContext==null)return;
     _arenaPolling=true;
     try{
       final bearer=session.api.token;
       final uid=number(session.player['id']);
-      if(uid!=_arenaPlayerId){
-        _arenaPlayerId=uid;
-        _handledChallengeRequests.clear();_openedLiveChallenges.clear();
-      }
+      _invalidateArenaIdentity();
       final result=await session.api.get('social/live',background:!priority);
       if(!mounted||!_inForeground||session.api.token!=bearer||uid!=number(session.player['id']))return;
       final feed=arr(result['challenges']).map(obj).toList();
@@ -170,6 +181,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
       final choice=await showDialog<bool>(
         context:_navigator.currentContext!,barrierDismissible:false,
         builder:(ctx){
+          _invitationContext=ctx;
           final deadline=number(invite['setup_deadline_ms']);
           final server=number(invite['server_time_ms']);
           if(invite['mode']=='live'&&deadline>0&&server>0&&expiryTimer==null){
@@ -194,9 +206,9 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
               child:Text(session.tr('قبول','Accept'))),
           ],
         );});
-      expiryTimer?.cancel();
+      expiryTimer?.cancel();_invitationContext=null;
       if(choice==null){_handledChallengeRequests.remove(id);return;}
-      if(mounted&&session.api.token==bearer&&uid==number(session.player['id'])){
+      if(mounted&&_inForeground&&!session.reauthenticationRequired&&session.api.token==bearer&&uid==number(session.player['id'])){
         try{
           final accepted=await session.api.post('social/challenges/$id/${choice?'accept':'decline'}');
           if(!mounted||session.api.token!=bearer)return;
@@ -212,7 +224,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
       }
     }catch(_){
       // No fabricated invitations while offline or on an older backend.
-    }finally{_showingChallengeRequest=false;_arenaPolling=false;}
+    }finally{_invitationContext=null;_showingChallengeRequest=false;_arenaPolling=false;}
   }
 
   Widget _updateOverlay(PuzzleSession session){
