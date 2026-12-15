@@ -208,7 +208,7 @@ final class FriendsArena {
             Json::fail('challenge_not_started',409);
         DB::table('friend_challenge_runs')->where('id',$run->id)
             ->update(['last_seen_at'=>now(),'updated_at'=>now()]);
-        return ['state'=>'accepted','alive'=>true];
+        return $this->detail($u,$id)+['alive'=>true];
     }
     public function forfeit(object $u,string $id): array {
         $uid=$this->requirePlayer($u);
@@ -403,7 +403,7 @@ final class FriendsArena {
             'opponent_id'=>$row->opponent_id,'winner_id'=>$row->winner_id,
             'expires_at'=>$row->expires_at,'accepted_at'=>$row->accepted_at,
             'setup_deadline_ms'=>$row->mode==='live'?(int)\Carbon\CarbonImmutable::parse($row->created_at)->addMinute()->getTimestampMs():null,
-            'participants'=>$players,
+            'participants'=>$players,'snapshot_version'=>1,
             'start_at_ms'=>$row->start_at_ms===null?null:(int)$row->start_at_ms,
             'start_confirmed'=>(bool)$row->start_confirmed,'server_time_ms'=>self::nowMs()];
     }
@@ -431,6 +431,7 @@ final class FriendsArena {
         $this->enabled();$uid=$this->requirePlayer($u);
         DB::transaction(function()use($uid,$id,$action){
             $row=$this->challenge($uid,$id,true);
+            if($action==='accept'&&$row->state==='accepted'&&(int)$row->opponent_id===$uid)return;
             if($row->state!=='pending')Json::fail('challenge_not_pending',409);
             if($action==='accept'){
                 if((int)$row->opponent_id!==$uid)Json::fail('opponent_only',403);
