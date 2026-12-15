@@ -293,12 +293,20 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     finally{_recovering=false;}
   }
   bool isStale(String key) => _staleResponses.contains(key);
+  Future<void>? _connectionProbe;
   void reportTransportError(Object error){
-    if(error is ApiException && error.status==0){
-      offline=true;
-      _useBundledLevels();
-      notifyListeners();
-    }
+    if(error is! ApiException||!const {0,502,503,504}.contains(error.status)||!authenticated||offline)return;
+    if(_connectionProbe!=null)return;
+    final bearer=api.token;
+    _connectionProbe=()async{
+      try{await api.get('me');}
+      on ApiException catch(e){
+        if(api.token!=bearer)return;
+        if(const {0,502,503,504}.contains(e.status)){offline=true;_useBundledLevels();}
+        else if(e.status==401||e.status==403){reauthenticationRequired=true;notifyListeners();}
+      }catch(_){}
+      finally{_connectionProbe=null;}
+    }();
   }
 
 
@@ -316,6 +324,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   /// Keep the signed-in user on the home screen during network outages.
   /// Bundled levels are independent practice content; no offline minting.
   void _useBundledLevels() {
+    if(_catalogProjectionDirty)return;
     _catalogProjectionDirty=true;
     // Keep the last authorized remote catalog; the gameplay store enforces
     // cache-only access offline. Never lose published worlds after an outage.
@@ -543,9 +552,13 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   });
   Future<void> refreshPlayer() async {
     if (!authenticated) return;
-    player = await api.get('me');
-    await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
-    await _flushPendingAvatar();notifyListeners();
+    final bearer=api.token;
+    final next=await api.get('me');
+    if(api.token!=bearer)return;
+    final changed=jsonEncode(player)!=jsonEncode(next);
+    player=next;
+    if(changed){await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));}
+    await _flushPendingAvatar();if(changed)notifyListeners();
   }
   void _readCatalog(Map<String,dynamic> envelope) {
     final inner = obj(envelope['catalog']);
@@ -580,7 +593,9 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     // unlock and explicitly start one offline-world download through SSV.
     // Bundled assets remain accessible for normal local practice.
     _warmPublishedArtwork(catalogData);
-    unawaited(_warmShopArtwork());
+    if(_shopWarmAt==null||DateTime.now().difference(_shopWarmAt!)>=const Duration(minutes:5)){
+      _shopWarmAt=DateTime.now();unawaited(_warmShopArtwork());
+    }
     final prefs = await SharedPreferences.getInstance();
     if(api.token==bearer){
       final encoded=jsonEncode(result);
@@ -607,6 +622,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       }finally{_artPrefetchJob=null;}
     }();
   }
+  DateTime? _shopWarmAt;
   Future<void> _warmShopArtwork()async{
     if(!authenticated || offline)return;
     try{
@@ -630,24 +646,23 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     // A previous network outage must not prevent the next real GET.
     // In particular, missions and daily rewards need to recover after reconnect.
     try {
+      final bearer=api.token;
       final data=await api.get(endpoint);
-      if(safeCache.contains(key)){
+      if(api.token!=bearer)throw const ApiException(401,'Session changed');
+      final changed=jsonEncode(_cache[key])!=jsonEncode(data);
+      if(safeCache.contains(key)&&changed){
         _cache[key]=data;
         await _secure.write(key:'puzzlequest.cache.$key',value:jsonEncode(data));
       }
-      _staleResponses.remove(key);
-      offline=false;
-      notifyListeners();
+      final wasStale=_staleResponses.remove(key);
+      if(changed||wasStale)notifyListeners();
       return data;
     }on ApiException catch(e){
-      if(e.status==0){
-        offline=true;
-        _useBundledLevels();
-      }
+      reportTransportError(e);
       // Never reuse private cached data after authentication or authorization
       // failures. Restrict stale fallback to transport / temporary server faults.
       final temporarilyUnavailable = e.status==0 ||
-          const {500,502,503,504}.contains(e.status);
+          const {429,500,502,503,504}.contains(e.status);
       if(safeCache.contains(key) && temporarilyUnavailable &&
           _cache.containsKey(key)){
         _staleResponses.add(key);
