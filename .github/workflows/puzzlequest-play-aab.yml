@@ -250,6 +250,10 @@ jobs:
           LIVE_ADS: ${{ env.PLAY_LIVE_ADS }}
         run: |
           set -euo pipefail
+          if [[ ! "$META_APP_ID" =~ ^[0-9]{5,32}$ ]] || [[ ! "$META_CLIENT_TOKEN" =~ ^[A-Za-z0-9]{8,256}$ ]]; then
+            echo "::error::Missing or invalid Meta Android app configuration; check play-production secrets"
+            exit 1
+          fi
           echo "playStoreRelease=true" >> android/gradle.properties
           flutter build appbundle --release --no-pub \
             --build-name="$PLAY_VERSION_NAME" --build-number="$PLAY_VERSION_CODE" \

@@ -271,20 +271,30 @@ class MainActivity : FlutterActivity() {
                 }
                 Thread {
                     try {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        require(bounds.outWidth > 0 && bounds.outHeight > 0 &&
+                            bounds.outWidth.toLong() * bounds.outHeight.toLong() <= 12_000_000) {
+                            "Invalid wallpaper dimensions"
+                        }
+                        val manager = WallpaperManager.getInstance(applicationContext)
+                        check(manager.isWallpaperSupported && manager.isSetWallpaperAllowed) {
+                            "Wallpaper changes are not supported on this device"
+                        }
                         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                             ?: throw IllegalArgumentException("Invalid image")
-                        val manager = WallpaperManager.getInstance(applicationContext)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        try {
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                             val flags = when (target) {
                                 "home" -> WallpaperManager.FLAG_SYSTEM
                                 "lock" -> WallpaperManager.FLAG_LOCK
                                 else -> WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
                             }
                             manager.setBitmap(bitmap, null, true, flags)
-                        } else {
+                          } else {
                             manager.setBitmap(bitmap)
-                        }
-                        bitmap.recycle()
+                          }
+                        } finally { bitmap.recycle() }
                         runOnUiThread { result.success(true) }
                     } catch (error: Exception) {
                         runOnUiThread { result.error("WALLPAPER_FAILED", error.message, null) }

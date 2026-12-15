@@ -26,8 +26,9 @@ class PlayerWalletIcon extends StatelessWidget {
 
 /// Read-only inventory. No balance or reward can be minted on the device.
 class PlayerWalletScreen extends StatefulWidget {
-  const PlayerWalletScreen({super.key,required this.session});
+  const PlayerWalletScreen({super.key,required this.session,this.onOpenPicture});
   final PuzzleSession session;
+  final Future<void> Function(LevelSpec)? onOpenPicture;
   @override
   State<PlayerWalletScreen> createState()=>_PlayerWalletScreenState();
 }
@@ -173,6 +174,11 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
           ])),
         Text('★ ${number(progress['best_stars'])}',
           style:const TextStyle(fontSize:17,color:PQColors.gold)),
+        if(level!=null&&widget.onOpenPicture!=null&&number(progress['best_stars'])>0)
+          IconButton(key:ValueKey('wallet-wallpaper-$id'),
+            tooltip:s.tr('استخدام الصورة كخلفية','Use picture as wallpaper'),
+            icon:const Icon(Icons.wallpaper,color:PQColors.gold),
+            onPressed:()=>unawaited(widget.onOpenPicture!(level))),
       ])));
   }
   Widget _transaction(Map<String,dynamic> entry){
@@ -323,6 +329,10 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
                   number(data['best_stars']))),
               ]),
               _title(s.tr('الصور التي جمعتها','Collected pictures')),
+              if(pictures.isNotEmpty&&widget.onOpenPicture!=null)
+                Padding(padding:const EdgeInsets.only(bottom:8),child:_panel(Text(s.tr(
+                  'اضغط أيقونة الخلفية بجانب الصورة المكتسبة لمعاينتها، ثم اختر الشاشة الرئيسية أو شاشة القفل أو كليهما، أو شارك الصورة.',
+                  'Tap the wallpaper icon next to an earned picture to preview it, then choose Home, Lock screen or both, or share it.')))),
               if(pictures.isEmpty)_panel(Text(s.tr(
                 'لم تجمع صورًا حتى الآن.','No pictures collected yet.'))),
               for(final progress in pictures)_picture(progress),

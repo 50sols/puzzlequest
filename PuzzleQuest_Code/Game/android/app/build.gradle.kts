@@ -24,6 +24,9 @@ check((metaAppId.isEmpty() && metaClientToken.isEmpty()) ||
     "Provide both valid PuzzleQuest META_APP_ID and META_CLIENT_TOKEN or neither"
 }
 val metaConfigured = metaAppId.isNotEmpty() && metaClientToken.isNotEmpty()
+check(!playStoreRelease || metaConfigured) {
+    "Signed Play builds require META_APP_ID and META_CLIENT_TOKEN; refusing to silently disable Meta events"
+}
 check(!playStoreRelease || (!qaRelease && !diagnosticRelease)) {
     "Play Store signing cannot be combined with QA/diagnostic build flags"
 }
