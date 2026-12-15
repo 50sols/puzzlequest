@@ -162,6 +162,42 @@ final class AdministrationTest extends TestCase {
         $this->withSession(['admin_id'=>$owner])->post('/admin/system-update-recovery',array_replace($payload,['password'=>'incorrect']))->assertRedirect('/admin/system-update-status')->assertSessionHasErrors('recovery');
         $this->post('/admin/system-update-recovery',$payload)->assertRedirect('/admin/system-update-status')->assertSessionHasErrors('recovery');
     }
+    public function test_uncertain_migration_backup_is_owner_only_password_confirmed_and_digest_checked(): void {
+        $disk=Storage::disk('local');$id=(string)Str::uuid();$owner=$this->admin();$other=$this->admin('support');
+        $name=now()->format('Ymd-His').'-'.Str::uuid().'.pqb';$relative='backups/'.$name;
+        $disk->put('ci-plain-backup.txt','private recovery fixture');
+        $disk->makeDirectory('backups');
+        app(Backups::class)->encrypt($disk->path('ci-plain-backup.txt'),$disk->path($relative));
+        $digest=hash_file('sha256',$disk->path($relative));$archiveHash=hash('sha256','signed test archive');
+        $updates=app(Updates::class);$version=$updates->version();
+        DB::table('system_releases')->insert(['id'=>$id,'version'=>'99.0.0','state'=>'installing','archive_path'=>'release-zips/'.$id.'.zip','sha256'=>$archiveHash,'backup_path'=>$relative,'created_at'=>now(),'updated_at'=>now()]);
+        $journal=storage_path('framework/pq-update-'.$id.'.json');
+        \Illuminate\Support\Facades\Artisan::call('down',['--retry'=>60]);
+        try{
+            $fingerprint=(new \ReflectionMethod(Updates::class,'maintenanceFingerprint'))->invoke($updates);
+            $this->assertNotNull($fingerprint);
+            file_put_contents($journal,Json::encode(['protocol'=>2,'from'=>$version,'target'=>'99.0.0','archive_sha256'=>$archiveHash,'phase'=>'migrating','maintenance'=>$fingerprint,'resume_requested'=>false,'backup_path'=>$relative,'backup_sha256'=>$digest]));
+            $payload=['password'=>'Strong-owner-password-9182','confirm'=>1];
+            $route='/admin/system-update-backup/'.$id;
+            $this->withSession(['admin_id'=>$other])->post($route,$payload)->assertForbidden();
+            $this->withSession(['admin_id'=>$owner])->get('/admin/system-update-status')->assertOk()->assertSee('migrating')->assertSee($digest)->assertSee($name);
+            $this->post($route,array_replace($payload,['password'=>'incorrect']))->assertRedirect('/admin/system-update-status')->assertSessionHasErrors('recovery');
+            $this->post('/admin/system-update-backup/'.Str::uuid(),$payload)->assertRedirect('/admin/system-update-status')->assertSessionHasErrors('recovery');
+            $this->post($route,$payload)->assertOk()->assertDownload($name);
+            $lock=fopen(storage_path('framework/update-operation.lock'),'c+');
+            $this->assertTrue(flock($lock,LOCK_EX|LOCK_NB));
+            try{$this->post($route,$payload)->assertRedirect('/admin/system-update-status')->assertSessionHasErrors('recovery');}
+            finally{flock($lock,LOCK_UN);fclose($lock);}
+            file_put_contents($disk->path($relative),'changed');
+            $this->post($route,$payload)->assertRedirect('/admin/system-update-status')->assertSessionHasErrors('recovery');
+            $this->assertSame([], $updates->recoveryOptions());
+            $this->assertTrue(app()->isDownForMaintenance());
+            $this->assertSame($version,$updates->version());
+        }finally{
+            @unlink($journal);
+            \Illuminate\Support\Facades\Artisan::call('up');
+        }
+    }
     public function test_rejected_release_does_not_leave_private_stage_or_archive(): void {
         $pair=sodium_crypto_sign_keypair();
         config(['puzzlequest.release_public_key'=>base64_encode(sodium_crypto_sign_publickey($pair))]);
