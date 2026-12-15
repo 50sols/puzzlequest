@@ -24,7 +24,8 @@ class StudioArtworkStore {
         (uri.scheme != 'https' && uri.scheme != 'http') ||
         uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment ||
         !(uri.path.startsWith('/studio-media/') ||
-          uri.path.startsWith('/bundled-art/')) ||
+          uri.path.startsWith('/bundled-art/')||
+          RegExp(r'^/world-categories/[a-z0-9_-]+/image$').hasMatch(uri.path)) ||
         uri.path.split('/').any((p) => p == '.' || p == '..')) {
       return Future.value(null);
     }
@@ -63,7 +64,7 @@ class StudioArtworkStore {
     final stream = await _http.send(request).timeout(const Duration(seconds: 20));
     if (stream.statusCode != 200 ||
         (stream.contentLength ?? 0) > 20 * 1024 * 1024) return null;
-    final response = await http.Response.fromStream(stream);
+    final response = await http.Response.fromStream(stream).timeout(const Duration(seconds:20));
     final bytes = response.bodyBytes;
     if (bytes.isEmpty || bytes.length > 20 * 1024 * 1024 ||
         sha256.convert(bytes).toString() != digest) return null;
