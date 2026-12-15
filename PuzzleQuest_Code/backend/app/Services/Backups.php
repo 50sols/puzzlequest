@@ -130,6 +130,27 @@ final class Backups {
             return ['path'=>$path,'bytes'=>$row['bytes']];
         }finally{foreach(array_reverse($locks) as $lock){flock($lock,LOCK_UN);fclose($lock);}}
     }
+    /** Stream rows without PDO buffering entire MySQL/MariaDB tables in RAM. */
+    private function dumpRows(string $name,$output): void {
+        $write=static function(array $row)use($output):void{
+            $line=Json::encode($row)."\n";
+            if(fwrite($output,$line)!==strlen($line))throw new \RuntimeException('Backup dump write failed');
+        };
+        if(DB::getDriverName()!=='mysql'){
+            foreach(DB::table($name)->cursor()as$row)$write((array)$row);
+            return;
+        }
+        $pdo=DB::connection()->getPdo();$attr=\PDO::MYSQL_ATTR_USE_BUFFERED_QUERY;
+        $previous=$pdo->getAttribute($attr);$statement=null;
+        if(!$pdo->setAttribute($attr,false))throw new \RuntimeException('Cannot enable streaming database dump');
+        try{
+            $statement=$pdo->query('SELECT * FROM '.chr(96).$name.chr(96));
+            if(!$statement)throw new \RuntimeException('Cannot read backup table');
+            while(($row=$statement->fetch(\PDO::FETCH_ASSOC))!==false)$write($row);
+        }finally{
+            try{if($statement)$statement->closeCursor();}finally{$pdo->setAttribute($attr,$previous);}
+        }
+    }
     private function createLocked(?string $baseName): array {
         Storage::disk('local')->makeDirectory('backups');
         $base=$baseName===null?null:$this->baseIndex($baseName);$inherited=[];
@@ -143,7 +164,7 @@ final class Backups {
             DB::beginTransaction();$snapshot=true;
             $schema=[];foreach(Schema::getTables()as$table){$name=$table['name'];if(!preg_match('/^[A-Za-z0-9_]+$/D',$name))throw new \RuntimeException('Unsafe database identifier');
                 if(DB::getDriverName()==='mysql')$schema[$name]=((array)DB::selectOne('SHOW CREATE TABLE `'.$name.'`'))['Create Table'];else $schema[$name]=DB::table('sqlite_master')->where('type','table')->where('name',$name)->value('sql');
-                $dump=$temporary.'.'.$name.'.jsonl';$dumpFiles[]=$dump;$rows=fopen($dump,'xb');if(!$rows)throw new \RuntimeException('Backup dump unavailable');chmod($dump,0600);try{foreach(DB::table($name)->cursor()as$row){$line=Json::encode((array)$row)."\n";if(fwrite($rows,$line)!==strlen($line))throw new \RuntimeException('Backup dump write failed');}}finally{fclose($rows);}if(!$zip->addFile($dump,'database/'.$name.'.jsonl'))throw new \RuntimeException('Cannot archive database dump');
+                $dump=$temporary.'.'.$name.'.jsonl';$dumpFiles[]=$dump;$rows=fopen($dump,'xb');if(!$rows)throw new \RuntimeException('Backup dump unavailable');chmod($dump,0600);try{$this->dumpRows($name,$rows);}finally{fclose($rows);}if(!$zip->addFile($dump,'database/'.$name.'.jsonl'))throw new \RuntimeException('Cannot archive database dump');
             }
             DB::commit();$snapshot=false;
             if(!$zip->addFromString('database/schema.json',Json::encode(['driver'=>DB::getDriverName(),'tables'=>$schema])))throw new \RuntimeException('Cannot archive database schema');
@@ -191,11 +212,15 @@ final class Backups {
             if(!$zip->addFromString('backup.json',Json::encode($meta)))throw new \RuntimeException('Cannot archive backup metadata');
         }catch(\Throwable $e){if($snapshot&&DB::transactionLevel()>0)DB::rollBack();try{$zip->close();}finally{foreach($dumpFiles as $dump)@unlink($dump);@unlink($temporary);}throw $e;}
         try{if(!$zip->close())throw new \RuntimeException('Backup archive close failed');}catch(\Throwable $e){@unlink($temporary);throw $e;}finally{foreach($dumpFiles as $dump)@unlink($dump);}
-        $relative='backups/'.$id.($inherited?'-delta':'').'.pqb';$target=Storage::disk('local')->path($relative);$partial=$target.'.part';try{$this->encrypt($temporary,$partial);chmod($partial,0600);
-            // Verify every encrypted frame and final tag against the original ZIP
-            // before publishing a recovery reference; no second plaintext file.
-            if(!hash_equals(hash_file('sha256',$temporary),$this->authenticatedDigest($partial)))throw new \RuntimeException('Backup verification failed');
-             $digest=hash_file('sha256',$partial);if(!is_string($digest))throw new \RuntimeException('Cannot hash backup');
+        $relative='backups/'.$id.($inherited?'-delta':'').'.pqb';$target=Storage::disk('local')->path($relative);$partial=$target.'.part';try{$size=filesize($temporary);$free=@disk_free_space(dirname($target));
+            // Physical filesystem capacity is a lower-bound check, not a cPanel quota guarantee.
+            if(!is_int($size)||$size<=0||($free!==false&&$free<$size+max(4194304,ceil($size/1048576)*64)))throw new \RuntimeException('Insufficient space to safely encrypt backup');
+            $plainDigest=$this->encrypt($temporary,$partial);chmod($partial,0600);
+            // Verify all frames and final tag, collecting both digests on the
+            // same streaming pass instead of rereading the complete archive.
+            $verified=$this->verifiedDigests($partial);
+            if(!hash_equals($plainDigest,$verified['plain_sha256']))throw new \RuntimeException('Backup verification failed');
+            $digest=$verified['sha256'];
             if($inherited){
                 $child=basename($relative);$parent=$base['name'];$dependency=Json::encode(['parent'=>$parent,'mac'=>$this->dependencyMac($child,$parent)]);
                 $sidecar=$target.'.dependency';$handle=fopen($sidecar,'xb');if(!$handle)throw new \RuntimeException('Cannot record backup dependency');
@@ -251,24 +276,25 @@ final class Backups {
             if(!$zip->setCompressionName($name,\ZipArchive::CM_STORE))throw new \RuntimeException('Cannot set backup compression');
         }
     }
-    public function encrypt(string $input,string $output): void {
+    public function encrypt(string $input,string $output): string {
         $in=fopen($input,'rb');if(!$in)throw new \RuntimeException('Backup input unavailable');$out=fopen($output,'xb');if(!$out){fclose($in);throw new \RuntimeException('Backup output unavailable');}
-        try{[$state,$header]=sodium_crypto_secretstream_xchacha20poly1305_init_push(hash('sha256',config('app.key'),true));$prefix='PQB1'.$header;if(fwrite($out,$prefix)!==strlen($prefix))throw new \RuntimeException('Backup header write failed');while(true){$chunk=fread($in,1048576);if($chunk===false)throw new \RuntimeException('Backup read failed');$last=feof($in);$cipher=sodium_crypto_secretstream_xchacha20poly1305_push($state,$chunk,'',$last?SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL:0);$frame=pack('N',strlen($cipher)).$cipher;if(fwrite($out,$frame)!==strlen($frame))throw new \RuntimeException('Backup frame write failed');if($last)break;}}
+        try{$plainHash=hash_init('sha256');[$state,$header]=sodium_crypto_secretstream_xchacha20poly1305_init_push(hash('sha256',config('app.key'),true));$prefix='PQB1'.$header;if(fwrite($out,$prefix)!==strlen($prefix))throw new \RuntimeException('Backup header write failed');while(true){$chunk=fread($in,1048576);if($chunk===false)throw new \RuntimeException('Backup read failed');$last=feof($in);hash_update($plainHash,$chunk);$cipher=sodium_crypto_secretstream_xchacha20poly1305_push($state,$chunk,'',$last?SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL:0);$frame=pack('N',strlen($cipher)).$cipher;if(fwrite($out,$frame)!==strlen($frame))throw new \RuntimeException('Backup frame write failed');if($last)break;}if(!fflush($out))throw new \RuntimeException('Backup flush failed');if(function_exists('fsync')&&!fsync($out))throw new \RuntimeException('Backup sync failed');return hash_final($plainHash);}
         finally{fclose($in);fclose($out);}
     }
-    public function authenticatedDigest(string $input): string {
-        $hash=hash_init('sha256');
-        $this->readAuthenticated($input,static function(string $plain)use($hash):void{hash_update($hash,$plain);});
-        return hash_final($hash);
+    public function authenticatedDigest(string $input): string {return $this->verifiedDigests($input)['plain_sha256'];}
+    public function verifiedDigests(string $input): array {
+        $plainHash=hash_init('sha256');$cipherHash=hash_init('sha256');
+        $this->readAuthenticated($input,static function(string $plain)use($plainHash):void{hash_update($plainHash,$plain);},$cipherHash);
+        return ['plain_sha256'=>hash_final($plainHash),'sha256'=>hash_final($cipherHash)];
     }
     public function decrypt(string $input,string $output): void {
         $out=fopen($output,'xb');if(!$out)throw new \RuntimeException('Backup output unavailable');$ok=false;
         try{chmod($output,0600);$this->readAuthenticated($input,static function(string $plain)use($out):void{if(fwrite($out,$plain)!==strlen($plain))throw new \RuntimeException('Backup plaintext write failed');});$ok=true;}
         finally{fclose($out);if(!$ok&&is_file($output))unlink($output);}
     }
-    private function readAuthenticated(string $input,callable $consume): void {
+    private function readAuthenticated(string $input,callable $consume,?\HashContext $cipherHash=null): void {
         $in=fopen($input,'rb');if(!$in)throw new \RuntimeException('Backup input unavailable');$ok=false;
-        try{if(fread($in,4)!=='PQB1')throw new \RuntimeException('Invalid backup format');$header=fread($in,SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES);$state=sodium_crypto_secretstream_xchacha20poly1305_init_pull($header,hash('sha256',config('app.key'),true));while(!feof($in)){$length=fread($in,4);if(strlen($length)!==4)throw new \RuntimeException('Truncated backup');$n=unpack('N',$length)[1];if($n<17||$n>1048593)throw new \RuntimeException('Invalid backup frame');$cipher='';while(strlen($cipher)<$n){$part=fread($in,$n-strlen($cipher));if($part===''||$part===false)throw new \RuntimeException('Truncated backup');$cipher.=$part;}$result=sodium_crypto_secretstream_xchacha20poly1305_pull($state,$cipher);if($result===false)throw new \RuntimeException('Backup authentication failed');[$plain,$tag]=$result;$consume($plain);if($tag===SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL){if(fread($in,1)!=='')throw new \RuntimeException('Unexpected backup trailer');$ok=true;break;}}if(!$ok)throw new \RuntimeException('Incomplete backup');}
+        try{if(fread($in,4)!=='PQB1')throw new \RuntimeException('Invalid backup format');$header=fread($in,SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES);if($cipherHash!==null)hash_update($cipherHash,'PQB1'.$header);$state=sodium_crypto_secretstream_xchacha20poly1305_init_pull($header,hash('sha256',config('app.key'),true));while(!feof($in)){$length=fread($in,4);if(strlen($length)!==4)throw new \RuntimeException('Truncated backup');$n=unpack('N',$length)[1];if($n<17||$n>1048593)throw new \RuntimeException('Invalid backup frame');$cipher='';while(strlen($cipher)<$n){$part=fread($in,$n-strlen($cipher));if($part===''||$part===false)throw new \RuntimeException('Truncated backup');$cipher.=$part;}if($cipherHash!==null){hash_update($cipherHash,$length);hash_update($cipherHash,$cipher);}$result=sodium_crypto_secretstream_xchacha20poly1305_pull($state,$cipher);if($result===false)throw new \RuntimeException('Backup authentication failed');[$plain,$tag]=$result;$consume($plain);if($tag===SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL){if(fread($in,1)!=='')throw new \RuntimeException('Unexpected backup trailer');$ok=true;break;}}if(!$ok)throw new \RuntimeException('Incomplete backup');}
         finally{fclose($in);}
     }
 }
