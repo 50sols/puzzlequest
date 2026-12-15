@@ -9,7 +9,7 @@ final class AdminController extends Controller {
     public const MODULES=[1=>'نظرة عامة',2=>'العوالم والمراحل',3=>'نشر أصول المراحل',4=>'المتجر والاقتصاد',5=>'المكافآت اليومية',6=>'اللاعبون والتقدم',7=>'مباني القرية',8=>'المهام والمجموعات',9=>'الإعلانات والتحقق',10=>'الخصوصية والدعم',11=>'تحديثات النظام والنسخ',12=>'الإشعارات والجدولة',13=>'إعدادات النظام',14=>'ساحة تحدي الأصدقاء'];
     public function __construct(private Settings $settings){}
     public function login(){return view('admin.login');}
-    public function authenticate(Request $r){$d=$r->validate(['email'=>'required|email:rfc','password'=>'required|string|max:256']);$a=DB::table('admins')->where('email',strtolower($d['email']))->where('active',true)->first();if(!$a||!Hash::check($d['password'],$a->password))return back()->withErrors(['login'=>'بيانات الدخول غير صحيحة'])->onlyInput('email');$r->session()->regenerate();$r->session()->put(['admin_id'=>$a->id,'admin_reauth_at'=>time()]);$this->settings->audit($a->id,'admin.login');return redirect('/admin');}
+    public function authenticate(Request $r){$d=$r->validate(['email'=>'required|email:rfc','password'=>'required|string|max:256']);$a=DB::table('admins')->where('email',strtolower($d['email']))->where('active',true)->first();if(!$a||!Hash::check($d['password'],$a->password)||(app()->isDownForMaintenance()&&$a->role!=='owner'))return back()->withErrors(['login'=>'بيانات الدخول غير صحيحة'])->onlyInput('email');$r->session()->regenerate();$r->session()->put(['admin_id'=>$a->id,'admin_reauth_at'=>time()]);$this->settings->audit($a->id,'admin.login');return redirect(app()->isDownForMaintenance()?'/admin/system-update-status':'/admin');}
     public function logout(Request $r){$r->session()->invalidate();$r->session()->regenerateToken();return redirect('/admin/login');}
     public function reauth(Request $r){$r->validate(['password'=>'required|string|max:256']);if(!Hash::check($r->input('password'),$r->attributes->get('admin')->password))return back()->withErrors(['reauth'=>'كلمة المرور غير صحيحة']);$r->session()->put('admin_reauth_at',time());return back()->with('success','تم تأكيد هويتك لمدة عشر دقائق.');}
     private function allow(Request $r,int $module,bool $write=false): void {abort_unless(isset(self::MODULES[$module]),404);$role=$r->attributes->get('admin')->role;if($role==='owner')return;$allowed=match($role){'content'=>[1,2,3,8,12],'support'=>[1,6,10],'analyst'=>[1,4,5,7,8,9],default=>[]};abort_unless(in_array($module,$allowed,true),403);if($write)abort_unless(($role==='content'&&in_array($module,[2,3,8,12],true))||($role==='support'&&$module===10),403);}
@@ -240,7 +240,18 @@ final class AdminController extends Controller {
             default:throw new \RuntimeException('Unknown settings group');
         }
     }
-    public function updateStatus(Request $r){$this->allow($r,11);$updates=app(Updates::class);$records=DB::table('system_releases')->orderByDesc('created_at')->limit(10)->get(['id','version','state','backup_path','updated_at']);return response()->view('admin.update-status',['records'=>$records,'version'=>$updates->version(),'busy'=>$updates->operationBusy(),'scheduler'=>Updates::schedulerReady(),'maintenance'=>app()->isDownForMaintenance()])->header('Cache-Control','private, no-store');}
+    public function updateStatus(Request $r){$this->allow($r,11);$updates=app(Updates::class);$records=DB::table('system_releases')->orderByDesc('created_at')->limit(10)->get(['id','version','state','backup_path','updated_at','error']);return response()->view('admin.update-status',['records'=>$records,'version'=>$updates->version(),'busy'=>$updates->operationBusy(),'scheduler'=>Updates::schedulerReady(),'maintenance'=>app()->isDownForMaintenance(),'recovery_options'=>$updates->recoveryOptions()])->header('Cache-Control','private, no-store');}
+    public function recoverUpdate(Request $r){
+        $this->allow($r,11,true);$admin=$r->attributes->get('admin');
+        $d=$r->validate(['id'=>'required|uuid','action'=>'required|in:cancel_pre_apply,finish','password'=>'required|string|max:256','confirm'=>'required|accepted']);
+        if(!Hash::check($d['password'],$admin->password))return redirect('/admin/system-update-status')->withErrors(['recovery'=>'كلمة المرور غير صحيحة']);
+        try{
+            $this->settings->audit($admin->id,'update.recovery_requested',$d['id'],['action'=>$d['action']]);
+            $result=app(Updates::class)->recoverInterrupted($d['id'],$d['action']);
+            $this->settings->audit($admin->id,'update.recovery_completed',$d['id'],$result);
+            return redirect('/admin/system-update-status')->with('success','تم إنهاء مرحلة الاسترجاع بأمان.');
+        }catch(\Throwable $e){return redirect('/admin/system-update-status')->withErrors(['recovery'=>'لم يتم إنهاء الاسترجاع؛ راجع الحالة. لا تعِد تطبيق التحديث.']);}
+    }
     public function downloadBackup(Request $r,string $name){abort_unless($r->attributes->get('admin')->role==='owner',403);abort_unless(preg_match('/^[A-Za-z0-9-]+\.pqb$/D',$name)&&Storage::disk('local')->exists('backups/'.$name),404);return Storage::disk('local')->download('backups/'.$name);}
     public function supportImage(Request $r,string $id){$this->allow($r,10);$t=DB::table('support_tickets')->where('id',$id)->first();abort_unless($t&&$t->image_path&&Storage::disk('local')->exists($t->image_path),404);return response()->file(Storage::disk('local')->path($t->image_path),['Cache-Control'=>'no-store']);}
 }
