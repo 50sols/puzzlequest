@@ -153,14 +153,18 @@ final class FriendsArena {
             DB::table('friend_blocks')->insertOrIgnore(['blocker_id'=>$uid,
                 'blocked_id'=>$other,'created_at'=>now()]);
             $this->remove($this->user($uid),$other);
-            DB::table('friend_challenges')->where(function($q)use($uid,$other){
+            $matches=DB::table('friend_challenges')->where(function($q)use($uid,$other){
                 $q->where(function($same)use($uid,$other){
                     $same->where('creator_id',$uid)->where('opponent_id',$other);
                 })->orWhere(function($reverse)use($uid,$other){
                     $reverse->where('creator_id',$other)->where('opponent_id',$uid);
                 });
-            })->whereIn('state',['pending','accepted'])->update([
-                'state'=>'cancelled','updated_at'=>now()]);
+            })->whereIn('state',['pending','accepted'])->orderBy('id')->lockForUpdate()->get(['id']);
+            foreach($matches as $match){
+                DB::table('friend_challenges')->where('id',$match->id)->update([
+                    'state'=>'cancelled','winner_id'=>null,'finish_reason'=>'blocked','finished_at'=>now(),'updated_at'=>now()]);
+                $this->closeTerminalRuns($match->id);
+            }
         },3);
         return ['blocked'=>true];
     }
@@ -191,6 +195,7 @@ final class FriendsArena {
                 'winner_id'=>$winner,'state'=>'completed','finish_reason'=>$reason,
                 'finished_at'=>now(),'updated_at'=>now()]);
         if($changed){
+            $this->closeTerminalRuns($row->id);
             foreach([(int)$row->creator_id,(int)$row->opponent_id] as $recipient)
                 $this->alert($recipient,'challenge-forfeit:'.$row->id,
                     'انتهى التحدي بانسحاب أحد اللاعبين.',
@@ -226,6 +231,7 @@ final class FriendsArena {
             if(!$row->start_confirmed||(int)$row->start_at_ms>self::nowMs()){
                 DB::table('friend_challenges')->where('id',$id)->update([
                     'state'=>'cancelled','finish_reason'=>'left_lobby','finished_at'=>now(),'updated_at'=>now()]);
+                $this->closeTerminalRuns($id);
                 return;
             }
             if(!$run?->attempt_id)Json::fail('challenge_not_started',409);
@@ -274,6 +280,29 @@ final class FriendsArena {
         },3);
         return $this->detail($u,$id);
     }
+    /** Caller holds the challenge row lock. Never delete attempts, journals,
+     * completed results, or change the wallet. Freeze only unfinished runs. */
+    private function closeTerminalRuns(string $id): void {
+        $runs=DB::table('friend_challenge_runs')->where('challenge_id',$id)->lockForUpdate()->get();
+        $ids=$runs->pluck('attempt_id')->filter()->values();
+        if($ids->isNotEmpty()){
+            $attempts=DB::table('attempts')->whereIn('id',$ids)
+                ->whereIn('state',['playing','paused','ad_playing'])->orderBy('id')->lockForUpdate()->get();
+            foreach($attempts as $a){
+                $elapsed=min(Game::standardTimeLimit((int)(Json::read($a->snapshot)['piece_count']??16))*1000,
+                    app(Game::class)->elapsed($a));
+                DB::table('attempts')->where('id',$a->id)->update([
+                    'state'=>'cancelled','active_since'=>null,'elapsed_ms'=>$elapsed,
+                    'rank_verified'=>false,'updated_at'=>now()]);
+            }
+        }
+        DB::table('friend_challenge_runs')->where('challenge_id',$id)->whereIn('state',['waiting','playing'])
+            ->update(['state'=>'cancelled','finished_at'=>now(),'updated_at'=>now()]);
+        DB::table('friend_challenge_runs')->where('challenge_id',$id)
+            ->where(fn($q)=>$q->where('voice_joined',true)->orWhere('voice_muted',false))
+            ->update(['voice_joined'=>false,'voice_muted'=>true,'updated_at'=>now()]);
+        DB::table('friend_challenge_voice_signals')->where('challenge_id',$id)->delete();
+    }
     /** Bounded scheduler cleanup; access-time validation remains authoritative. */
     public function expireLiveLobbies(): int {
         $count=0;
@@ -284,8 +313,10 @@ final class FriendsArena {
             $count+=DB::transaction(function()use($id){
                 $row=DB::table('friend_challenges')->where('id',$id)->lockForUpdate()->first();
                 if(!$row||$row->mode!=='live'||$row->start_confirmed||!in_array($row->state,['pending','accepted'],true)||now()->lt($row->expires_at))return 0;
-                return DB::table('friend_challenges')->where('id',$id)->update([
+                $changed=DB::table('friend_challenges')->where('id',$id)->update([
                     'state'=>'expired','winner_id'=>null,'finish_reason'=>'setup_timeout','finished_at'=>now(),'updated_at'=>now()]);
+                if($changed)$this->closeTerminalRuns($id);
+                return $changed;
             },3);
         }
         return $count;
@@ -303,10 +334,21 @@ final class FriendsArena {
             })->orderBy('expires_at')->limit(250)->get(['id','creator_id']);
         foreach($rows as $row)$this->challenge((int)$row->creator_id,$row->id);
         $terminal=DB::table('friend_challenges')->whereIn('state',['completed','expired','cancelled','declined'])
-            ->whereExists(fn($sub)=>$sub->selectRaw('1')->from('friend_challenge_voice_signals')
-                ->whereColumn('friend_challenge_voice_signals.challenge_id','friend_challenges.id'))
-            ->limit(250)->pluck('id');
-        if($terminal->isNotEmpty())DB::table('friend_challenge_voice_signals')->whereIn('challenge_id',$terminal)->delete();
+            ->where(function($q){
+                $q->whereExists(fn($sub)=>$sub->selectRaw('1')->from('friend_challenge_voice_signals')
+                    ->whereColumn('friend_challenge_voice_signals.challenge_id','friend_challenges.id'))
+                  ->orWhereExists(fn($sub)=>$sub->selectRaw('1')->from('friend_challenge_runs')
+                    ->whereColumn('friend_challenge_runs.challenge_id','friend_challenges.id')
+                    ->where(fn($r)=>$r->whereIn('state',['waiting','playing'])->orWhere('voice_joined',true)->orWhere('voice_muted',false)))
+                  ->orWhereExists(fn($sub)=>$sub->selectRaw('1')->from('friend_challenge_runs')
+                    ->join('attempts','attempts.id','=','friend_challenge_runs.attempt_id')
+                    ->whereColumn('friend_challenge_runs.challenge_id','friend_challenges.id')
+                    ->whereIn('attempts.state',['playing','paused','ad_playing']));
+            })->limit(250)->pluck('id');
+        foreach($terminal as $id)DB::transaction(function()use($id){
+            $row=DB::table('friend_challenges')->where('id',$id)->lockForUpdate()->first();
+            if($row&&in_array($row->state,['completed','expired','cancelled','declined'],true))$this->closeTerminalRuns($id);
+        },3);
     }
     /** Same best-per-stage score as the weekly leaderboard, but restricted
      * to server-verified online normal attempts started and finished inside
@@ -371,6 +413,7 @@ final class FriendsArena {
                 ->update(['state'=>$state,'winner_id'=>$winner,
                     'finish_reason'=>$row->mode==='live'&&!$row->start_confirmed?'setup_timeout':$row->finish_reason,
                     'finished_at'=>now(),'updated_at'=>now()]);
+            $this->closeTerminalRuns($id);
             $row->state=$state;
             $row->winner_id=$winner;
             if($row->mode==='live'&&!$row->start_confirmed)$row->finish_reason='setup_timeout';
@@ -490,7 +533,8 @@ final class FriendsArena {
                 if($action==='decline'&&(int)$row->opponent_id!==$uid)Json::fail('opponent_only',403);
                 if($action==='cancel'&&(int)$row->creator_id!==$uid)Json::fail('creator_only',403);
                 DB::table('friend_challenges')->where('id',$id)->update([
-                    'state'=>$action==='decline'?'declined':'cancelled','updated_at'=>now()]);
+                    'state'=>$action==='decline'?'declined':'cancelled','winner_id'=>null,'finished_at'=>now(),'updated_at'=>now()]);
+                $this->closeTerminalRuns($id);
             }
         },3);
         return $this->detail($u,$id);
@@ -605,6 +649,7 @@ final class FriendsArena {
                 DB::table('friend_challenges')->where('id',$challenge->id)->update([
                     'winner_id'=>$winner,'state'=>'completed','finish_reason'=>'score',
                     'finished_at'=>now(),'updated_at'=>now()]);
+                $this->closeTerminalRuns($challenge->id);
                 foreach([$challenge->creator_id,$challenge->opponent_id] as $recipient)
                     $this->alert((int)$recipient,'challenge-finished:'.$challenge->id,
                         'انتهى تحدي الأصدقاء. شاهد النتيجة.','Your friends challenge has finished. View results.',

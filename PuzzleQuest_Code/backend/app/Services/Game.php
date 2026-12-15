@@ -22,6 +22,7 @@ final class Game {
     public function finishWithSkipAds(int $uid,string $id): void {
         $a=$this->owned($uid,$id);
         if($a->state==='completed')return;
+        if(DB::table('friend_challenge_runs')->where('attempt_id',$id)->exists())Json::fail('challenge_ads_disabled',409);
         if($a->offline||!in_array($a->state,['playing','paused','ad_playing'],true))
             Json::fail('attempt_not_eligible',409);
         $v=Json::read($a->snapshot);

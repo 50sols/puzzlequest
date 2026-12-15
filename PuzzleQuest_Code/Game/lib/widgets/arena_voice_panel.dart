@@ -110,8 +110,9 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       if(!_stillCurrent(epoch,bearer)||!s.foreground){
         // Join may have committed while the app was leaving or backgrounded.
         // Clear that consent only with the original authenticated account.
+        await _leave(inform:false);
         if(s.api.token==bearer){try{await s.api.post(_endpoint,{'action':'leave'});}catch(_){}}
-        await _leave();return;
+        return;
       }
       _joined=true;_muted=true;
       _timer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(_poll()));
@@ -124,10 +125,10 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
             ?(message.contains('permission')||message.contains('notallowed')||message.contains('denied')?'permission':'microphone')
             :error is ApiException&&(error.status==401||error.status==403||error.status==409)?'closed':'signaling';
       }
+      await _leave(inform:false);
       if(joinRequested&&s.api.token==bearer){
         try{await s.api.post(_endpoint,{'action':'leave'});}catch(_){}
       }
-      await _leave();
     }finally{
       if(mounted)setState(()=>_busy=false);
     }
@@ -277,8 +278,8 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       for(final t in _local?.getAudioTracks()??<MediaStreamTrack>[]){t.enabled=!next;}
       setState(()=>_muted=next);
     }catch(_){
-      for(final t in _local?.getAudioTracks()??<MediaStreamTrack>[]){t.enabled=false;}
       if(_stillCurrent(epoch,bearer)&&_joined){
+        for(final t in _local?.getAudioTracks()??<MediaStreamTrack>[]){t.enabled=false;}
         setState((){_muted=true;_failed=true;_failureReason='signaling';});
         try{await s.api.post(_endpoint,{'action':'mute','muted':true});}catch(_){}
       }

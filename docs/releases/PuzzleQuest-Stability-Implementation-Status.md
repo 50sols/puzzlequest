@@ -136,3 +136,7 @@ D09/D10/E04: cold restore validates saved pack against actual cache-only master,
 ## Catalog client verification and artwork query batch
 
 Corrected intermediate source assembly for the catalog validator (literal regex and duplicate tail), checked unique class methods, added Flutter conditional/full/account-switch persistence regression. Shop artwork rows now fetched in one scoped batch, artwork prefetch checks original bearer/foreground and defers optional work. No new payload files. Latest exact-head CI still required.
+
+## Terminal challenge integrity batch
+
+A07/A10/B06: close unfinished linked attempts and runs under the challenge lock on terminal transitions, preserve completed results, freeze clocks, revoke voice consent and remove obsolete signals. Bounded scheduler repairs historical terminal rows; no wallet or journal deletion. Skip-ad completion explicitly refuses challenge attempts. Local voice failure releases microphone before compensating network leave; stale mute failures cannot affect newer tracks. Added assertions for expiry/forfeit cleanup. MySQL concurrency and device audio acceptance still pending; no new payload path.

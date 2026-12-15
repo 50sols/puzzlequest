@@ -192,6 +192,7 @@ final class FriendsArenaTest extends TestCase {
         $this->getJson("/api/v1/social/challenges/$id",$this->h($b))
             ->assertJsonPath('participants.0.pieces_placed',0)
             ->assertJsonPath('participants.0.pieces_total',16);
+        $this->assertSame(2,DB::table('attempts')->whereIn('id',DB::table('friend_challenge_runs')->where('challenge_id',$id)->pluck('attempt_id'))->where('state','cancelled')->whereNull('active_since')->count());
         $this->assertDatabaseCount('ledger',2); // only starting grants
     }
 
@@ -270,6 +271,7 @@ final class FriendsArenaTest extends TestCase {
             ->assertOk()->assertJsonPath('state','expired')
             ->assertJsonPath('finish_reason','setup_timeout')->assertJsonPath('winner_id',null);
         $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($b))->assertStatus(409);
+        $this->assertSame(1,DB::table('attempts')->whereIn('id',DB::table('friend_challenge_runs')->where('challenge_id',$id)->pluck('attempt_id'))->where('state','cancelled')->whereNull('active_since')->count());
         $this->assertDatabaseCount('ledger',2);
     }
 
