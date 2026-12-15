@@ -187,6 +187,7 @@ def main():
     parser.add_argument("--client", choices=("legacy", "modern"), default="legacy")
     parser.add_argument("--cache", choices=("cold", "warm"))
     parser.add_argument("--burst", action="store_true")
+    parser.add_argument("--prime", action="store_true", help="Preflight every route on each disposable player before timing")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"))
     parser.add_argument("--compare-client", nargs=2, metavar=("BEFORE", "AFTER"))
@@ -219,6 +220,18 @@ def main():
     if not 1024 <= args.port <= 65535 or not 15 <= args.seconds <= 1800:
         parser.error("Invalid isolated port or duration (15..1800 seconds)")
     data = fixtures(args.fixtures)
+    prime_statuses = Counter()
+    if args.prime:
+        if args.cache != "warm":
+            parser.error("--prime requires --cache warm")
+        def prime_one(fixture):
+            return [request(args.port, fixture, route, args.client == "modern")[0] for route, _ in ROUTES]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(data))) as pool:
+            for statuses in pool.map(prime_one, data):
+                prime_statuses.update(str(status) for status in statuses)
+        if any(not 200 <= int(status) < 300 for status in prime_statuses):
+            print(json.dumps({"prime_statuses": dict(prime_statuses)}, sort_keys=True))
+            raise SystemExit("Fixture preflight did not return successful responses")
     start = time.monotonic() + 0.25
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(data)) as pool:
         futures = [pool.submit(run_client, args.port, fixture, i, len(data), args.rpm, args.seconds,
@@ -228,7 +241,7 @@ def main():
     report = summarize(samples, duration)
     report.update({"target_rpm": args.rpm, "duration_seconds": round(duration, 2),
                    "fixture_clients": len(data), "client_simulation": args.client,
-                   "operator_cache_label": args.cache, "burst": args.burst,
+                   "operator_cache_label": args.cache, "burst": args.burst, "prime_statuses": dict(prime_statuses),
                    "limitations": ["Read workload only; fixture endpoints may do normal bookkeeping.",
                                    "Client modes simulate headers, not Flutter polling.",
                                    "No account CPU, DB query timings or capacity inferred.",

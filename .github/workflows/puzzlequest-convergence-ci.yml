@@ -292,6 +292,7 @@ jobs:
         run: |
           mysql -h 127.0.0.1 -u root -e "CREATE DATABASE pq_perf_contract; CREATE USER 'pq_perf_ci'@'%' IDENTIFIED BY 'pq_perf_ci_test_only'; GRANT ALL ON pq_perf_contract.* TO 'pq_perf_ci'@'%';"
           php .github/scripts/puzzlequest-performance-db-probe.php
+          CACHE_STORE=file python3 .github/scripts/puzzlequest-load-ci.py
       - name: Build ephemeral-key exact-source packages
         run: |
           python3 -m pip install --disable-pip-version-check pynacl==1.5.0
