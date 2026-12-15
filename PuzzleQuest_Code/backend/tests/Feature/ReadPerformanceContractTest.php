@@ -96,6 +96,8 @@ final class ReadPerformanceContractTest extends TestCase {
             $this->assertSame(1,$backlog['retry_due']);$this->assertSame(50,$backlog['oldest_ready_seconds']);
             $this->assertNull($metrics::queueReport()['processed']);
             $job=\Mockery::mock(\Illuminate\Contracts\Queue\Job::class);
+            // Laravel's own log-context listener hydrates the queue payload.
+            $job->shouldReceive('payload')->andReturn([]);
             $job->shouldReceive('hasFailed')->andReturn(false);
             $job->shouldReceive('isReleased')->andReturn(false);
             event(new \Illuminate\Queue\Events\JobProcessing('database',$job));
