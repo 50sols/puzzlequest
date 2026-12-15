@@ -56,6 +56,29 @@ final class ReadPerformanceContractTest extends TestCase {
         $this->assertFalse($rewards->missions($two)[0]['claimed']);
     }
 
+    public function test_mission_aggregation_preserves_cycle_boundaries_assistance_and_player_scope(): void {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-16 12:00:00'));
+        $one=$this->player('Mission cycle one');$two=$this->player('Mission cycle two');
+        $types=['successful_attempts','unique_correct_piece_placements','successful_attempt_without_any_used_assistance'];
+        foreach(['daily','weekly'] as $period)config(['puzzlequest.rules.missions.'.$period=>
+            array_map(fn($type)=>['id'=>$period.'-'.$type,'type'=>$type,'target'=>1],$types)]);
+        $level=DB::table('levels')->first();
+        $revision=$level->active_revision_id??(string)Str::uuid();
+        foreach([[$one,now()->copy()->startOfDay(),0],[$one,now()->copy()->subDay(),1],
+            [$one,now()->copy()->subWeek(),0],[$two,now(),0]] as [$uid,$at,$hints]){
+            $attempt=(string)Str::uuid();
+            DB::table('attempts')->insert(['id'=>$attempt,'user_id'=>$uid,'level_id'=>$level->id,'revision_id'=>$revision,
+                'state'=>'completed','snapshot'=>'{}','hints_used'=>$hints,'completed_at'=>$at,'created_at'=>$at,'updated_at'=>$at]);
+            DB::table('game_events')->insert(['id'=>(string)Str::uuid(),'user_id'=>$uid,'attempt_id'=>$attempt,
+                'type'=>'piece_placed','piece_id'=>'piece_001','payload'=>'{}','created_at'=>$at]);
+        }
+        $rows=collect(app(Rewards::class)->missions($one))->keyBy('id');
+        foreach($types as $type)$this->assertSame(1,$rows['daily-'.$type]['progress']);
+        $this->assertSame(2,$rows['weekly-successful_attempts']['progress']);
+        $this->assertSame(2,$rows['weekly-unique_correct_piece_placements']['progress']);
+        $this->assertSame(1,$rows['weekly-successful_attempt_without_any_used_assistance']['progress']);
+    }
+
     public function test_mission_projection_uses_at_most_three_queries_for_both_cycles(): void {
         $id=$this->player('Mission query budget');
         DB::flushQueryLog();DB::enableQueryLog();
