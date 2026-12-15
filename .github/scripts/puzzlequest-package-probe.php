@@ -253,7 +253,7 @@ elseif($action==='prepare'){
     // Python kills this process with SIGKILL; no updater exception/finally runs.
     $updates=app(\App\Services\Updates::class);$id=$argv[3];$gate=$argv[4];
     ensure(\Illuminate\Support\Str::isUuid($id),'Unsafe release id');
-    ensure(in_array($gate,['pre_down','backup_active','backup_complete','complete'],true),'Invalid kill gate');
+    ensure(in_array($gate,['pre_down','backup_active','backup_complete','complete','migration_ddl','migration_recorded','migrated'],true),'Invalid kill gate');
     $journalPath=storage_path('framework/pq-update-'.$id.'.json');
     $signal=storage_path('framework/ci-kill-'.$id.'-'.$gate);
     ensure(!file_exists($signal),'Stale kill signal');
@@ -268,6 +268,9 @@ elseif($action==='prepare'){
             'backup_active'=>$phase==='pre_apply'&&!empty($j['maintenance'])&&app()->isDownForMaintenance(),
             'backup_complete'=>$phase==='backup_complete'&&$isReleaseWrite&&in_array('installing',$event->bindings,true),
             'complete'=>$phase==='complete'&&$isReleaseWrite&&in_array('installed',$event->bindings,true),
+            'migration_ddl'=>$phase==='migrating'&&str_contains(strtolower($event->sql),'create table')&&str_contains(strtolower($event->sql),'ci_migration_interruption'),
+            'migration_recorded'=>$phase==='migrating'&&str_contains(strtolower($event->sql),'insert into')&&str_contains(strtolower($event->sql),'migrations')&&in_array('2099_01_01_000002_ci_migration_interruption',$event->bindings,true),
+            'migrated'=>$phase==='migrated',
             default=>false
         };
         if(!$matched)return;
@@ -304,6 +307,40 @@ elseif($action==='prepare'){
         @unlink(storage_path('framework/pq-scheduler-heartbeat'));
         ensure(($updates->recoveryOptions()[$id]??null)==='resume_browser','Cron-disabled resume not available');
         $out=['recovery_available'=>true,'phase'=>$gate];unlink($signal);echo json_encode($out);exit;
+    }elseif($gate==='migrated'){
+        ensure(app()->isDownForMaintenance()&&$row->state==='installing','Post-migrate crash lost maintenance');
+        ensure(DB::table('migrations')->where('migration','2099_01_01_000001_ci_completed_migration')->count()===1,'Real migration not recorded');
+        ensure(DB::table('ci_completed_migration')->where('id',1)->value('marker')==='once','Migration data absent');
+        @unlink(storage_path('framework/pq-scheduler-heartbeat'));
+        ensure(($updates->recoveryOptions()[$id]??null)==='resume_browser','Post-migration resume unavailable');
+        $updates->recoverInterrupted($id,'resume_browser');
+        ensure(!app()->isDownForMaintenance()&&$updates->version()===$row->version,'Post-migration finish failed');
+        ensure(DB::table('migrations')->where('migration','2099_01_01_000001_ci_completed_migration')->count()===1,'Migration reran');
+        ensure(DB::table('ci_completed_migration')->count()===1,'Migration data duplicated');
+    }elseif(in_array($gate,['migration_ddl','migration_recorded'],true)){
+        ensure(app()->isDownForMaintenance()&&$row->state==='installing'&&$row->backup_path,'Migration crash lost maintenance/backup');
+        $j=json_decode(file_get_contents($journal),true,512,JSON_THROW_ON_ERROR);
+        ensure($j['phase']==='migrating'&&$updates->version()===$j['from'],'Uncertain migration advanced version');
+        ensure(\Illuminate\Support\Facades\Schema::hasTable('ci_migration_interruption'),'Real DDL did not persist');
+        $recorded=DB::table('migrations')->where('migration','2099_01_01_000002_ci_migration_interruption')->count();
+        ensure($recorded===($gate==='migration_recorded'?1:0),'Migration ledger boundary not observed');
+        ensure(DB::table('ci_migration_interruption')->count()===($gate==='migration_recorded'?1:0),'Migration partial-data boundary not observed');
+        ensure($updates->recoveryOptions()===[],'Uncertain migration exposed automatic recovery');
+        foreach(['cancel_unstarted','cancel_pre_apply','resume','resume_browser','finish']as$action){
+            $refused=false;try{$updates->recoverInterrupted($id,$action);}catch(\RuntimeException $e){$refused=true;}
+            ensure($refused&&app()->isDownForMaintenance(),'Unsafe recovery accepted: '.$action);
+        }
+        \App\Services\Updates::schedulerHeartbeat();
+        ensure(!$updates->runQueuedRecovery(),'Cron retried uncertain migration');
+        $e=$updates->recoveryEvidence($row);
+        ensure($e&&$e['isolated_required']&&$e['phase']==='migrating'&&$e['backup'],'Missing recovery guidance');
+        $backup=$updates->recoveryBackup($id);
+        ensure($backup['path']===$row->backup_path&&$backup['sha256']===$j['backup_sha256'],'Incorrect recovery backup');
+        $output=dirname($base).'/migration-recovery.zip';
+        app(\App\Services\Backups::class)->decrypt(Storage::disk('local')->path($backup['path']),$output);
+        chmod($output,0600);
+        unlink($signal);
+        echo json_encode(['isolated_required'=>true,'phase'=>$gate,'version'=>$updates->version(),'recorded'=>$recorded]);exit;
     }elseif($gate==='complete'){
         ensure(app()->isDownForMaintenance()&&$row->state==='installed'&&$updates->version()===$row->version,'Complete crash lost installed checkpoint');
         ensure(($updates->recoveryOptions()[$id]??null)==='finish','Finish-only recovery unavailable');
@@ -312,6 +349,12 @@ elseif($action==='prepare'){
     }else throw new RuntimeException('Invalid kill recovery gate');
     ensure(!is_file($journal),'Completed recovery retained active journal');
     unlink($signal);$out=['recovered'=>true,'phase'=>$gate,'version'=>$updates->version()];
+}elseif($action==='migration_restore_check'){
+    ensure(!\Illuminate\Support\Facades\Schema::hasTable('ci_migration_interruption'),'Partial migration table leaked into restored database');
+    ensure(!DB::table('migrations')->where('migration','2099_01_01_000002_ci_migration_interruption')->exists(),'Partial migration ledger leaked into restored database');
+    ensure(DB::table('ci_completed_migration')->where('id',1)->value('marker')==='once','Prior completed migration lost');
+    ensure(!app()->isDownForMaintenance()&&app(\App\Services\Updates::class)->version()==='1.0.42','Restored instance not healthy');
+    $out=snapshot((int)$argv[3]);
 }elseif($action==='fail_upgrade'){
     $updates=app(\App\Services\Updates::class);
     $verified=$updates->verify($argv[3]);

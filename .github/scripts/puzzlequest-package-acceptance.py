@@ -261,6 +261,93 @@ def restore_differential(root, setup, fresh, expected):
     check((private/'world-categories/ci-category.png').read_text()=='category image fixture','Category image not restored')
     print('PASS: differential backup restored into isolated MariaDB and filesystem; player/wallet/progress/settings and inherited/modified/new/deleted assets and private uploads verified.')
 
+def migration_fixture(root, source, target, name, table, signer):
+    # Disposable real, non-transactional MySQL DDL. Never installed or signed for production.
+    migration = """<?php
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\DB;
+return new class extends Migration {
+    public function up(): void {
+        Schema::create('TABLE', function(Blueprint $table){$table->id();$table->string('marker');});
+        DB::table('TABLE')->insert(['id'=>1,'marker'=>'once']);
+    }
+    public function down(): void { throw new RuntimeException('Forward-only CI migration'); }
+};
+""".replace('TABLE',table).encode()
+    path='database/migrations/'+name+'.php'
+    payload={path:migration}
+    manifest={'product':'PuzzleQuest','schema_version':1,'deployment_layout':'cpanel_fixed_subdomain_v1',
+              'version':target,'from_version':source,'php_min':'8.3.0',
+              'files':{k:hashlib.sha256(v).hexdigest() for k,v in payload.items()},'migrations':[name+'.php']}
+    body=json.dumps(manifest,separators=(',',':')).encode()
+    fixture=root/f'ephemeral-migration-{target}.zip'
+    with zipfile.ZipFile(fixture,'w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('release.json',body)
+        z.writestr('release.sig',base64.b64encode(signer.sign(body).signature))
+        for k,v in payload.items():z.writestr('payload/'+k,v)
+    return fixture
+
+def restore_migration_snapshot(root, setup, source, target_name, expected):
+    recovered=root/target_name
+    recovered.mkdir()
+    with zipfile.ZipFile(setup) as z:z.extractall(recovered)
+    app=recovered/'puzzlequest_app'
+    web=recovered/'public_html/puzzlequest.50sols.com'
+    archive=source/'migration-recovery.zip'
+    with zipfile.ZipFile(archive) as z:
+        check(z.testzip() is None,'Migration recovery archive damaged')
+        check(json.loads(z.read('backup.json'))['version']=='1.0.42','Wrong pre-migration backup version')
+        for entry in z.infolist():
+            if entry.is_dir():continue
+            rel=pathlib.PurePosixPath(entry.filename)
+            check(not rel.is_absolute() and '..' not in rel.parts,'Unsafe recovery entry')
+            if rel.parts[0]=='private':
+                check(len(rel.parts)>2 and rel.parts[1] in ('support','world-categories'),'Unexpected private recovery entry')
+                destination=app.joinpath('storage','app','private',*rel.parts[1:])
+            elif rel.parts[0]=='files':
+                if rel.parts[1]=='public':destination=web.joinpath(*rel.parts[2:])
+                elif rel.parts[1]=='legacy-public':destination=app.joinpath('public',*rel.parts[2:])
+                else:destination=app.joinpath(*rel.parts[1:])
+            else:continue
+            destination.parent.mkdir(parents=True,exist_ok=True)
+            with z.open(entry) as src,destination.open('wb') as out:shutil.copyfileobj(src,out,1024*1024)
+    original=source/'puzzlequest_app'
+    env,count=re.subn(r'^DB_DATABASE="(?:pq_fresh|pq_recovery)"$', 'DB_DATABASE="pq_recovery"',(original/'.env').read_text(),flags=re.M)
+    check(count==1,'Migration recovery database not isolated')
+    (app/'.env').write_text(env)
+    (app/'.env').chmod(0o600)
+    (app/'VERSION').write_text('1.0.42\n')
+    shutil.copyfile(original/'storage/installed.lock',app/'storage/installed.lock')
+    check(call_probe(recovered,'reset_ci_recovery')['reset'],'Cannot reset isolated recovery DB')
+    check(call_probe(recovered,'restore_db',archive)['restored'],'Migration backup SQL restore failed')
+    restored=call_probe(recovered,'migration_restore_check',expected['player_id'])
+    check(restored['profile']==expected['profile'] and restored['settings']==expected['settings'],'Migration recovery altered player/wallet/progress/settings')
+    check((app/'storage/app/private/support/ci-upload.txt').read_text()=='private attachment','Migration recovery lost private upload')
+    check(not (app/'database/migrations/2099_01_01_000002_ci_migration_interruption.php').exists(),'Failed migration file leaked into restored tree')
+    return recovered
+
+def exercise_migration_interruptions(root, setup, fresh, expected):
+    signer=SigningKey.generate()
+    public=base64.b64encode(bytes(signer.verify_key)).decode()
+    call_probe(fresh,'set_release_key',public)
+    good=migration_fixture(root,'1.0.41','1.0.42','2099_01_01_000001_ci_completed_migration','ci_completed_migration',signer)
+    verified=call_probe(fresh,'kill_prepare',good)
+    result=force_kill_at(fresh,verified['id'],'migrated')
+    check(result['recovered'] and result['version']=='1.0.42','Completed migration did not resume safely')
+    bad=migration_fixture(root,'1.0.42','1.0.43','2099_01_01_000002_ci_migration_interruption','ci_migration_interruption',signer)
+    current=fresh
+    for gate in ('migration_ddl','migration_recorded'):
+        app=current/'puzzlequest_app'
+        env=sha(app/'.env')
+        verified=call_probe(current,'kill_prepare',bad)
+        result=force_kill_at(current,verified['id'],gate)
+        check(result['isolated_required'] and result['version']=='1.0.42','Uncertain migration incorrectly completed')
+        check(sha(app/'.env')==env,'Interrupted migration changed environment')
+        current=restore_migration_snapshot(root,setup,current,'recovered-'+gate,expected)
+    print('PASS: actual SIGKILL during non-transactional MariaDB DDL, after migration ledger insert before durable completion, and after durable migration completion; unsafe recovery refused, isolated DB/files restored twice, completed migration not rerun.')
+
 def main():
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('PQ_DB_PORT')!='3306':
         raise RuntimeError('CI-only disposable database harness')
@@ -306,6 +393,7 @@ def main():
         finally: proc.terminate();proc.wait(timeout=10);log.close()
         restore_failure(root,base_setup,update,public)
         restore_differential(root,setup,fresh,differential_expected)
+        exercise_migration_interruptions(root,setup,fresh,differential_expected)
 
     print('PASS: exact setup HTTP install, lock, seed, signed update via installed 1.0.37 updater, tamper rejection, authenticated backup readability, preserved data and web health. No production deployment.')
 if __name__=='__main__':main()
