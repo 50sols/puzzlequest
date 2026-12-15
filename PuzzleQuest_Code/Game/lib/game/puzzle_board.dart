@@ -12,6 +12,7 @@ import '../core/models.dart';
 class PuzzleBoardGame extends FlameGame {
   PuzzleBoardGame(this.manifest, this.pieceImages, {this.restoredPieces = const [],this.predecode=false});
   final bool predecode;
+  bool _released=false;
   final Map<String,ui.Image> _textures={};
   final Map<String,Future<ui.Image>> _decoding={};
   final Completer<void> _readyForChallenge=Completer<void>();
@@ -69,12 +70,13 @@ class PuzzleBoardGame extends FlameGame {
     } finally {
       codec.dispose();
     }
+    if(_released){image.dispose();throw StateError('Board was closed');}
     _textures[piece.id]=image;return image;
   }
   Future<void> place(PuzzlePieceSpec piece) async {
-    if(_components.containsKey(piece.id))return;
+    if(_released||_components.containsKey(piece.id))return;
     final image=await _texture(piece);
-    if(_components.containsKey(piece.id))return;
+    if(_released||_components.containsKey(piece.id))return;
     final scale = size.x > 0 ? size.x / manifest.boardSize : 1.0;
     final sprite = SpriteComponent(sprite:Sprite(image),
       position:Vector2(piece.target[0]*scale,piece.target[1]*scale),
@@ -82,5 +84,11 @@ class PuzzleBoardGame extends FlameGame {
       priority:piece.id.hashCode & 0x7fffffff);
     _components[piece.id]=sprite;_specs[piece.id]=piece;
     await add(sprite);
+  }
+  /// Called after the board widget is removed; no sprite may draw these images again.
+  void releaseTextures(){
+    if(_released)return;_released=true;
+    for(final image in _textures.values){image.dispose();}
+    _textures.clear();_components.clear();_specs.clear();
   }
 }
