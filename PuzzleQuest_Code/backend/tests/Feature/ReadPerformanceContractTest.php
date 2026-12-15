@@ -56,6 +56,18 @@ final class ReadPerformanceContractTest extends TestCase {
         $this->assertFalse($rewards->missions($two)[0]['claimed']);
     }
 
+    public function test_mission_projection_uses_at_most_three_queries_for_both_cycles(): void {
+        $id=$this->player('Mission query budget');
+        DB::flushQueryLog();DB::enableQueryLog();
+        try{
+            $rows=app(Rewards::class)->missions($id);
+            $queries=DB::getQueryLog();
+        }finally{DB::disableQueryLog();DB::flushQueryLog();}
+        $this->assertNotEmpty($rows);
+        $this->assertLessThanOrEqual(3,count($queries));
+        foreach($rows as $row)$this->assertSame(0,$row['progress']);
+    }
+
     public function test_optional_limits_are_scoped_and_never_block_coordinated_foreground_or_legacy_in_opt_in(): void {
         config(['puzzlequest.performance'=>['mode'=>'critical','enforcement'=>'opt_in']]);
         $one=app(Identity::class)->guest(['device_name'=>'One','platform'=>'android','device_id'=>(string)Str::uuid()]);

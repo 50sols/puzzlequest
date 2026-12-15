@@ -95,20 +95,32 @@ final class Rewards {
         $cycles=['daily'=>$now->copy()->startOfDay(),
             'weekly'=>$now->copy()->startOfWeek(\Carbon\CarbonInterface::MONDAY)];
         $rows=[];$references=[];
+        $dailyRules=config('puzzlequest.rules.missions.daily',[]);
+        $weeklyRules=config('puzzlequest.rules.missions.weekly',[]);
+        if(!$dailyRules&&!$weeklyRules)return [];
+        $since=$weeklyRules?$cycles['weekly']:$cycles['daily'];
+        // One bounded aggregation per table; daily is a subset of the
+        // Monday-based weekly interval. Preserve uncached claim authority.
+        $unassisted='COALESCE(hints_used,0) + COALESCE(shuffles_used,0) + COALESCE(full_images_used,0) = 0';
+        $totals=DB::table('attempts')->where('user_id',$uid)->where('state','completed')
+            ->where('completed_at','>=',$since)
+            ->selectRaw('COUNT(*) AS successes, SUM(CASE WHEN '.$unassisted.' THEN 1 ELSE 0 END) AS unassisted')
+            ->selectRaw('SUM(CASE WHEN completed_at >= ? THEN 1 ELSE 0 END) AS daily_successes',[$cycles['daily']])
+            ->selectRaw('SUM(CASE WHEN completed_at >= ? AND '.$unassisted.' THEN 1 ELSE 0 END) AS daily_unassisted',[$cycles['daily']])
+            ->first();
+        $pieces=DB::table('game_events')->where('user_id',$uid)->where('type','piece_placed')
+            ->where('created_at','>=',$since)
+            ->selectRaw('COUNT(*) AS weekly_pieces, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS daily_pieces',[$cycles['daily']])
+            ->first();
         foreach($cycles as $period=>$start){
-            $rules=config('puzzlequest.rules.missions.'.$period,[]);
+            $rules=$period==='daily'?$dailyRules:$weeklyRules;
             if(!$rules)continue;
-            $totals=DB::table('attempts')->where('user_id',$uid)
-                ->where('state','completed')->where('completed_at','>=',$start)
-                ->selectRaw('COUNT(*) AS successes, SUM(CASE WHEN COALESCE(hints_used,0) + COALESCE(shuffles_used,0) + COALESCE(full_images_used,0) = 0 THEN 1 ELSE 0 END) AS unassisted')
-                ->first();
-            $pieces=DB::table('game_events')->where('user_id',$uid)
-                ->where('type','piece_placed')->where('created_at','>=',$start)->count();
+            $daily=$period==='daily';
             foreach($rules as $m){
                 $progress=match($m['type']){
-                    'successful_attempts'=>(int)$totals->successes,
-                    'unique_correct_piece_placements'=>(int)$pieces,
-                    'successful_attempt_without_any_used_assistance'=>(int)($totals->unassisted??0),
+                    'successful_attempts'=>(int)($daily?$totals->daily_successes:$totals->successes),
+                    'unique_correct_piece_placements'=>(int)($daily?$pieces->daily_pieces:$pieces->weekly_pieces),
+                    'successful_attempt_without_any_used_assistance'=>(int)($daily?$totals->daily_unassisted:$totals->unassisted),
                     default=>0,
                 };
                 $ref=$m['id'].':'.$start->toDateString();
