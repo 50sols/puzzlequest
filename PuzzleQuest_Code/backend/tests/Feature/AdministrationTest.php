@@ -126,6 +126,24 @@ final class AdministrationTest extends TestCase {
         }
     }
     public function test_signed_release_is_verified_and_env_payload_is_rejected(): void {$pair=sodium_crypto_sign_keypair();$secret=sodium_crypto_sign_secretkey($pair);config(['puzzlequest.release_public_key'=>base64_encode(sodium_crypto_sign_publickey($pair))]);$php="<?php\nreturn true;\n";$manifest=Json::encode(['deployment_layout'=>'cpanel_fixed_subdomain_v1','version'=>'1.1.1','from_version'=>app(Updates::class)->version(),'php_min'=>'8.3.0','files'=>['app/UpdateProbe.php'=>hash('sha256',$php)]]);$archive=$this->zip(['release.json'=>$manifest,'release.sig'=>base64_encode(sodium_crypto_sign_detached($manifest,$secret)),'payload/app/UpdateProbe.php'=>$php]);$verified=app(Updates::class)->verify($archive);$this->assertSame('verified',$verified['state']);$bad=Json::encode(['version'=>'1.1.1','from_version'=>app(Updates::class)->version(),'php_min'=>'8.3.0','files'=>['.env'=>hash('sha256','not allowed')]]);$badArchive=$this->zip(['release.json'=>$bad,'release.sig'=>base64_encode(sodium_crypto_sign_detached($bad,$secret)),'payload/.env'=>'not allowed']);$this->expectException(\RuntimeException::class);app(Updates::class)->verify($badArchive);}
+    public function test_abandoned_backup_cleanup_is_explicit_age_bound_and_never_deletes_published_archives(): void {
+        $disk=Storage::disk('local');$prefix='20260101-000000-'.Str::uuid();
+        $old=$prefix.'.zip.part.users.jsonl';$recent=$prefix.'.pqb.part';$published=$prefix.'.pqb';
+        foreach([$old,$recent,$published]as $name)$disk->put('backups/'.$name,'fixture');
+        touch($disk->path('backups/'.$old),time()-90000);
+        $backup=app(Backups::class);$plan=$backup->retentionInventory();
+        $this->assertSame(2,count($plan['partial_entries']));
+        foreach([$recent,$published,'../'.$old]as $name){
+            try{$backup->prunePartialReviewed($name);$this->fail('Protected file removed');}catch(\RuntimeException $e){}
+        }
+        $owner=$this->admin();$support=$this->admin('support');
+        $payload=['action'=>'backup_prune_partial','name'=>$old,'confirm'=>1];
+        $this->withSession(['admin_id'=>$support,'admin_reauth_at'=>time()])->post('/admin/module/11',$payload)->assertForbidden();
+        $disk->assertExists('backups/'.$old);
+        $this->withSession(['admin_id'=>$owner,'admin_reauth_at'=>time()])->post('/admin/module/11',$payload)->assertRedirect();
+        $disk->assertMissing('backups/'.$old);
+        $disk->assertExists('backups/'.$recent);$disk->assertExists('backups/'.$published);
+    }
     public function test_encrypted_backup_roundtrip_and_tamper_rejection(): void {$in=Storage::disk('local')->path('plain.txt');$encrypted=Storage::disk('local')->path('backup.pqb');$out=Storage::disk('local')->path('restored.txt');file_put_contents($in,str_repeat('private sample data',80000));$backups=app(Backups::class);$backups->encrypt($in,$encrypted);$backups->decrypt($encrypted,$out);$this->assertSame(hash_file('sha256',$in),hash_file('sha256',$out));$bytes=file_get_contents($encrypted);$bytes[100]=chr(ord($bytes[100])^1);file_put_contents($encrypted,$bytes);$this->expectException(\RuntimeException::class);$backups->decrypt($encrypted,Storage::disk('local')->path('tampered.txt'));}
     public function test_read_all_never_marks_a_message_arriving_after_snapshot_even_same_second(): void {$p=$this->player();$service=app(Notifications::class);$uid=$p['player']['id'];$service->inbox($uid,'old','system',['ar'=>'قديم','en'=>'Old'],['ar'=>'رسالة','en'=>'Message'],['screen'=>'inbox']);$snapshot=$this->getJson('/api/v1/inbox',$this->auth($p))->assertOk()->json('read_all_snapshot_id');$service->inbox($uid,'new','system',['ar'=>'جديد','en'=>'New'],['ar'=>'رسالة','en'=>'Message'],['screen'=>'inbox']);$this->postJson('/api/v1/inbox/read-all',['snapshot_id'=>$snapshot],$this->auth($p))->assertOk()->assertJsonPath('marked_read',1);$this->assertNull(DB::table('inbox')->where('logical_id','new')->value('read_at'));}
     public function test_export_contains_no_passwords_tokens_or_otp(): void {$p=$this->player();DB::table('users')->where('id',$p['player']['id'])->update(['is_guest'=>false,'email'=>'export@example.com','email_verified_at'=>now()]);$id=(string)Str::uuid();DB::table('exports')->insert(['id'=>$id,'user_id'=>$p['player']['id'],'created_at'=>now(),'updated_at'=>now()]);(new \App\Jobs\BuildExport($id))->handle();$e=DB::table('exports')->where('id',$id)->first();$zip=new \ZipArchive();$zip->open(Storage::disk('local')->path($e->path));$json=$zip->getFromName('personal-data.json');$zip->close();$this->assertStringNotContainsString('password',$json);$this->assertStringNotContainsString($p['access_token'],$json);$this->assertStringNotContainsString('token_hash',$json);$other=$this->player();$this->getJson('/api/v1/account/exports/'.$id.'/download',$this->auth($other))->assertNotFound();}

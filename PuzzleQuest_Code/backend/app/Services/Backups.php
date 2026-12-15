@@ -66,12 +66,43 @@ final class Backups {
             return ['name'=>$base,'sha256'=>$digest,'content'=>$index];
         }finally{if($opened)$zip->close();@unlink($plain);}
     }
+    private function partialName(string $name): bool {
+        return preg_match('/^[0-9]{8}-[0-9]{6}-[a-f0-9-]{36}(?:\.zip\.part(?:\.[A-Za-z0-9_]+\.jsonl)?|(?:-delta)?\.pqb\.part)$/D',$name)===1;
+    }
+    /** Only exact backup staging filenames, never published .pqb or arbitrary recovery files. */
+    public function prunePartialReviewed(string $name): array {
+        if(!$this->partialName($name))throw new \RuntimeException('Invalid backup staging filename');
+        $locks=[];
+        try{
+            foreach(['update-operation','backup-operation']as $kind){
+                $lock=fopen(storage_path('framework/'.$kind.'.lock'),'c+');
+                if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);throw new \RuntimeException('System operation is busy');}
+                $locks[]=$lock;
+            }
+            if(app()->isDownForMaintenance()||DB::table('system_releases')->whereIn('state',['queued','backing_up','installing','recovery_required'])->exists())throw new \RuntimeException('Update or recovery pending');
+            $disk=Storage::disk('local');$relative='backups/'.$name;$path=$disk->path($relative);
+            clearstatcache(true,$path);
+            if(is_link($path)||!is_file($path)||filemtime($path)>time()-86400)throw new \RuntimeException('Only abandoned staging files older than 24 hours may be reviewed');
+            $bytes=filesize($path);
+            if(!is_int($bytes)||!$disk->delete($relative))throw new \RuntimeException('Cannot remove abandoned staging file');
+            return ['path'=>$relative,'bytes'=>$bytes];
+        }finally{foreach(array_reverse($locks)as $lock){flock($lock,LOCK_UN);fclose($lock);}}
+    }
     /** Inventory only: never decrypt, hash or read full archives in an admin GET. */
     public function retentionInventory(): array {
-        $disk=Storage::disk('local');$entries=[];$partial=0;
+        $disk=Storage::disk('local');$entries=[];$partial=0;$partialEntries=[];
         foreach($disk->files('backups') as $path){
             if(!$this->validName(basename($path))){
                 if(str_contains($path,'.part'))$partial++;
+                if($this->partialName(basename($path))&&count($partialEntries)<100){
+                    try{
+                        $file=$disk->path($path);
+                        if(!is_link($file)&&is_file($file)){
+                            $modified=$disk->lastModified($path);
+                            $partialEntries[]=['name'=>basename($path),'bytes'=>$disk->size($path),'modified'=>$modified,'eligible'=>$modified<=time()-86400];
+                        }
+                    }catch(\Throwable $e){}
+                }
                 continue;
             }
             try{
@@ -92,7 +123,7 @@ final class Backups {
         // Missing or corrupt dependency metadata must never permit deleting a possible base.
         if($dependencyUnknown)$references=array_merge($references,array_column($entries,'path'));
         $plan=self::retentionPlan($entries,$references,time());$plan['dependency_unknown']=$dependencyUnknown;
-        $plan['partial_count']=$partial;return $plan;
+        $plan['partial_count']=$partial;$plan['partial_entries']=$partialEntries;return $plan;
     }
     public static function retentionPlan(array $entries,array $references,int $now): array {
         usort($entries,fn($a,$b)=>($b['modified']<=>$a['modified'])?:strcmp($b['path'],$a['path']));
