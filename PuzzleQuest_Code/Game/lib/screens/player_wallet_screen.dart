@@ -331,8 +331,8 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
               _title(s.tr('الصور التي جمعتها','Collected pictures')),
               if(pictures.isNotEmpty&&widget.onOpenPicture!=null)
                 Padding(padding:const EdgeInsets.only(bottom:8),child:_panel(Text(s.tr(
-                  'صورك المكتسبة ملكك! اضغط أيقونة الخلفية بجانب الصورة لمعاينتها، ثم اختر الشاشة الرئيسية أو شاشة القفل أو كليهما، أو شارك الصورة.',
-                  'Your earned pictures are yours! Tap the wallpaper icon to preview a picture, then choose Home, Lock screen or both, or share it.')))),
+                  'اضغط أيقونة الخلفية بجانب الصورة المكتسبة لمعاينتها، ثم اختر الشاشة الرئيسية أو شاشة القفل أو كليهما، أو شارك الصورة.',
+                  'Tap the wallpaper icon next to an earned picture to preview it, then choose Home, Lock screen or both, or share it.')))),
               if(pictures.isEmpty)_panel(Text(s.tr(
                 'لم تجمع صورًا حتى الآن.','No pictures collected yet.'))),
               for(final progress in pictures)_picture(progress),

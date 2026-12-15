@@ -2423,15 +2423,19 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
 
   Future<void> _shareCompletedWallpaper(LevelSpec level) async {
+    if(_wallpaperBusy||s.reauthenticationRequired)return;
+    _wallpaperBusy=true;
+    final token=s.api.token;
     try {
       final store=ContentStore();
       late final Uint8List bytes;
       try { bytes=await store.master(level); }
       finally { store.dispose(); }
+      if(!mounted||token!=s.api.token||s.reauthenticationRequired)return;
       final directory=await getTemporaryDirectory();
       final file=File('${directory.path}/puzzlequest-wallpaper-${level.id}.png');
       await file.writeAsBytes(bytes,flush:true);
-      if(!mounted)return;
+      if(!mounted||token!=s.api.token||s.reauthenticationRequired)return;
       await SharePlus.instance.share(ShareParams(
         files:[XFile(file.path,mimeType:'image/png')],
         subject:s.tr('خلفية من PuzzleQuest','PuzzleQuest wallpaper'),
@@ -2439,10 +2443,13 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     } catch(e) {
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content:Text(s.tr('تعذر مشاركة الصورة. حاول مجددًا.','Could not share picture. Please retry.'))));
-    }
+    } finally { _wallpaperBusy=false; }
   }
 
   Future<void> _openCompletedPicture(LevelSpec level) async {
+    if(_wallpaperBusy||s.reauthenticationRequired)return;
+    final token=s.api.token;
+    bool current()=>mounted&&token==s.api.token&&!s.reauthenticationRequired;
     await showDialog<void>(context:context,builder:(ctx)=>Dialog(
       backgroundColor:PQColors.surface,
       child:SingleChildScrollView(child:Padding(padding:const EdgeInsets.all(16),child:Column(
@@ -2456,7 +2463,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           const SizedBox(height:12),
           FilledButton.icon(onPressed:(){
             Navigator.pop(ctx);
-            unawaited(_shareCompletedWallpaper(level));
+            if(current())unawaited(_shareCompletedWallpaper(level));
           },icon:const Icon(Icons.wallpaper),
             label:Text(s.tr('مشاركة أو حفظ الصورة','Share or save picture'))),
           if(Platform.isAndroid) ...[
@@ -2469,7 +2476,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
               for(final target in ['home','lock','both'])
                 OutlinedButton(onPressed:(){
                   Navigator.pop(ctx);
-                  unawaited(_setCompletedWallpaper(level,target));
+                  if(current())unawaited(_setCompletedWallpaper(level,target));
                 },child:Text(target=='home'?s.tr('الرئيسية','Home'):
                   target=='lock'?s.tr('شاشة القفل','Lock screen'):s.tr('كلاهما','Both'))),
             ]),
