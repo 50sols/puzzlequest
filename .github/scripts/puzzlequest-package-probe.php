@@ -3,6 +3,18 @@
 if(getenv('GITHUB_ACTIONS')!=='true')throw new RuntimeException('CI only');
 [$script,$base,$action]=array_slice($argv,0,3);
 if(!str_contains($base,'pq-package-ci-')||basename($base)!=='puzzlequest_app')throw new RuntimeException('Unsafe test location');
+// Sequential restore checks share only this explicitly disposable CI database.
+if($action==='reset_ci_recovery'){
+    $pdo=new PDO('mysql:host=127.0.0.1;port=3306;dbname=pq_recovery;charset=utf8mb4','pq_ci','pq_ci_test_only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+    if($pdo->query('SELECT DATABASE()')->fetchColumn()!=='pq_recovery')throw new RuntimeException('Unexpected recovery database');
+    $names=$pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+    $pdo->exec('SET FOREIGN_KEY_CHECKS=0');
+    try{foreach($names as$name){
+        if(!preg_match('/^[A-Za-z0-9_]+$/D',$name))throw new RuntimeException('Invalid disposable recovery table');
+        $pdo->exec('DROP TABLE '.chr(96).$name.chr(96));
+    }}finally{$pdo->exec('SET FOREIGN_KEY_CHECKS=1');}
+    echo json_encode(['reset'=>true]);exit;
+}
 // Recovery deliberately bypasses Laravel while the recovered DB is empty.
 if($action==='restore_db'){
     $zip=new ZipArchive();
@@ -176,6 +188,11 @@ elseif($action==='prepare'){
         ensure($zip->locateName('database/users.jsonl')!==false&&$zip->getFromName('private/support/ci-upload.txt')==='private attachment','Differential not independently complete for database/support');
         ensure($zip->getFromName('private/world-categories/ci-category.png')==='category image fixture','Private world category image missing');
         $zip->close();
+        if(isset($argv[4])){
+            $output=$argv[4];
+            ensure(basename($output)==='differential-recovery.zip'&&realpath(dirname($output))===realpath(dirname(dirname($base)))&&!file_exists($output),'Unsafe differential test output');
+            ensure(copy($materialized,$output)&&chmod($output,0600),'Cannot preserve isolated materialized fixture');
+        }
         $basePath=Storage::disk('local')->path($full['path']);
         rename($basePath,$basePath.'.hidden');
         try{

@@ -126,7 +126,7 @@ def exercise_new_scheduler(fresh, root, get):
         z.writestr('release.json',body)
         z.writestr('release.sig',base64.b64encode(signer.sign(body).signature))
         for k,v in payload.items():z.writestr('payload/'+k,v)
-    result=call_probe(fresh,'queue_test',fixture)
+    result=call_probe(fresh,'queue_test',fixture,root/'differential-recovery.zip')
     check(result['installed'] and result['backup_verified'],'New scheduler/backup did not pass')
     check((app/'VERSION').read_text().strip()=='1.0.39','Queued fixture version wrong')
     check(json.loads(get('/api/v1/status'))['version']=='1.0.39','Queued update health failed')
@@ -151,6 +151,8 @@ def exercise_new_scheduler(fresh, root, get):
     check(resumed['resumed'] and resumed['version']=='1.0.40','Safe phase resume not verified')
     check(json.loads(get('/api/v1/status'))['version']=='1.0.40','Resume health failed')
     print('PASS: simulated interrupted file phase, explicit owner-authorized scheduler resume, uncertain migration rejected, finish checkpoint recovery; no production artifact.')
+    return before
+
 def force_kill_at(home, release_id, gate):
     """Terminate the actual PHP updater, not an artificial exception path."""
     app=home/'puzzlequest_app'
@@ -211,7 +213,36 @@ def exercise_process_kill(fresh, root, get):
     check(json.loads(get('/api/v1/status'))['version']=='1.0.41','Recovered web unavailable')
     print('PASS: actual SIGKILL before maintenance, during backup, after verified backup, and after completed update; owner recovery with disabled Cron; no production artifact.')
 
-def main():
+def restore_differential(root, setup, fresh, expected):
+    recovered=root/'recovered-differential'
+    recovered.mkdir()
+    with zipfile.ZipFile(setup) as z:
+        z.extractall(recovered)
+    app=recovered/'puzzlequest_app'
+    web=recovered/'public_html/puzzlequest.50sols.com'
+    archive=root/'differential-recovery.zip'
+    with zipfile.ZipFile(archive) as z:
+        check(z.testzip() is None,'Reconstructed differential archive corrupted')
+        meta=json.loads(z.read('backup.json'))
+        check(meta['kind']=='full' and meta['version']=='1.0.39','Wrong reconstructed snapshot')
+        for entry in z.infolist():
+            if entry.is_dir():continue
+            rel=pathlib.PurePosixPath(entry.filename)
+            check(not rel.is_absolute() and '..' not in rel.parts,'Unsafe differential recovery destination')
+            if rel.parts[0]=='private':
+                check(len(rel.parts)>2 and rel.parts[1] in ('support','world-categories'),'Unexpected private recovery entry')
+                target=app.joinpath('storage','app','private',*rel.parts[1:])
+            elif rel.parts[0]=='files':
+                check(len(rel.parts)>1,'Invalid application recovery entry')
+                if rel.parts[1]=='public':target=web.joinpath(*rel.parts[2:])
+                elif rel.parts[1]=='legacy-public':target=app.joinpath('public',*rel.parts[2:])
+                else:target=app.joinpath(*rel.parts[1:])
+            else:continue
+            target.parent.mkdir(parents=True,exist_ok=True)
+            with z.open(entry) as source,target.open('wb') as destination:
+                shutil.copyfileobj(source,destination,1024*1024)
+    source=fresh/'puzzlequest_app'
+    env,count=re.subn(r'^DB_DATABASE="pq_fresh"
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('PQ_DB_PORT')!='3306':
         raise RuntimeError('CI-only disposable database harness')
     setup,update,base_setup=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:4])
@@ -223,7 +254,8 @@ def main():
         try:
             info=call_probe(fresh,'inspect')
             check(info['owner']==1 and info['worlds']>0 and info['levels']>0,'Missing initial seed/owner')
-            exercise_new_scheduler(fresh,root,get)
+            differential_expected=exercise_new_scheduler(fresh,root,get)
+
             exercise_process_kill(fresh,root,get)
         finally: proc.terminate();proc.wait(timeout=10);log.close()
         old=root/'upgrade'
@@ -254,5 +286,74 @@ def main():
             check(b'PuzzleQuest' in get('/admin/login'),'Upgraded admin unavailable')
         finally: proc.terminate();proc.wait(timeout=10);log.close()
         restore_failure(root,base_setup,update,public)
+        restore_differential(root,setup,fresh,differential_expected)
+
+    print('PASS: exact setup HTTP install, lock, seed, signed update via installed 1.0.37 updater, tamper rejection, authenticated backup readability, preserved data and web health. No production deployment.')
+if __name__=='__main__':main()
+,'DB_DATABASE="pq_recovery"',(source/'.env').read_text(),flags=re.M)
+    check(count==1,'Differential recovery database not isolated')
+    (app/'.env').write_text(env)
+    (app/'.env').chmod(0o600)
+    (app/'VERSION').write_text('1.0.39\n')
+    shutil.copyfile(source/'storage/installed.lock',app/'storage/installed.lock')
+    check(call_probe(recovered,'reset_ci_recovery')['reset'],'Cannot reset disposable recovery database')
+    check(call_probe(recovered,'restore_db',archive)['restored'],'Differential SQL restore failed')
+    actual=call_probe(recovered,'inspect',expected['player_id'])
+    check(actual['profile']==expected['profile'] and actual['settings']==expected['settings'],'Differential restored player/wallet/progress/settings mismatch')
+    assets=web/'content/ci-backup-fixture'
+    check((assets/'unchanged.txt').read_text()=='immutable asset','Inherited content not restored')
+    check((assets/'changed.txt').read_text()=='new asset','Modified content not restored')
+    check((assets/'new.txt').read_text()=='new only' and not (assets/'deleted.txt').exists(),'New/deleted content mismatch')
+    private=app/'storage/app/private'
+    check((private/'support/ci-upload.txt').read_text()=='private attachment','Support file not restored')
+    check((private/'world-categories/ci-category.png').read_text()=='category image fixture','Category image not restored')
+    print('PASS: differential backup restored into isolated MariaDB and filesystem; player/wallet/progress/settings and inherited/modified/new/deleted assets and private uploads verified.')
+
+def main():
+    if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('PQ_DB_PORT')!='3306':
+        raise RuntimeError('CI-only disposable database harness')
+    setup,update,base_setup=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:4])
+    public=os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']
+    with tempfile.TemporaryDirectory(prefix='pq-package-ci-') as tmp:
+        root=pathlib.Path(tmp)
+        fresh=root/'fresh'
+        proc,log,get=install(fresh,setup,'pq_fresh',18081,'1.0.38')
+        try:
+            info=call_probe(fresh,'inspect')
+            check(info['owner']==1 and info['worlds']>0 and info['levels']>0,'Missing initial seed/owner')
+            differential_expected=exercise_new_scheduler(fresh,root,get)
+
+            exercise_process_kill(fresh,root,get)
+        finally: proc.terminate();proc.wait(timeout=10);log.close()
+        old=root/'upgrade'
+        proc,log,get=install(old,base_setup,'pq_upgrade',18082,'1.0.37')
+        try:
+            before=call_probe(old,'prepare',public)
+            env=sha(old/'puzzlequest_app/.env')
+            # Change a signed payload without changing its trusted manifest.
+            corrupt=root/'tampered.zip'
+            with zipfile.ZipFile(update) as src,zipfile.ZipFile(corrupt,'w',zipfile.ZIP_DEFLATED) as dest:
+                modified=False
+                for name in src.namelist():
+                    data=src.read(name)
+                    if name.startswith('payload/') and not name.endswith('/') and not modified:
+                        data+=b'\n';modified=True
+                    dest.writestr(name,data)
+                check(modified,'No payload to tamper')
+            check(call_probe(old,'reject',corrupt)['rejected'],'Tampered payload accepted')
+            check((old/'puzzlequest_app/VERSION').read_text().strip()=='1.0.37','Rejection changed version')
+            result=call_probe(old,'upgrade',update)
+            check(result['installed'] and result['version']=='1.0.38' and result['backup_verified'],'Actual updater failed')
+            after=call_probe(old,'inspect',before['player_id'])
+            check(before['profile']==after['profile'],'Player/wallet/progress changed')
+            check(before['settings']==after['settings'],'Settings changed')
+            check(sha(old/'puzzlequest_app/.env')==env,'Environment changed')
+            check((old/'puzzlequest_app/storage/app/private/ci-upload-marker.txt').read_text()=='preserve me','Private upload changed')
+            check(json.loads(get('/api/v1/status'))['version']=='1.0.38','Upgraded API unavailable')
+            check(b'PuzzleQuest' in get('/admin/login'),'Upgraded admin unavailable')
+        finally: proc.terminate();proc.wait(timeout=10);log.close()
+        restore_failure(root,base_setup,update,public)
+        restore_differential(root,setup,fresh,differential_expected)
+
     print('PASS: exact setup HTTP install, lock, seed, signed update via installed 1.0.37 updater, tamper rejection, authenticated backup readability, preserved data and web health. No production deployment.')
 if __name__=='__main__':main()
