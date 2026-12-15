@@ -129,6 +129,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     environment: release-signing
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: pq_ci_root_only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=12
     defaults:
       run:
         working-directory: PuzzleQuest_Code/backend
@@ -146,7 +156,7 @@ jobs:
         working-directory: .
         run: |
           git lfs install --local
-          git lfs pull --include="PuzzleQuest_Code/Game/assets/**" --exclude=""
+          git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/backend/public/content/**" --exclude=""
           python3 - <<'PY'
           from pathlib import Path
           p=Path('PuzzleQuest_Code/Game/assets')
@@ -229,6 +239,26 @@ jobs:
           PY
           (cd dist && sha256sum -c SHA256SUMS.txt)
 
+      - name: Prepare disposable MariaDB databases and exact 1.0.36 base setup
+        working-directory: .
+        env:
+          MYSQL_PWD: pq_ci_root_only
+        run: |
+          mysql -h 127.0.0.1 -u root -e "CREATE DATABASE pq_fresh; CREATE DATABASE pq_upgrade; CREATE USER 'pq_ci'@'%' IDENTIFIED BY 'pq_ci_test_only'; GRANT ALL ON pq_fresh.* TO 'pq_ci'@'%'; GRANT ALL ON pq_upgrade.* TO 'pq_ci'@'%';"
+          git fetch --no-tags origin 8cab1e57ed6c3d1c771104ef1840ea6b32e8c6c4
+          git worktree add --detach "$RUNNER_TEMP/pq-base" 8cab1e57ed6c3d1c771104ef1840ea6b32e8c6c4
+          (cd "$RUNNER_TEMP/pq-base" && git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/backend/public/content/**" --exclude="")
+          BASE="$RUNNER_TEMP/pq-base/PuzzleQuest_Code/backend"
+          cmp "$BASE/composer.lock" PuzzleQuest_Code/backend/composer.lock
+          cp -a PuzzleQuest_Code/backend/vendor "$BASE/vendor"
+          (cd "$BASE" && PUZZLEQUEST_GIT_SHA=8cab1e57ed6c3d1c771104ef1840ea6b32e8c6c4 python3 tools_build_cpanel_setup.py --output "$RUNNER_TEMP/base-setup.zip")
+      - name: Exercise exact ZIPs using browser installer and installed updater on MariaDB
+        working-directory: .
+        env:
+          PQ_DB_PORT: '3306'
+        run: |
+          python3 .github/scripts/puzzlequest-package-acceptance.py PuzzleQuest_Code/backend/dist/PuzzleQuest-Setup-v1.0.37.zip PuzzleQuest_Code/backend/dist/PuzzleQuest-Update-v1.0.37.zip "$RUNNER_TEMP/base-setup.zip"
+
       - name: Publish signed Dashboard Update ZIP
         uses: actions/upload-artifact@v4
         with:
@@ -253,4 +283,4 @@ jobs:
         run: |
           echo 'Source SHA: ${{ github.sha }}' >> "$GITHUB_STEP_SUMMARY"
           echo 'Signed v1.0.36 -> v1.0.37 package and Setup ZIP created from the same tested source.' >> "$GITHUB_STEP_SUMMARY"
-          echo 'NOT YET certified as deployed or staging-upgraded; forward-only migrations require verified backup and recovery rehearsal.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'MariaDB disposable actual-package installation, upgrade, data preservation, tamper rejection and backup readability passed. Real cPanel deployment and full restoration rehearsal remain separate.' >> "$GITHUB_STEP_SUMMARY"

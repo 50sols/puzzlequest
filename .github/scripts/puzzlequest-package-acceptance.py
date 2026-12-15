@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Disposable MariaDB package acceptance. Never point this at production."""
+import hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time, urllib.request, urllib.parse, http.cookiejar, zipfile, shutil
+ROOT=pathlib.Path(__file__).resolve().parents[2]
+PROBE=ROOT/'.github/scripts/puzzlequest-package-probe.php'
+HOST='127.0.0.1'
+def check(ok, message):
+    if not ok: raise RuntimeError(message)
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+def sha(p):
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+def call_probe(home, action, *args):
+    result=run('php',str(PROBE),str(home/'puzzlequest_app'),action,*map(str,args),capture_output=True,text=True)
+    return json.loads(result.stdout)
+def install(home, archive, db, port, version):
+    home.mkdir()
+    with zipfile.ZipFile(archive) as z:
+        check(z.testzip() is None,'Invalid setup archive')
+        z.extractall(home)
+    app=home/'puzzlequest_app'
+    doc=home/'public_html/puzzlequest.50sols.com'
+    router=home/'ci-router.php'
+    router.write_text("""<?php
+$p=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
+if($p==='/install/' || $p==='/install') {require $_SERVER['DOCUMENT_ROOT'].'/install/index.php';return;}
+if(is_file($_SERVER['DOCUMENT_ROOT'].$p)&&$p!=='/index.php')return false;
+$_SERVER['HTTPS']='on';
+require $_SERVER['DOCUMENT_ROOT'].'/index.php';
+""")
+    log=open(home/'http.log','w')
+    process=subprocess.Popen(['php','-S',f'{HOST}:{port}','-t',str(doc),str(router)],stdout=log,stderr=log)
+    origin=f'http://{HOST}:{port}'
+    browser=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def get(path, data=None):
+        req=urllib.request.Request(origin+path,data=urllib.parse.urlencode(data).encode() if data else None)
+        with browser.open(req,timeout=180) as response:return response.read()
+    try:
+        for _ in range(30):
+            try: page=get('/install/').decode();break
+            except OSError: time.sleep(1)
+        else: raise RuntimeError('Installer web server unavailable')
+        csrf=re.search(r'name="csrf" value="([^"]+)"',page)
+        check(csrf is not None,'Installer did not expose session CSRF')
+        claim=(app/'storage/app/private/install.key').read_text().strip()
+        data=dict(csrf=csrf.group(1),install_key=claim,action='probe',url='https://puzzlequest.50sols.com',host=HOST,port=os.environ['PQ_DB_PORT'],database=db,username='pq_ci',password='pq_ci_test_only',admin_email='owner@example.invalid',admin_password='DisposableTest!2026')
+        check(json.loads(get('/install/',data))['ok'],'Database probe failed')
+        data['action']='install'
+        get('/install/',data)
+        check((app/'storage/installed.lock').is_file(),'Installer did not lock')
+        check(not (app/'storage/app/private/install.key').exists(),'Claim not removed')
+        check((app/'VERSION').read_text().strip()==version,'Wrong installed version')
+        try: get('/install/');raise RuntimeError('Installer remains accessible')
+        except urllib.error.HTTPError as e: check(e.code==404,'Unexpected installer lock response')
+        check(json.loads(get('/api/v1/status'))['version']==version,'API reports wrong version')
+        check(b'PuzzleQuest' in get('/admin/login'),'Admin login unavailable')
+        return process,log,get
+    except BaseException:
+        process.terminate();process.wait(timeout=10);log.close()
+        raise
+def main():
+    if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('PQ_DB_PORT')!='3306':
+        raise RuntimeError('CI-only disposable database harness')
+    setup,update,base_setup=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:4])
+    public=os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']
+    with tempfile.TemporaryDirectory(prefix='pq-package-ci-') as tmp:
+        root=pathlib.Path(tmp)
+        fresh=root/'fresh'
+        proc,log,get=install(fresh,setup,'pq_fresh',18081,'1.0.37')
+        try:
+            info=call_probe(fresh,'inspect')
+            check(info['owner']==1 and info['worlds']>0 and info['levels']>0,'Missing initial seed/owner')
+        finally: proc.terminate();proc.wait(timeout=10);log.close()
+        old=root/'upgrade'
+        proc,log,get=install(old,base_setup,'pq_upgrade',18082,'1.0.36')
+        try:
+            before=call_probe(old,'prepare',public)
+            env=sha(old/'puzzlequest_app/.env')
+            # Change a signed payload without changing its trusted manifest.
+            corrupt=root/'tampered.zip'
+            with zipfile.ZipFile(update) as src,zipfile.ZipFile(corrupt,'w',zipfile.ZIP_DEFLATED) as dest:
+                modified=False
+                for name in src.namelist():
+                    data=src.read(name)
+                    if name.startswith('payload/') and not name.endswith('/') and not modified:
+                        data+=b'\n';modified=True
+                    dest.writestr(name,data)
+                check(modified,'No payload to tamper')
+            check(call_probe(old,'reject',corrupt)['rejected'],'Tampered payload accepted')
+            check((old/'puzzlequest_app/VERSION').read_text().strip()=='1.0.36','Rejection changed version')
+            result=call_probe(old,'upgrade',update)
+            check(result['installed'] and result['version']=='1.0.37' and result['backup_verified'],'Actual updater failed')
+            after=call_probe(old,'inspect',before['player_id'])
+            check(before['profile']==after['profile'],'Player/wallet/progress changed')
+            check(before['settings']==after['settings'],'Settings changed')
+            check(sha(old/'puzzlequest_app/.env')==env,'Environment changed')
+            check((old/'puzzlequest_app/storage/app/private/ci-upload-marker.txt').read_text()=='preserve me','Private upload changed')
+            check(json.loads(get('/api/v1/status'))['version']=='1.0.37','Upgraded API unavailable')
+            check(b'PuzzleQuest' in get('/admin/login'),'Upgraded admin unavailable')
+        finally: proc.terminate();proc.wait(timeout=10);log.close()
+    print('PASS: exact setup HTTP install, lock, seed, signed update via installed 1.0.36 updater, tamper rejection, authenticated backup readability, preserved data and web health. No production deployment.')
+if __name__=='__main__':main()

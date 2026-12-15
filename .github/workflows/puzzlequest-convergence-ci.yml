@@ -222,3 +222,70 @@ jobs:
           flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
           flutter test --dart-define=ADS_TEST_MODE=false --dart-define=ADMOB_CONFIGURED=true test/ad_production_policy_test.dart
           flutter test test/banner_config_test.dart
+
+  package-acceptance:
+    name: MariaDB real Setup and Update ZIP acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: pq_ci_root_only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    defaults:
+      run:
+        working-directory: PuzzleQuest_Code/backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Hydrate required original artwork
+        working-directory: .
+        run: git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/backend/public/content/**" --exclude=""
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          coverage: none
+          extensions: mbstring, curl, dom, fileinfo, openssl, pdo_mysql, sodium, gd, zip
+      - name: Install production dependencies
+        run: composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
+      - name: Prepare disposable MariaDB databases and exact 1.0.36 base setup
+        working-directory: .
+        env:
+          MYSQL_PWD: pq_ci_root_only
+        run: |
+          mysql -h 127.0.0.1 -u root -e "CREATE DATABASE pq_fresh; CREATE DATABASE pq_upgrade; CREATE USER 'pq_ci'@'%' IDENTIFIED BY 'pq_ci_test_only'; GRANT ALL ON pq_fresh.* TO 'pq_ci'@'%'; GRANT ALL ON pq_upgrade.* TO 'pq_ci'@'%';"
+          git fetch --no-tags origin 8cab1e57ed6c3d1c771104ef1840ea6b32e8c6c4
+          git worktree add --detach "$RUNNER_TEMP/pq-base" 8cab1e57ed6c3d1c771104ef1840ea6b32e8c6c4
+          (cd "$RUNNER_TEMP/pq-base" && git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/backend/public/content/**" --exclude="")
+          BASE="$RUNNER_TEMP/pq-base/PuzzleQuest_Code/backend"
+          cmp "$BASE/composer.lock" PuzzleQuest_Code/backend/composer.lock
+          cp -a PuzzleQuest_Code/backend/vendor "$BASE/vendor"
+          (cd "$BASE" && PUZZLEQUEST_GIT_SHA=8cab1e57ed6c3d1c771104ef1840ea6b32e8c6c4 python3 tools_build_cpanel_setup.py --output "$RUNNER_TEMP/base-setup.zip")
+      - name: Build ephemeral-key exact-source packages
+        run: |
+          python3 -m pip install --disable-pip-version-check pynacl==1.5.0
+          python3 - <<'PY'
+          import base64,os,subprocess
+          from nacl.signing import SigningKey
+          key=SigningKey.generate()
+          env=os.environ.copy()
+          env['PUZZLEQUEST_UPDATE_SIGNING_KEY_B64']=base64.b64encode(bytes(key)).decode()
+          env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']=base64.b64encode(bytes(key.verify_key)).decode()
+          subprocess.run(['python3','tools_build_cpanel_update.py','--out','dist'],env=env,check=True)
+          subprocess.run(['python3','tools_build_cpanel_setup.py','--output','dist/PuzzleQuest-Setup-v1.0.37.zip'],check=True)
+          with open(os.environ['GITHUB_ENV'],'a') as f:f.write('PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64='+env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']+'\n')
+          PY
+      - name: Exercise exact ZIPs using browser installer and installed updater on MariaDB
+        working-directory: .
+        env:
+          PQ_DB_PORT: '3306'
+        run: |
+          python3 .github/scripts/puzzlequest-package-acceptance.py PuzzleQuest_Code/backend/dist/PuzzleQuest-Setup-v1.0.37.zip PuzzleQuest_Code/backend/dist/PuzzleQuest-Update-v1.0.37.zip "$RUNNER_TEMP/base-setup.zip"
