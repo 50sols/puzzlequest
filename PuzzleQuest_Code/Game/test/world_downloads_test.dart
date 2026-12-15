@@ -58,6 +58,35 @@ void main(){
     await downloads.start('animals',[first]);
     expect(requests,2);
   });
+  test('backgrounded download starts no additional asset until foreground',()async{
+    final dir=await Directory.systemTemp.createTemp('pq-paused-transfer-');
+    addTearDown(()=>dir.delete(recursive:true));
+    final entered=Completer<void>(),gate=Completer<http.Response>();
+    var requests=0;
+    final downloads=WorldContentDownloads(store:ContentStore(cacheRoot:dir,
+      client:MockClient((req)async{
+        requests++;
+        if(requests==1){entered.complete();return gate.future;}
+        return http.Response.bytes(utf8.encode('piece'),200);
+      })));
+    addTearDown(downloads.dispose);
+    final running=downloads.start('animals',[sample('animal_one')]);
+    await entered.future;
+    downloads.setForeground(false);
+    gate.complete(http.Response.bytes(utf8.encode('master'),200));
+    // The active transfer can publish verified bytes, but the next transfer
+    // is suspended, without a timer or a retry loop.
+    for(var i=0;i<100&&downloads.stateFor('animals').done==0;i++){
+      await Future<void>.delayed(const Duration(milliseconds:10));
+    }
+    expect(downloads.stateFor('animals').done,1);
+    expect(requests,1);
+    expect(downloads.stateFor('animals').finished,isFalse);
+    downloads.setForeground(true);
+    await running;
+    expect(requests,2);
+    expect(downloads.stateFor('animals').finished,isTrue);
+  });
   test('account switch during a transfer never publishes old progress',()async{
     SharedPreferences.setMockInitialValues({});
     final dir=await Directory.systemTemp.createTemp('pq-owner-transfer-');

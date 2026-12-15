@@ -23,7 +23,21 @@ class WorldContentDownloads extends ChangeNotifier {
   final Map<String,Future<void>> _jobs={};
   int _restoreEpoch=0;
   final Map<String,String> _verifiedPacks={};
-  bool _disposed=false;
+  bool _disposed=false,_foreground=true;
+  Completer<void>? _resumeGate;
+  void _wakeWaiters(){final gate=_resumeGate;_resumeGate=null;if(gate!=null&&!gate.isCompleted)gate.complete();}
+  void setForeground(bool value){
+    if(_disposed||_foreground==value)return;
+    _foreground=value;
+    if(value)_wakeWaiters();
+  }
+  Future<bool> _awaitForeground(int generation)async{
+    while(!_disposed&&generation==_ownerGeneration&&!_foreground){
+      final gate=_resumeGate??=Completer<void>();
+      await gate.future;
+    }
+    return !_disposed&&generation==_ownerGeneration;
+  }
   String? _owner;
   int _ownerGeneration=0;
   String _stamp(List<LevelSpec> levels){
@@ -32,7 +46,7 @@ class WorldContentDownloads extends ChangeNotifier {
   }
   String _packKey(String owner,String world)=>'pq.offline_pack.$owner.$world';
   Future<void> restore(String? owner,List<LevelSpec> catalog) async {
-    if(_owner!=owner){_owner=owner;_ownerGeneration++;_states.clear();_verifiedPacks.clear();_warmedCatalogKey=null;}
+    if(_owner!=owner){_owner=owner;_ownerGeneration++;_wakeWaiters();_states.clear();_verifiedPacks.clear();_warmedCatalogKey=null;}
     if(_disposed||owner==null)return;
     final generation=_ownerGeneration;
     final epoch=++_restoreEpoch;
@@ -72,7 +86,7 @@ class WorldContentDownloads extends ChangeNotifier {
     }
     if(changed&&current())notifyListeners();
   }
-  void clearOwner(){_owner=null;_ownerGeneration++;_restoreEpoch++;_states.clear();_verifiedPacks.clear();_warmedCatalogKey=null;}
+  void clearOwner(){_owner=null;_ownerGeneration++;_restoreEpoch++;_wakeWaiters();_states.clear();_verifiedPacks.clear();_warmedCatalogKey=null;}
   String? _warmedCatalogKey;
 
   /// Sequentially warm every published remote stage, including masters and
@@ -139,7 +153,7 @@ class WorldContentDownloads extends ChangeNotifier {
     _update(id,WorldDownloadState(total:total,running:true));
     try {
       for(final level in levels){
-        if(_disposed||generation!=_ownerGeneration)return;
+        if(!await _awaitForeground(generation))return;
         if(!level.downloadable) {
           // Bundled puzzles ship within the APK and are already offline.
           done++;
@@ -152,17 +166,21 @@ class WorldContentDownloads extends ChangeNotifier {
           throw const FormatException('Published puzzle geometry is invalid');
         }
         // One verified master + every verified playable PNG piece.
+        if(!await _awaitForeground(generation))return;
         await _store.master(level);
         if(!current())return;
         done++;
         _update(id,WorldDownloadState(done:done,total:total,running:true));
         for(final piece in manifest.pieces){
-          if(_disposed||generation!=_ownerGeneration)return;
+          if(!await _awaitForeground(generation))return;
           await _store.bytes(level,piece.imagePath);
           if(!current())return;
           done++;
           _update(id,WorldDownloadState(done:done,total:total,running:true));
-          if(piece.maskPath.isNotEmpty){await _store.bytes(level,piece.maskPath);}
+          if(piece.maskPath.isNotEmpty){
+            if(!await _awaitForeground(generation))return;
+            await _store.bytes(level,piece.maskPath);
+          }
           if(!current())return;
           done++;
           _update(id,WorldDownloadState(done:done,total:total,running:true));
@@ -185,7 +203,7 @@ class WorldContentDownloads extends ChangeNotifier {
   }
 
   @override void dispose(){
-    _disposed=true;
+    _disposed=true;_wakeWaiters();
     _store.dispose();
     super.dispose();
   }

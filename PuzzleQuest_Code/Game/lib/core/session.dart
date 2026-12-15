@@ -236,6 +236,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     _foreground=state==AppLifecycleState.resumed;
     scheduler.setForeground(_foreground);
     api.setBackgroundEnabled(_foreground);
+    worldDownloads.setForeground(_foreground);
     if(_foreground)unawaited(checkServerStatus());
     if(_foreground)unawaited(heartbeatFriendsPresence());
     if(_foreground && authenticated && !reauthenticationRequired){
