@@ -64,16 +64,22 @@ final class Rewards {
         $ttl=match(PerformancePolicy::effective()){'critical'=>90,'high'=>60,default=>30};
         try{
             $cache=\Illuminate\Support\Facades\Cache::store('file');
+            // Invalidation can race a read already computing a projection.
+            // A bounded per-slot generation prevents that old read from
+            // repopulating a valid stale cache after the mutation commits.
             $valid=fn($row)=>is_array($row)&&($row['uid']??null)===$uid&&($row['cycle']??null)===$cycle
-                &&($row['rules']??null)===$rules&&is_array($row['missions']??null);
+                &&($row['rules']??null)===$rules&&is_array($row['missions']??null)
+                &&array_key_exists('generation',$row)&&$row['generation']===$cache->get($key.':generation');
             $row=$cache->get($key);
             if($valid($row)){self::markMissionCache(true);return $row['missions'];}
             $lock=$cache->lock($key.':lock',10);
             if(!$lock->get()){self::markMissionCache(false);return $this->missions($uid);}
             try{
                 $row=$cache->get($key);if($valid($row)){self::markMissionCache(true);return $row['missions'];}
+                $generation=$cache->get($key.':generation');
                 $rows=$this->missions($uid);
-                $cache->put($key,['uid'=>$uid,'cycle'=>$cycle,'rules'=>$rules,'missions'=>$rows],$ttl);
+                if($generation===$cache->get($key.':generation'))
+                    $cache->put($key,['uid'=>$uid,'cycle'=>$cycle,'rules'=>$rules,'generation'=>$generation,'missions'=>$rows],$ttl);
                 self::markMissionCache(false);return $rows;
             }finally{$lock->release();}
         }catch(\Throwable $e){self::markMissionCache(false);return $this->missions($uid);}
@@ -84,7 +90,14 @@ final class Rewards {
     }
     public static function invalidateMissionProjection(int $uid): void {
         $forget=static function()use($uid){
-            try{\Illuminate\Support\Facades\Cache::store('file')->forget(self::missionSlot($uid));}catch(\Throwable $e){}
+            try{
+                $cache=\Illuminate\Support\Facades\Cache::store('file');
+                $key=self::missionSlot($uid);
+                // Generation retention exceeds the maximum display TTL;
+                // both keys use the same fixed 2048-slot address space.
+                $cache->put($key.':generation',bin2hex(random_bytes(16)),600);
+                $cache->forget($key);
+            }catch(\Throwable $e){}
         };
         if(DB::transactionLevel()>0)DB::afterCommit($forget);else $forget();
     }
