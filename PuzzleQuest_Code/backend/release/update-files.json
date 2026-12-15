@@ -7,6 +7,7 @@
   "files": [
     "app/Http/Controllers/AdminController.php",
     "app/Http/Controllers/GameController.php",
+    "app/Http/Controllers/OfflineDownloadController.php",
     "app/Http/Controllers/PerformanceCenterController.php",
     "app/Http/Middleware/PlayerAuth.php",
     "app/Http/Middleware/SecurityHeaders.php",
@@ -17,9 +18,14 @@
     "app/Services/PerformanceMetrics.php",
     "app/Services/Rewards.php",
     "app/Services/Updates.php",
+    "bootstrap/app.php",
+    "config/admin_forms.php",
     "config/puzzlequest.php",
     "resources/views/admin/module.blade.php",
-    "resources/views/admin/performance-center.blade.php"
+    "resources/views/admin/performance-center.blade.php",
+    "resources/views/admin/update-status.blade.php",
+    "routes/console.php",
+    "routes/web.php"
   ],
   "notes": "Production incident follow-up: bounded mission read cache, privacy-revalidated activity candidate, sampled client versions/cache metrics, streamed backup and update state.",
   "supported_from_versions": [

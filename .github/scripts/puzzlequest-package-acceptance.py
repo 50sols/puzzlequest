@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Disposable MariaDB package acceptance. Never point this at production."""
-import hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time, urllib.request, urllib.parse, http.cookiejar, zipfile, shutil
+import hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time, urllib.request, urllib.parse, http.cookiejar, zipfile, shutil, base64
+from nacl.signing import SigningKey
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 PROBE=ROOT/'.github/scripts/puzzlequest-package-probe.php'
 HOST='127.0.0.1'
@@ -104,6 +105,35 @@ def restore_failure(root, base_setup, update, public):
         check((recovered_app/'storage/app/private/ci-upload-marker.txt').read_text()=='preserve me','Recovered upload mismatch')
         print('PASS: injected mid-apply failure, recovery_required + maintenance, authenticated backup restored into isolated MariaDB and file tree; original version/data/settings verified.')
     finally:proc.terminate();proc.wait(timeout=10);log.close()
+def exercise_new_scheduler(fresh, root, get):
+    app=fresh/'puzzlequest_app'
+    signer=SigningKey.generate()
+    public=base64.b64encode(bytes(signer.verify_key)).decode()
+    before=call_probe(fresh,'prepare',public)
+    support=app/'storage/app/private/support'
+    support.mkdir(parents=True,exist_ok=True)
+    (support/'ci-upload.txt').write_text('private attachment')
+    version=(app/'config/puzzlequest.php').read_text()
+    target=version.replace("'version' => '1.0.38'","'version' => '1.0.39'")
+    check(target!=version,'Cannot create isolated successor fixture')
+    payload={'config/puzzlequest.php':target.encode(),'resources/ci-scheduler-marker.txt':b'CI only'}
+    manifest={'product':'PuzzleQuest','schema_version':1,'deployment_layout':'cpanel_fixed_subdomain_v1',
+              'version':'1.0.39','from_version':'1.0.38','php_min':'8.3.0',
+              'files':{k:hashlib.sha256(v).hexdigest() for k,v in payload.items()},'migrations':[]}
+    body=json.dumps(manifest,separators=(',',':')).encode()
+    fixture=root/'ephemeral-queue-test.zip'
+    with zipfile.ZipFile(fixture,'w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('release.json',body)
+        z.writestr('release.sig',base64.b64encode(signer.sign(body).signature))
+        for k,v in payload.items():z.writestr('payload/'+k,v)
+    result=call_probe(fresh,'queue_test',fixture)
+    check(result['installed'] and result['backup_verified'],'New scheduler/backup did not pass')
+    check((app/'VERSION').read_text().strip()=='1.0.39','Queued fixture version wrong')
+    check(json.loads(get('/api/v1/status'))['version']=='1.0.39','Queued update health failed')
+    after=call_probe(fresh,'inspect',before['player_id'])
+    check(after['profile']==before['profile'] and after['settings']==before['settings'],'Queued update changed player/settings')
+    check((support/'ci-upload.txt').read_text()=='private attachment','Queued update changed private attachment')
+    print('PASS: isolated ephemeral successor queued, duplicate refused, actual worker applies, new encrypted backup contains private support attachment, data preserved; fixture not published.')
 def main():
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('PQ_DB_PORT')!='3306':
         raise RuntimeError('CI-only disposable database harness')
@@ -116,6 +146,7 @@ def main():
         try:
             info=call_probe(fresh,'inspect')
             check(info['owner']==1 and info['worlds']>0 and info['levels']>0,'Missing initial seed/owner')
+            exercise_new_scheduler(fresh,root,get)
         finally: proc.terminate();proc.wait(timeout=10);log.close()
         old=root/'upgrade'
         proc,log,get=install(old,base_setup,'pq_upgrade',18082,'1.0.37')

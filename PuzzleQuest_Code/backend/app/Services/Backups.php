@@ -5,6 +5,12 @@ use Illuminate\Support\Facades\{DB,Storage,Schema};
 use Illuminate\Support\Str;
 final class Backups {
     public function create(): array {
+        $lock=fopen(storage_path('framework/backup-operation.lock'),'c+');
+        if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);throw new \RuntimeException('Another backup is running');}
+        $mask=umask(0077);
+        try{return $this->createLocked();}finally{umask($mask);flock($lock,LOCK_UN);fclose($lock);}
+    }
+    private function createLocked(): array {
         Storage::disk('local')->makeDirectory('backups');$id=now()->format('Ymd-His').'-'.Str::uuid();$temporary=Storage::disk('local')->path('backups/'.$id.'.zip.part');$zip=new \ZipArchive();if($zip->open($temporary,\ZipArchive::CREATE|\ZipArchive::OVERWRITE)!==true)throw new \RuntimeException('Backup storage unavailable');
         $dumpFiles=[];
         try{$schema=[];foreach(Schema::getTables()as$table){$name=$table['name'];if(!preg_match('/^[A-Za-z0-9_]+$/D',$name))throw new \RuntimeException('Unsafe database identifier');
@@ -34,10 +40,21 @@ final class Backups {
                     $this->addFile($zip,$file->getPathname(),$root['archive'].$relative);
                 }
             }
-            foreach(['artisan','composer.json','composer.lock']as$file)$zip->addFile(base_path($file),'files/'.$file);$zip->addFromString('backup.json',Json::encode(['version'=>config('puzzlequest.version'),'created_at'=>now()->toIso8601String(),'requires_same_app_key'=>true,'contains_env'=>false]));
+            // Durable private support attachments; exclude backup archives,
+            // generated exports, cache, secrets and transient staging trees.
+            $support=Storage::disk('local')->path('support');
+            if(is_dir($support)&&!is_link($support)){
+                foreach(new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($support,\FilesystemIterator::SKIP_DOTS))as$file){
+                    if(!$file->isFile()||$file->isLink())continue;
+                    $relative=substr($file->getPathname(),strlen($support)+1);
+                    if(preg_match('~^[A-Za-z0-9_.@/-]+$~D',$relative)&&!in_array('..',explode('/',$relative),true))
+                        $this->addFile($zip,$file->getPathname(),'private/support/'.$relative);
+                }
+            }
+            foreach(['artisan','composer.json','composer.lock']as$file)$this->addFile($zip,base_path($file),'files/'.$file);$zip->addFromString('backup.json',Json::encode(['version'=>config('puzzlequest.version'),'created_at'=>now()->toIso8601String(),'requires_same_app_key'=>true,'contains_env'=>false]));
         }catch(\Throwable $e){try{$zip->close();}finally{foreach($dumpFiles as $dump)@unlink($dump);@unlink($temporary);}throw $e;}
-        try{if(!$zip->close())throw new \RuntimeException('Backup archive close failed');}finally{foreach($dumpFiles as $dump)@unlink($dump);}
-        $relative='backups/'.$id.'.pqb';$target=Storage::disk('local')->path($relative);$partial=$target.'.part';try{$this->encrypt($temporary,$partial);chmod($partial,0600);if(!rename($partial,$target))throw new \RuntimeException('Cannot publish backup');}finally{@unlink($temporary);@unlink($partial);}return ['path'=>$relative,'sha256'=>hash_file('sha256',Storage::disk('local')->path($relative)),'created_at'=>now()->toIso8601String()];
+        try{if(!$zip->close())throw new \RuntimeException('Backup archive close failed');}catch(\Throwable $e){@unlink($temporary);throw $e;}finally{foreach($dumpFiles as $dump)@unlink($dump);}
+        $relative='backups/'.$id.'.pqb';$target=Storage::disk('local')->path($relative);$partial=$target.'.part';try{$this->encrypt($temporary,$partial);chmod($partial,0600);$digest=hash_file('sha256',$partial);if(!is_string($digest)||!rename($partial,$target))throw new \RuntimeException('Cannot publish backup');}finally{@unlink($temporary);@unlink($partial);}return ['path'=>$relative,'sha256'=>$digest,'created_at'=>now()->toIso8601String()];
     }
     private function addFile(\ZipArchive $zip,string $source,string $name): void {
         if(!$zip->addFile($source,$name))throw new \RuntimeException('Cannot archive backup file');

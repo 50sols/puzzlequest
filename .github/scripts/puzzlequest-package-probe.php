@@ -66,6 +66,30 @@ elseif($action==='prepare'){
 }elseif($action==='reject'){
     try{app(\App\Services\Updates::class)->verify($argv[3]);$out=['rejected'=>false];}
     catch(\RuntimeException $e){$out=['rejected'=>true];}
+}elseif($action==='queue_test'){
+    $updates=app(\App\Services\Updates::class);
+    $verified=$updates->verify($argv[3]);
+    @unlink(storage_path('framework/pq-scheduler-heartbeat'));
+    $refused=false;try{$updates->enqueue($verified['id']);}catch(\RuntimeException $e){$refused=true;}
+    ensure($refused,'Unconfirmed cron must not accept a queued update');
+    \App\Services\Updates::schedulerHeartbeat();
+    ensure($updates->enqueue($verified['id'])['state']==='queued','Queue failed');
+    $refused=false;try{$updates->enqueue($verified['id']);}catch(\RuntimeException $e){$refused=true;}
+    ensure($refused,'Duplicate queue accepted');
+    ensure($updates->runQueued(),'Scheduler did not process update');
+    $row=DB::table('system_releases')->where('id',$verified['id'])->first();
+    ensure($row->state==='installed'&&$row->backup_path,'Queued update failed');
+    $plain=$base.'/storage/framework/ci-new-backup.zip';
+    app(\App\Services\Backups::class)->decrypt(Storage::disk('local')->path($row->backup_path),$plain);
+    try{
+        $zip=new ZipArchive();
+        ensure($zip->open($plain,ZipArchive::CHECKCONS)===true,'New backup unreadable');
+        ensure($zip->getFromName('private/support/ci-upload.txt')==='private attachment','Private upload missing in new backup');
+        ensure($zip->locateName('database/users.jsonl')!==false,'New backup missing database data');
+        $zip->close();
+    }finally{unlink($plain);}
+    ensure(!glob(storage_path('app/private/backups/*.part*')),'Temporary plaintext or partial encrypted backup left behind');
+    $out=['installed'=>true,'backup_verified'=>true];
 }elseif($action==='fail_upgrade'){
     $updates=app(\App\Services\Updates::class);
     $verified=$updates->verify($argv[3]);
