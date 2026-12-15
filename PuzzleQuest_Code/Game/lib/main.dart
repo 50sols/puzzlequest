@@ -163,10 +163,10 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
         builder:(ctx)=>AlertDialog(
           title:Text(session.tr('⚔️ تحدي بازل جديد','⚔️ New puzzle challenge')),
           content:Column(mainAxisSize:MainAxisSize.min,children:[
-            Text(session.tr('لا يبدأ التحدي المباشر قبل جاهزية الجهازين.',
+            Text(invite['mode']=='general'?session.tr('تحدي عام لمدة 48 ساعة؛ العب المراحل العادية.','General challenge for 48 hours; play normal stages.'):session.tr('لا يبدأ التحدي المباشر قبل جاهزية الجهازين.',
               'Live matches start only after both devices are ready.')),
             const SizedBox(height:8),
-            Text('${localized(invite['world_title'],session.arabic)} • '
+            if(invite['mode']!='general')Text('${localized(invite['world_title'],session.arabic)} • '
               '${session.tr('المرحلة','Stage')} ${number(invite['level_number'])}',
               textAlign:TextAlign.center),
           ]),
@@ -372,7 +372,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
         });
       }
       final showFooterBanner = session.ready && session.authenticated &&
-          !session.offline && PuzzleAdPolicy.instance.bannerEnabled &&
+          session.activeGameplayChallenge==null && !session.offline && PuzzleAdPolicy.instance.bannerEnabled &&
           PuzzleAdPolicy.instance.unit('banner') != null;
       return MaterialApp(
     navigatorKey:_navigator,
