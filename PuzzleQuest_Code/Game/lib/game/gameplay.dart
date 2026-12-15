@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'package:crypto/crypto.dart';
 import '../core/ads_service.dart';
+import '../core/api.dart' show ApiException;
 import '../core/content.dart';
 import '../widgets/flying_puzzle_loader.dart';
 import '../widgets/arena_voice_panel.dart';
