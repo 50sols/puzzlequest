@@ -15,6 +15,8 @@ final class CatalogVisibilityController extends Controller {
         $d=$r->validate([
             'player'=>'nullable|integer|exists:users,id',
             'world'=>'nullable|string|max:100',
+            'category'=>'nullable|string|max:36',
+            'status'=>'nullable|in:included,hidden,missing_from_catalog,missing_revision,invalid_revision,revision_mismatch,unknown,locked',
             'q'=>'nullable|string|max:100',
             'issues'=>'nullable|boolean',
             'verify'=>'nullable|string|max:100',
@@ -32,11 +34,13 @@ final class CatalogVisibilityController extends Controller {
         $revisions=DB::table('content_revisions')->whereIn('id',
             $levels->pluck('active_revision_id')->filter()->unique()->values()->all())
             ->get()->keyBy('id');
-        $catalog=null;$hash=null;$error=false;
+        $catalog=null;$hash=null;$stableHash=null;$error=false;
         try{
             $envelope=app(Game::class)->catalog($uid);
             $catalog=$envelope['catalog'];
             $hash=$envelope['sha256'];
+            $stable=$catalog;unset($stable['generated_at']);
+            $stableHash=hash('sha256',Json::encode($stable));
         }catch(\Throwable $e){
             // An inaccessible catalog is unknown, not a proof of unpublication.
             $error=true;
@@ -67,7 +71,7 @@ final class CatalogVisibilityController extends Controller {
             }
             $title=Json::read($level->title);
             $rows[]=[
-                'id'=>$level->id,'world'=>$level->world_id,'title'=>$title,
+                'id'=>$level->id,'world'=>$level->world_id,'category'=>$world?->category_id,'title'=>$title,
                 'position'=>$level->position,'code'=>$level->display_code,
                 'published'=>(bool)$level->published,'expected'=>$expected,
                 'returned'=>$error?null:(bool)$sent,
@@ -80,7 +84,8 @@ final class CatalogVisibilityController extends Controller {
         foreach($worlds as $world){
             $all=collect($rows)->where('world',$world->id);
             $summary[]=[
-                'id'=>$world->id,'title'=>Json::read($world->title),
+                'id'=>$world->id,'title'=>Json::read($world->title),'category'=>$world->category_id,
+                'first_level'=>$apiWorlds->get($world->id)['first_level']['display_code']??null,
                 'published'=>(bool)$world->published,
                 'expected'=>$all->where('expected',true)->count(),
                 'returned'=>$error?null:$all->where('returned',true)->count(),
@@ -96,9 +101,12 @@ final class CatalogVisibilityController extends Controller {
             'returned'=>$error?null:$apiLevels->count(),
             'missing'=>$error?null:$all->where('expected',true)->where('returned',false)->count(),
             'issues'=>$all->filter(fn($row)=>!in_array($row['reason'],['included','hidden'],true))->count(),
+            'locked'=>$uid===null||$error?null:$all->where('returned',true)->where('unlocked',false)->count(),
         ];
         $filtered=$all->filter(function($row)use($d){
             if(!empty($d['world'])&&$row['world']!==$d['world'])return false;
+            if(!empty($d['category'])&&$row['category']!==$d['category'])return false;
+            if(!empty($d['status'])&&($d['status']==='locked'?$row['unlocked']!==false:$row['reason']!==$d['status']))return false;
             if(!empty($d['issues'])&&in_array($row['reason'],['included','hidden'],true))return false;
             if(!empty($d['q'])&&!str_contains(mb_strtolower($row['id'].' '.$row['code'].' '.json_encode($row['title'],JSON_UNESCAPED_UNICODE)),mb_strtolower($d['q'])))return false;
             return true;
@@ -109,7 +117,8 @@ final class CatalogVisibilityController extends Controller {
         ]);
         return response()->view('admin.catalog-visibility',[
             'stats'=>$stats,'summary'=>$summary,'items'=>$items,'admin'=>$admin,
-            'filters'=>$d,'error'=>$error,'hash'=>$hash,'checkedAt'=>now(),
+            'filters'=>$d,'error'=>$error,'hash'=>$hash,'stableHash'=>$stableHash,'checkedAt'=>now(),
+            'categories'=>DB::table('world_categories')->orderBy('position')->get(),
             'schema'=>$catalog['schema_version']??null,'version'=>app(Updates::class)->version(),
             'ar'=>($d['lang']??'ar')==='ar',
         ])->header('Cache-Control','private, no-store');
