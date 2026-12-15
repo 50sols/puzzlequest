@@ -76,6 +76,33 @@ elseif($action==='prepare'){
     ensure($updates->enqueue($verified['id'])['state']==='queued','Queue failed');
     $refused=false;try{$updates->enqueue($verified['id']);}catch(\RuntimeException $e){$refused=true;}
     ensure($refused,'Duplicate queue accepted');
+    // Competing scheduler: a failed lock acquisition must not cancel the owner-authorized queue.
+    $operation=fopen(storage_path('framework/update-operation.lock'),'c+');
+    ensure($operation!==false&&flock($operation,LOCK_EX|LOCK_NB),'Cannot hold competing update lock');
+    try{
+        ensure($updates->runQueued(),'Queued job not observed');
+        ensure(DB::table('system_releases')->where('id',$verified['id'])->value('state')==='queued','Competing worker cancelled a queued job');
+    }finally{flock($operation,LOCK_UN);fclose($operation);}
+    // Backup contention must not strand the healthy pre-apply site in maintenance.
+    $oldVersion=$updates->version();
+    $backupLock=fopen(storage_path('framework/backup-operation.lock'),'c+');
+    ensure($backupLock!==false&&flock($backupLock,LOCK_EX|LOCK_NB),'Cannot hold competing backup lock');
+    try{
+        ensure($updates->runQueued(),'Queued backup failure not observed');
+        $failed=DB::table('system_releases')->where('id',$verified['id'])->first();
+        ensure($failed->state==='failed'&&$failed->backup_path===null,'Pre-apply failure not recorded safely');
+        ensure(!app()->isDownForMaintenance()&&$updates->version()===$oldVersion,'Pre-apply failure stranded site or changed version');
+        ensure(!is_file(resource_path('ci-scheduler-marker.txt')),'Pre-apply failure changed payload');
+    }finally{flock($backupLock,LOCK_UN);fclose($backupLock);}
+    // Explicit re-verification required after failure; never retry the failed row automatically.
+    $verified=$updates->verify($argv[3]);
+    \Illuminate\Support\Facades\Artisan::call('down',['--retry'=>60]);
+    try{
+        $refused=false;try{$updates->install($verified['id']);}catch(\RuntimeException $e){$refused=true;}
+        ensure($refused&&app()->isDownForMaintenance(),'Existing maintenance was bypassed');
+        ensure(DB::table('system_releases')->where('id',$verified['id'])->value('state')==='verified','Existing maintenance changed release state');
+    }finally{\Illuminate\Support\Facades\Artisan::call('up');}
+    ensure($updates->enqueue($verified['id'])['state']==='queued','Reverified queue failed');
     ensure($updates->runQueued(),'Scheduler did not process update');
     $row=DB::table('system_releases')->where('id',$verified['id'])->first();
     ensure($row->state==='installed'&&$row->backup_path,'Queued update failed');
