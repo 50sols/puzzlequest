@@ -1,7 +1,19 @@
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:puzzlequest_game/game/puzzle_clock_sync.dart';
 
 void main() {
+  test('clock writes serialize rapid lifecycle changes and recover from failure',()async{
+    final actions=PuzzleClockActions(),gate=Completer<void>();
+    final sequence=<String>[];
+    final pause=actions.run(()async{sequence.add('pause');await gate.future;throw StateError('network');});
+    final failure=expectLater(pause,throwsStateError);
+    final resume=actions.run(()async{sequence.add('resume');});
+    await Future<void>.delayed(Duration.zero);
+    expect(sequence,['pause']);
+    gate.complete();await failure;await resume;
+    expect(sequence,['pause','resume']);
+  });
   test('active live re-entry requires exact prior entry or server placement',(){
     expect(canResumeLiveEpoch(epoch:1000,serverNow:5000,confirmed:true,
       enteredEpoch:null,hasServerPlacement:false),isFalse);

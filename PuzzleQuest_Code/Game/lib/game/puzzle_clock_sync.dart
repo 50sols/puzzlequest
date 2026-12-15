@@ -61,3 +61,14 @@ bool canResumeLiveEpoch({required int epoch,required int serverNow,
   return confirmed&&epoch>0&&serverNow>=epoch&&
       (enteredEpoch==epoch||hasServerPlacement);
 }
+
+/// Serialize pause/resume writes, including rapid background/foreground changes.
+/// A failed action must never poison the next queued action.
+class PuzzleClockActions {
+  Future<void> _tail=Future<void>.value();
+  Future<void> run(Future<void> Function() action){
+    final next=_tail.then((_)=>action());
+    _tail=next.catchError((Object _){});
+    return next;
+  }
+}
