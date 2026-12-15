@@ -168,3 +168,7 @@ AP12/D06/A06/A11: filter verified reward IDs before the 12-item rotating pending
 ## Isolated failure and recovery rehearsal
 
 F08/AP16: extend package acceptance with a disposable 1.0.36 instance, block a file replacement after maintenance/backup, require recovery_required and maintenance with unchanged VERSION/.env. Decrypt authenticated backup, restore code/public files and database schema/data into a separate empty MariaDB and cPanel-layout tree, retain original APP_KEY and private upload, verify old version/player/wallet/progress/encrypted setting. CI-only script and credentials are test-only; no production recovery hook or payload path. Previous real ZIP acceptance job 152378366339 passed; new recovery gate needs exact-head verification.
+
+## Protected signed operator candidate path
+
+Owner requests a Dashboard update for real cPanel verification. Existing v1.0.37 workflow is not registered on default main yet; the remote GH CLI confirmed this. Explicit release-branch candidate commit starts the existing release workflow, with new exact-SHA convergence gate requiring Laravel, Flutter and real MariaDB package acceptance jobs all successful before protected release-signing environment. No change to environment restrictions, signing key, main-only final release semantics or production deployment. The signed candidate, if allowed and successful, is for operator testing; final production certification and merge remain subject to physical-device/hosting gates. No artifact claimed until actual upload succeeds.
