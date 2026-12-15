@@ -44,6 +44,7 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
     _epoch++;
     final wasJoined=_joined;
     _joined=false;_muted=true;_peerJoined=false;_peerMuted=true;
+    s.releaseVoiceAudio(this);
     _timer?.cancel();_timer=null;
     final stream=_local;_local=null;
     // Release the actual microphone immediately, even when the API is down.
@@ -55,6 +56,7 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       try{await stream.dispose();}catch(_){}
     }
     await _closePeer();
+    try{await Helper.setSpeakerphoneOn(false);}catch(_){}
     _generation=-1;_cursor=0;
     if(inform&&wasJoined){try{await s.api.post(_endpoint,{'action':'leave'});}catch(_){}}
     _closing=false;
@@ -77,6 +79,9 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       if(stream.getAudioTracks().isEmpty){await stream.dispose();throw StateError('No microphone');}
       for(final track in stream.getAudioTracks()){track.enabled=false;}
       _local=stream;
+      s.holdVoiceAudio(this);
+      // Native routing is best effort; joining the room remains optional.
+      try{await Helper.setSpeakerphoneOn(true);}catch(_){}
       // Clear stale consent from an interrupted previous app instance.
       await s.api.post(_endpoint,{'action':'leave'});
       await s.api.post(_endpoint,{'action':'join'});
@@ -121,7 +126,7 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       unawaited(_send('ice',{
         'candidate':c,'sdpMid':candidate.sdpMid??'',
         'sdpMLineIndex':candidate.sdpMLineIndex!,
-      },generation).catchError((Object _){}));
+      },generation).catchError((Object _){if(mounted&&_joined)setState(()=>_failed=true);}));
     };
     for(final track in stream.getAudioTracks()){
       await pc.addTrack(track,stream);
