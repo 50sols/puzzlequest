@@ -37,6 +37,35 @@ void main() {
     await assertion;
   });
 
+  test('late mutation and private export responses cannot cross account generations', () async {
+    final mutation=Completer<http.Response>();
+    final export=Completer<http.Response>();
+    final api=ApiClient(client:MockClient((request) =>
+      request.method=='POST'?mutation.future:export.future));
+    addTearDown(api.dispose);
+    api.token='account-a';
+    final write=api.post('missions/claim');
+    final download=api.downloadPrivateZip('12345678-1234-1234-1234-123456789abc');
+    final stale=isA<ApiException>().having((e)=>e.status,'status',499);
+    final writeCheck=expectLater(write,throwsA(stale));
+    final exportCheck=expectLater(download,throwsA(stale));
+    api.token='account-b';
+    mutation.complete(http.Response('{"wallet":{"coins":100}}',200));
+    export.complete(http.Response.bytes([0x50,0x4b,0,0],200));
+    await Future.wait([writeCheck,exportCheck]);
+  });
+
+  test('disposed transport rejects new mutations without sending', () async {
+    var calls=0;
+    final api=ApiClient(client:MockClient((request) async {
+      calls++;return http.Response('{}',200);
+    }));
+    api.dispose();
+    await expectLater(api.post('missions/claim'),
+      throwsA(isA<ApiException>().having((e)=>e.status,'status',499)));
+    expect(calls,0);
+  });
+
   test('503 optional read honors backoff; writes remain independent', () async {
     var count = 0;
     final api = ApiClient(client: MockClient((request) async {

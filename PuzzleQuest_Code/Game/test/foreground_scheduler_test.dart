@@ -27,6 +27,22 @@ void main(){
     expect(calls,2);
     scheduler.dispose();
   });
+  testWidgets('re-registration preserves an active task guard',(tester)async{
+    final scheduler=ForegroundScheduler();
+    final owner=Object();var first=0,second=0;
+    final gate=Completer<void>();
+    scheduler.register(owner,'read',seconds:()=>1,run:()async{first++;await gate.future;});
+    await tester.pump(const Duration(seconds:1));
+    expect(first,1);
+    scheduler.register(owner,'read',seconds:()=>1,run:()async{second++;});
+    await tester.pump(const Duration(seconds:5));
+    expect(second,0);
+    gate.complete();await tester.pump();
+    await tester.pump(const Duration(seconds:1));
+    expect(second,1);
+    expect(first,1);
+    scheduler.dispose();
+  });
   testWidgets('dynamic interval and visibility gate',(tester)async{
     final scheduler=ForegroundScheduler();
     final owner=Object();var calls=0,interval=2;var visible=false;

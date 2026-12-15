@@ -15,7 +15,13 @@ class ForegroundScheduler {
   }){
     if(_disposed)return;
     final tasks=_owners.putIfAbsent(owner,()=>{});
-    tasks[name]=_ScheduledTask(seconds,run,enabled,_tick);
+    final existing=tasks[name];
+    if(existing!=null){
+      // Keep cadence and the in-flight guard across screen rebuilds.
+      existing.seconds=seconds;existing.run=run;existing.enabled=enabled;
+    }else{
+      tasks[name]=_ScheduledTask(seconds,run,enabled,_tick);
+    }
     _ensureTimer();
   }
   void remove(Object owner){
@@ -61,9 +67,9 @@ class ForegroundScheduler {
 }
 class _ScheduledTask {
   _ScheduledTask(this.seconds,this.run,this.enabled,this.lastTick);
-  final int Function() seconds;
-  final Future<void> Function() run;
-  final bool Function()? enabled;
+  int Function() seconds;
+  Future<void> Function() run;
+  bool Function()? enabled;
   int lastTick;
   bool running=false;
 }

@@ -39,6 +39,13 @@ class ApiClient {
     _activityAt = null;
   }
   int _sessionGeneration = 0;
+  // Discard previous-account responses even for mutations. A remote write
+  // may already have committed; never retry it here.
+  void _ensureCurrent(int generation, {int staleStatus=499}) {
+    if (_disposed || generation != _sessionGeneration) {
+      throw ApiException(staleStatus, 'Session changed');
+    }
+  }
   Map<String,dynamic>? _activity;
   DateTime? _activityAt;
   final _random = Random();
@@ -143,6 +150,8 @@ class ApiClient {
 
   Future<Map<String, dynamic>> _send(String method, String path,
       [Map<String, dynamic>? body, bool idempotent = false, String? operationKey, bool background=false]) async {
+    final generation = _sessionGeneration;
+    _ensureCurrent(generation);
     final headers = <String, String>{
       'Accept': 'application/json',
       'X-PQ-Read-Coordinator': '1',
@@ -157,6 +166,7 @@ class ApiClient {
       request.headers.addAll(headers);
       if (body != null) request.body = jsonEncode(body);
       final response = await _http.send(request).then(http.Response.fromStream).timeout(const Duration(seconds:20));
+      _ensureCurrent(generation, staleStatus: method=='GET'?401:499);
       Map<String, dynamic> decoded;
       try {
         final value = jsonDecode(response.body);
@@ -175,13 +185,16 @@ class ApiClient {
       return decoded;
     } on ApiException {
       rethrow;
-    } catch (error) {
-      throw ApiException(0, 'Connection unavailable: $error');
+    } catch (_) {
+      _ensureCurrent(generation, staleStatus: method=='GET'?401:499);
+      throw const ApiException(0, 'Connection unavailable');
     }
   }
   /// Fetch personal exports with the player's bearer token. Never move the
   /// token to a browser, redirect, or untrusted domain.
   Future<Uint8List> downloadPrivateZip(String exportId) async {
+    final generation = _sessionGeneration;
+    _ensureCurrent(generation);
     if (!RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(exportId)) {
       throw const ApiException(400,'Invalid export identifier');
     }
@@ -190,6 +203,7 @@ class ApiClient {
     request.headers['Accept']='application/zip';
     if(token!=null)request.headers['Authorization']='Bearer $token';
     final result=await _http.send(request).then(http.Response.fromStream).timeout(const Duration(seconds:50));
+    _ensureCurrent(generation);
     if(result.statusCode!=200)throw ApiException(result.statusCode,'Export is not yet available');
     final bytes=result.bodyBytes;
     if(bytes.length<4 || bytes[0]!=0x50 || bytes[1]!=0x4B) {
@@ -202,6 +216,8 @@ class ApiClient {
   Future<Map<String,dynamic>> multipartSupport({
     required Map<String,String> fields, Uint8List? image, String? filename,
   }) async {
+    final generation = _sessionGeneration;
+    _ensureCurrent(generation);
     final req=http.MultipartRequest('POST',url('support/tickets'));
     req.followRedirects=false;
     req.headers['Accept']='application/json';
@@ -215,6 +231,7 @@ class ApiClient {
       req.files.add(http.MultipartFile.fromBytes('image',image,filename:'support.$ext'));
     }
     final response=await _http.send(req).then(http.Response.fromStream).timeout(const Duration(seconds:40));
+    _ensureCurrent(generation);
     Map<String,dynamic> data;
     try{data=objJson(jsonDecode(response.body));}
     catch(_){throw ApiException(response.statusCode,'Invalid support response');}
