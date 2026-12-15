@@ -227,12 +227,12 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Only the server can validate attempts, balances and claimed rewards.
   /// Never sync local practice journals, nor race the mounted gameplay widget.
-  Future<bool> _reconcileStoredAttempts(String bearer) async {
+  Future<bool> _reconcileStoredAttempts(String bearer,Object? verifiedPlayerId) async {
     // The mounted level owns its journal, including while art is loading.
     if(_mountedGameplayScreens>0)return false;
     var changed=false;
     final prefs=await SharedPreferences.getInstance();
-    for(final key in prefs.getKeys().where((k)=>k.startsWith('pq.active_attempt.'))){
+    for(final key in prefs.getKeys().where((k)=>AttemptStorage.visibleActiveKey(k,AttemptStorage.ownerScope(verifiedPlayerId)))){
       if(api.token!=bearer)return changed;
       final attemptId=prefs.getString(key);
       if(attemptId==null || attemptId.isEmpty ||
@@ -288,7 +288,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     try{
       var current=await api.get('me');
       if(api.token!=bearer)return false;
-      final applied=await _reconcileStoredAttempts(bearer);
+      final applied=await _reconcileStoredAttempts(bearer,current['id']);
       if(api.token!=bearer)return false;
       if(applied)current=await api.get('me');
       if(api.token!=bearer)return false;

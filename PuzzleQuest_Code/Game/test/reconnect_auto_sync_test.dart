@@ -105,6 +105,23 @@ void main() {
     }finally{session.dispose();}
   });
 
+  test('reconnect does not inspect another account scoped attempt', () async {
+    final prefs=await SharedPreferences.getInstance();
+    final foreignKey=AttemptStorage.scoped('pq.active_attempt.level_001','9');
+    await prefs.setString(foreignKey,'foreign-attempt');
+    final calls=<String>[];
+    final api=ApiClient(client:MockClient((request) async {
+      calls.add(request.url.path);
+      return http.Response(request.url.path.endsWith('/me')?'{"id":5}':'{}',200);
+    }))..token='review-token';
+    final session=PuzzleSession(client:api)..offline=true;
+    try{
+      await session.recoverOnline();
+      expect(calls.where((path)=>path.contains('/attempts/')),isEmpty);
+      expect(prefs.getString(foreignKey),'foreign-attempt');
+    }finally{session.dispose();}
+  });
+
   test('offline practice never posts fictitious progress on reconnect', () async {
     final prefs=await SharedPreferences.getInstance();
     await prefs.setString('pq.practice_attempt.level_001','practice_level_001');

@@ -88,10 +88,16 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   DateTime _lastSaveRetry=DateTime.fromMillisecondsSinceEpoch(0);
   final Stopwatch _stopwatch=Stopwatch();
   bool get _challenge=>widget.challengeId!=null;
-  String get _activeStorageKey=>_challenge
+  late final String? _attemptBearer=widget.session.api.token;
+  late final String _attemptScope=AttemptStorage.ownerScope(widget.session.player['id']);
+  bool get _sameAttemptAccount=>widget.session.api.token==_attemptBearer&&
+    AttemptStorage.ownerScope(widget.session.player['id'])==_attemptScope;
+  String get _legacyActiveStorageKey=>_challenge
     ?'pq.challenge_attempt.${widget.challengeId}'
     :widget.practice?'pq.practice_attempt.${widget.level.id}':
       'pq.active_attempt.${widget.level.id}';
+  String get _activeStorageKey=>AttemptStorage.scoped(_legacyActiveStorageKey,_attemptScope);
+  String get _creationStorageKey=>AttemptStorage.scoped('pq.attempt_creation_op.${widget.level.id}',_attemptScope);
   final ValueNotifier<int> _hudRemaining=ValueNotifier<int>(0);
   Timer? _ticker;
   Timer? _liveTimer;
@@ -205,6 +211,11 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   @override
   void initState(){
     super.initState();
+    // Capture the original identity before any asynchronous initialization.
+    assert(_sameAttemptAccount);
+    // Force initialization outside assertions in release mode as well.
+    final originalAccount=_sameAttemptAccount;
+    if(!originalAccount)return;
     widget.session.enterGameplay(owner:this,challengeId:widget.challengeId,prepareExit:prepareToLeave);
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     widget.session.addListener(_onRecoveredSession);
@@ -232,7 +243,15 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
   void _onRecoveredSession(){
-    if(!mounted || _seenRecoveryEpoch==widget.session.recoveryEpoch)return;
+    if(!mounted)return;
+    if(!_sameAttemptAccount){
+      if(!_exiting){
+        _exiting=true;_ticker?.cancel();_liveTimer?.cancel();_stopwatch.stop();
+        WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)widget.onExit();});
+      }
+      return;
+    }
+    if(_seenRecoveryEpoch==widget.session.recoveryEpoch)return;
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     if(!_practice && !_finished && (_pendingSave||_syncPending)){
       // Gameplay owns live journals; replay here, not concurrently in Session.
@@ -338,7 +357,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   /// Periodic reconciliation also catches a failed lifecycle pause request:
   /// server elapsed can otherwise drift from the local foreground stopwatch.
   Future<void> _pollServerClock() async {
-    if(_pollingServerClock||_checkingExpiry||_paused||_finished||
+    if(!_gameForeground||!_sameAttemptAccount||_pollingServerClock||_checkingExpiry||_paused||_finished||
        _submitting||_watchingAd||_rewardActionBusy||_localComplete||
        _practice||_offlineTicket||_attemptId==null||!mounted)return;
     _pollingServerClock=true;
@@ -431,12 +450,17 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       // on app restart when a resumable one already exists.
       final prefs=await SharedPreferences.getInstance();
       if(_challenge&&widget.session.offline)throw StateError('Challenge requires internet');
+      if(!mounted||_exiting||!_sameAttemptAccount)return;
       final activeKey=_activeStorageKey;
-      final storedId=prefs.getString(activeKey);
+      final scopedId=prefs.getString(activeKey);
+      // An unowned legacy pointer must never authorize offline restoration.
+      final legacyId=widget.session.offline?null:prefs.getString(_legacyActiveStorageKey);
+      final storedId=scopedId??legacyId;
+      bool legacyVerified=false;
       Map<String,dynamic>? attempt;
       if(widget.practice){
         // Device-local attempt. Reward/leaderboard state is never fabricated.
-        final practiceId='practice_${widget.level.id}_${widget.level.revision.isEmpty?"bundled":widget.level.revision}';
+        final practiceId='practice_${_attemptScope}_${widget.level.id}_${widget.level.revision.isEmpty?"bundled":widget.level.revision}';
         final saved=await PlacementJournal.restore(practiceId);
         attempt={'id':practiceId,'state':'playing','offline':false,
           'placed_piece_ids':saved.placed.toList(),'elapsed_ms':saved.elapsedMs};
@@ -444,11 +468,16 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       if(storedId!=null&&!_challenge){
         try {
           final found=await widget.session.api.get('attempts/$storedId');
+          if(!mounted||_exiting||!_sameAttemptAccount)return;
+          if('${found['id']}'!=storedId)throw const FormatException('Attempt identity mismatch');
+          if(found['level_id']!=null&&found['level_id']!=widget.level.id)throw const FormatException('Attempt level mismatch');
+          legacyVerified=scopedId==null;
           if (found['state'] == 'completed') {
             await (await PlacementJournal.restore(storedId)).discardAfterServerConfirmation();
             await prefs.remove(activeKey);
             await prefs.remove('pq.attempt_snapshot.$storedId');
-            await prefs.remove('pq.attempt_creation_op.${widget.level.id}');
+            await prefs.remove(_creationStorageKey);
+            if(legacyVerified&&prefs.getString(_legacyActiveStorageKey)==storedId)await prefs.remove(_legacyActiveStorageKey);
           }
           if(found['state']=='playing'||found['state']=='paused')attempt=found;
           if(found['state']=='timed_out' && found['offline']!=true) {
@@ -457,25 +486,37 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             attempt=await widget.session.api.post('attempts/$storedId/clock',
               {'action':'pause'});
           }
-        }catch(_){ /* The old journal remains untouched for recovery. */ }
-      }
-      if(attempt==null && storedId!=null && widget.offlineTicket&&!_challenge){
-        final cached=prefs.getString('pq.attempt_snapshot.$storedId');
-        if(cached!=null){attempt=obj(jsonDecode(cached));}
+        }on ApiException catch(error){
+          // Only an already account-scoped snapshot may bridge a transport
+          // outage. Permission errors never grant an offline ticket.
+          if(!const {401,403,404,410,0,502,503,504}.contains(error.status))rethrow;
+          if(const {0,502,503,504}.contains(error.status)){
+            if(scopedId==null||!widget.offlineTicket)rethrow;
+            final cached=prefs.getString('pq.attempt_snapshot.$scopedId');
+            if(cached!=null&&_attemptBearer!=null&&_attemptScope!='device'){
+              final snapshot=obj(jsonDecode(cached));
+              if('${snapshot['id']}'==scopedId&&snapshot['offline']==true&&
+                  (snapshot['level_id']==null||snapshot['level_id']==widget.level.id))attempt=snapshot;
+            }
+            if(attempt==null)rethrow;
+          }
+        }
       }
       if(attempt==null&&_challenge){
         attempt=preparedChallenge;
       }
       if(attempt==null){
-        final opKey='pq.attempt_creation_op.${widget.level.id}';
+        final opKey=_creationStorageKey;
         final operation=prefs.getString(opKey)??const Uuid().v4();
         await prefs.setString(opKey,operation);
+        if(!mounted||_exiting||!_sameAttemptAccount)return;
         attempt=await widget.session.api.postWithKey('attempts',{
           'level_id':widget.level.id,'offline':widget.offlineTicket,
         },operation);
         // Remove only after the attempt itself has been persisted below.
       }
       }
+      if(!mounted||_exiting||!_sameAttemptAccount)return;
       final activeAttempt = attempt;
       final live=activeAttempt['challenge_mode']=='live';
       if(live&&!activeAttempt.containsKey('start_confirmed')){
@@ -487,7 +528,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       final id='${activeAttempt['id']}';
       if(id=='null')throw const FormatException('Missing attempt id');
       await prefs.setString(activeKey,id);
-      if(!_challenge)await prefs.remove('pq.attempt_creation_op.${widget.level.id}');
+      if(!_challenge)await prefs.remove(_creationStorageKey);
+      if(legacyVerified&&prefs.getString(_legacyActiveStorageKey)==storedId)await prefs.remove(_legacyActiveStorageKey);
       if(activeAttempt['offline']==true)await prefs.setString('pq.attempt_snapshot.$id',jsonEncode(activeAttempt));
       if(_challenge&&!live)unawaited(_refreshLive());
       final journal=await PlacementJournal.restore(id);
@@ -497,7 +539,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _reportLoading(0.97, 'Preparing game board');
       final game=PuzzleBoardGame(manifest,images,predecode:live,restoredPieces:
         manifest.pieces.where((p)=>journal.placed.contains(p.id)).toList());
-      if(!mounted||_exiting)return;
+      if(!mounted||_exiting||!_sameAttemptAccount)return;
       setState((){
         _manifest=manifest;_pieceImages=images;_guideContours=guideContours;_master=master;
         _attemptId=id;_journal=journal;_board=game;
@@ -551,7 +593,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     _hudRemaining.value=_remaining;
     _ticker?.cancel();
     _ticker=Timer.periodic(const Duration(milliseconds:300),(_){
-      if(!mounted||_finished||_paused||_waitingLiveStart)return;
+      if(!mounted||!_gameForeground||!_sameAttemptAccount||_finished||_paused||_waitingLiveStart)return;
       if(_localComplete){
         if(_pendingSave&&!_submitting&&!_placing&&!widget.session.offline&&DateTime.now().difference(_lastSaveRetry)>=const Duration(seconds:3)){
           _lastSaveRetry=DateTime.now();unawaited(_retryPendingSave());
@@ -683,7 +725,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     sha256.convert(utf8.encode(jsonEncode(events))).toString();
 
   Future<void> _retryPendingSave() async {
-    if (_offlineTicket || _practice || _submitting || _placing || _journal==null || _attemptId==null ||
+    if (!_sameAttemptAccount || _offlineTicket || _practice || _submitting || _placing || _journal==null || _attemptId==null ||
         _journal!.events.isEmpty || _finished || !mounted || _exiting) {return;}
     final journal=_journal!;
     final id=_attemptId!;
@@ -694,6 +736,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         if(_placing)break;
         final batch=journal.events.take(100).map((event)=>Map<String,dynamic>.of(event)).toList();
         await journal.persist();
+        if(!mounted||_exiting||!_sameAttemptAccount)return;
         final sendClock=Stopwatch()..start();
         final result=await widget.session.api.postWithKey('attempts/$id/events',{'events':batch},_batchKey(batch));
         developer.Timeline.instantSync('pq.placement.ack',arguments:{'ms':sendClock.elapsedMicroseconds/1000,'count':batch.length});
@@ -1072,7 +1115,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _finished=true;_syncPending=false;
       await _journal!.discardAfterServerConfirmation();
       final prefs=await SharedPreferences.getInstance();
-      await prefs.remove('pq.active_attempt.${widget.level.id}');
+      await prefs.remove(_activeStorageKey);
       await prefs.remove('pq.attempt_snapshot.$_attemptId');
       if(mounted)widget.onCompleted(result);
     }catch(e){widget.session.reportTransportError(e);_syncPending=true;if(mounted)setState((){});_showError(
@@ -1081,7 +1124,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   }
   Future<void> _acceptPiece(PuzzlePieceSpec piece, Offset local, double boardWidth,
       {bool isDrag = false}) async {
-    if (_paused || _terminal || _placing || _waitingLiveStart || _journal == null ||
+    if (!_sameAttemptAccount || !_gameForeground || _paused || _terminal || _placing || _waitingLiveStart || _journal == null ||
         _manifest == null || _journal!.placed.contains(piece.id)) return;
     final manifest = _manifest!;
     final candidate = local * (manifest.boardSize / boardWidth);
@@ -1100,8 +1143,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       final placement=Stopwatch()..start();
       _journal!.elapsedMs = _activeMs;
       await _journal!.add(piece);
+      if(!mounted||_exiting||!_sameAttemptAccount)return;
       developer.Timeline.instantSync('pq.placement.durable',arguments:{'ms':placement.elapsedMicroseconds/1000});
       await _board!.place(piece);
+      if(!mounted||_exiting||!_sameAttemptAccount)return;
       developer.Timeline.instantSync('pq.placement.snap',arguments:{'ms':placement.elapsedMicroseconds/1000});
       if(!widget.session.reduceMotion&&!_challenge)_flashBoard(Colors.greenAccent);
       if(_hintPieceId==piece.id)_hintPieceId=null;
@@ -1152,8 +1197,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
               final confirmed=await showDialog<bool>(context:modal,builder:(ctx)=>PuzzleDialog(
                 title:Text(widget.session.tr('إعادة المرحلة؟','Restart level?')),
                 content:Text(widget.session.tr('ستبدأ محاولة جديدة؛ لا تكرر مكافأة مكتسبة.','A new attempt will start. Rewards are not duplicated.')),
-                actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
-                  FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Restart'))],
+                actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:Text(widget.session.tr('إلغاء','Cancel'))),
+                  FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:Text(widget.session.tr('إعادة المحاولة','Restart')))],
               ));
               if(confirmed==true && mounted && modal.mounted){_exiting=true;Navigator.pop(modal); await _restart();}
             }),

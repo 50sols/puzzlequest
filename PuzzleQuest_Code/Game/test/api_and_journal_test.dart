@@ -57,6 +57,16 @@ void main() {
     await afterAck.discardAfterServerConfirmation();
   });
 
+  test('account-specific pointers isolate same-level attempts and retain legacy lookup', () {
+    const key='pq.active_attempt.level_001';
+    final a=AttemptStorage.scoped(key,AttemptStorage.ownerScope(5));
+    final b=AttemptStorage.scoped(key,AttemptStorage.ownerScope(7));
+    expect(a,isNot(b));
+    expect(AttemptStorage.visibleActiveKey(a,'5'),isTrue);
+    expect(AttemptStorage.visibleActiveKey(b,'5'),isFalse);
+    expect(AttemptStorage.visibleActiveKey(key,'5'),isTrue);
+  });
+
   test('manifest refuses duplicate IDs and traversal paths', () {
     final m=PuzzleManifest.fromMap({
       'board_size_px':[960,960], 'snap_threshold_board_px':50,

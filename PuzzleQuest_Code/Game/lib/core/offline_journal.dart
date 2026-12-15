@@ -3,6 +3,23 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'models.dart';
 
+/// Account-specific pointers prevent one player from replacing another's
+/// saved attempt. Legacy pointers may only be adopted after a server lookup.
+class AttemptStorage {
+  static const activePrefix='pq.active_attempt.';
+  static String ownerScope(Object? playerId) =>
+      playerId==null?'device':Uri.encodeComponent('$playerId');
+  static String scoped(String legacyKey,String scope) {
+    final separator=legacyKey.lastIndexOf('.');
+    return '${legacyKey.substring(0,separator+1)}owner:$scope.${legacyKey.substring(separator+1)}';
+  }
+  static bool visibleActiveKey(String key,String scope) {
+    if(!key.startsWith(activePrefix))return false;
+    final suffix=key.substring(activePrefix.length);
+    return !suffix.startsWith('owner:')||suffix.startsWith('owner:$scope.');
+  }
+}
+
 /// Append-only local placement journal; never claims rewards locally.
 class PlacementJournal {
   PlacementJournal(this.attemptId, {this.offlineTicket=false});
@@ -25,11 +42,18 @@ class PlacementJournal {
     await persist();
   }
   Future<void> add(PuzzlePieceSpec p) async {
-    if (!placed.add(p.id)) return;
-    events.add({'event_id':_uuid.v4(),'piece_id':p.id,'anchor':p.anchor});
-    await persist();
+    if (serverConfirmed||!placed.add(p.id)) return;
+    final event={'event_id':_uuid.v4(),'piece_id':p.id,'anchor':p.anchor};
+    events.add(event);
+    try{await persist();}catch(_){
+      // A failed durable reservation must not remove the piece from the tray.
+      events.remove(event);
+      placed.remove(p.id);
+      rethrow;
+    }
   }
   Future<void> persist() async {
+    if(serverConfirmed)return;
     final snapshot=jsonEncode({
       'attempt_id':attemptId,'offline_ticket':offlineTicket,
       'events':events,'placed':placed.toList(),'elapsed_ms':elapsedMs,
