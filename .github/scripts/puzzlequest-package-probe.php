@@ -245,6 +245,36 @@ elseif($action==='prepare'){
     $updates->recoverInterrupted($id,'finish');
     ensure(!app()->isDownForMaintenance()&&DB::table('system_releases')->where('id',$id)->value('state')==='installed','Finish-only recovery failed');
     $out=['resumed'=>true,'version'=>$updates->version()];
+}elseif($action==='backup_schema_isolation'){
+    // pq_recovery has been populated by restore_differential, using the same
+    // MariaDB account. A foreign-only table and duplicate admins are visible.
+    ensure(DB::getDatabaseName()==='pq_fresh','Unexpected active schema');
+    $other=new PDO('mysql:host=127.0.0.1;port=3306;dbname=pq_recovery;charset=utf8mb4','pq_ci','pq_ci_test_only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+    ensure($other->query('SELECT DATABASE()')->fetchColumn()==='pq_recovery','Unexpected secondary schema');
+    ensure((int)$other->query('SELECT COUNT(*) FROM admins')->fetchColumn()>0,'Secondary schema must contain overlapping tables');
+    $other->exec('CREATE TABLE ci_foreign_schema_only (id INT PRIMARY KEY)');
+    $other->exec('INSERT INTO ci_foreign_schema_only VALUES (1)');
+    $backup=app(\App\Services\Backups::class)->create();
+    $path=Storage::disk('local')->path($backup['path']);
+    $plain=storage_path('framework/ci-schema-isolation-'.\Illuminate\Support\Str::uuid().'.zip');
+    $zip=new ZipArchive();$opened=false;
+    try{
+        app(\App\Services\Backups::class)->decrypt($path,$plain);
+        ensure($zip->open($plain,ZipArchive::CHECKCONS)===true,'Isolation archive unreadable');$opened=true;
+        $schema=json_decode($zip->getFromName('database/schema.json'),true,512,JSON_THROW_ON_ERROR);
+        $expected=array_map(fn($row)=>$row->name,DB::select("SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME"));
+        $actual=array_keys($schema['tables']);sort($expected);sort($actual);
+        ensure($actual===$expected,'Backup schema set differs from active database');
+        $dumps=[];for($i=0;$i<$zip->numFiles;$i++){
+            $name=$zip->getNameIndex($i);
+            if(str_starts_with($name,'database/')&&str_ends_with($name,'.jsonl'))$dumps[]=substr($name,9,-6);
+        }
+        sort($dumps);ensure($dumps===$expected,'Backup has duplicate, missing or foreign dumps');
+        ensure(!in_array('ci_foreign_schema_only',$actual,true),'Foreign schema table leaked');
+        ensure(hash_equals($backup['sha256'],hash_file('sha256',$path)),'Backup digest mismatch');
+        ensure((int)$other->query('SELECT COUNT(*) FROM ci_foreign_schema_only')->fetchColumn()===1,'Foreign schema changed');
+        $out=['isolated'=>true,'tables'=>count($actual),'foreign_schema_unchanged'=>true];
+    }finally{if($opened)$zip->close();@unlink($plain);}
 }elseif($action==='kill_prepare'){
     $updates=app(\App\Services\Updates::class);
     $out=$updates->verify($argv[3]);

@@ -167,7 +167,7 @@ final class Backups {
             $line=Json::encode($row)."\n";
             if(fwrite($output,$line)!==strlen($line))throw new \RuntimeException('Backup dump write failed');
         };
-        if(DB::getDriverName()!=='mysql'){
+        if(!in_array(DB::getDriverName(),['mysql','mariadb'],true)){
             foreach(DB::table($name)->cursor()as$row)$write((array)$row);
             return;
         }
@@ -185,17 +185,38 @@ final class Backups {
     private function createLocked(?string $baseName): array {
         Storage::disk('local')->makeDirectory('backups');
         $base=$baseName===null?null:$this->baseIndex($baseName);$inherited=[];
-        $id=now()->format('Ymd-His').'-'.Str::uuid();$temporary=Storage::disk('local')->path('backups/'.$id.'.zip.part');$zip=new \ZipArchive();if($zip->open($temporary,\ZipArchive::CREATE|\ZipArchive::OVERWRITE)!==true)throw new \RuntimeException('Backup storage unavailable');
+        $id=now()->format('Ymd-His').'-'.Str::uuid();$temporary=Storage::disk('local')->path('backups/'.$id.'.zip.part');
+        // Never overwrite an abandoned staging archive from a previous operation.
+        if(file_exists($temporary)||is_link($temporary))throw new \RuntimeException('Backup staging path already exists');
+        $zip=new \ZipArchive();if($zip->open($temporary,\ZipArchive::CREATE|\ZipArchive::EXCL)!==true)throw new \RuntimeException('Backup storage unavailable');
         $dumpFiles=[];$snapshot=false;
         try{
             // MySQL/MariaDB InnoDB repeatable-read snapshot. Do not change session
             // transaction isolation or start a nested transaction inside a caller.
             if(DB::transactionLevel()!==0)throw new \RuntimeException('Backup requires its own database snapshot');
-            if(DB::getDriverName()==='mysql')DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+            $mysql=in_array(DB::getDriverName(),['mysql','mariadb'],true);
+            if($mysql)DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
             DB::beginTransaction();$snapshot=true;
-            $schema=[];foreach(Schema::getTables()as$table){$name=$table['name'];if(!preg_match('/^[A-Za-z0-9_]+$/D',$name))throw new \RuntimeException('Unsafe database identifier');
-                if(DB::getDriverName()==='mysql')$schema[$name]=((array)DB::selectOne('SHOW CREATE TABLE `'.$name.'`'))['Create Table'];else $schema[$name]=DB::table('sqlite_master')->where('type','table')->where('name',$name)->value('sql');
-                $dump=$temporary.'.'.$name.'.jsonl';$dumpFiles[]=$dump;$rows=fopen($dump,'xb');if(!$rows)throw new \RuntimeException('Backup dump unavailable');chmod($dump,0600);try{$this->dumpRows($name,$rows);}finally{fclose($rows);}if(!$zip->addFile($dump,'database/'.$name.'.jsonl'))throw new \RuntimeException('Cannot archive database dump');
+            // Laravel's unqualified getTables() may enumerate other visible
+            // schemas on shared hosting. Enumerate ONLY the active connection's
+            // database, including an explicit SQL-level schema filter.
+            $tables=$mysql?DB::select("SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME")
+                :array_map(fn($table)=>(object)$table,Schema::getTables());
+            $schema=[];
+            foreach($tables as $table){
+                $name=$table->name;
+                if(!preg_match('/^[A-Za-z0-9_]+$/D',$name)||array_key_exists($name,$schema))
+                    throw new \RuntimeException('Unsafe or duplicate database identifier');
+                if($mysql)$schema[$name]=((array)DB::selectOne('SHOW CREATE TABLE '.chr(96).$name.chr(96)))['Create Table'];
+                else $schema[$name]=DB::table('sqlite_master')->where('type','table')->where('name',$name)->value('sql');
+                if(!is_string($schema[$name])||$schema[$name]==='')throw new \RuntimeException('Backup schema unavailable');
+                $dump=$temporary.'.'.$name.'.jsonl';
+                if(file_exists($dump)||is_link($dump))throw new \RuntimeException('Backup dump path already exists');
+                $rows=fopen($dump,'xb');if(!$rows)throw new \RuntimeException('Backup dump unavailable');
+                // Record ownership only AFTER exclusive creation succeeds.
+                $dumpFiles[]=$dump;
+                chmod($dump,0600);try{$this->dumpRows($name,$rows);}finally{fclose($rows);}
+                if(!$zip->addFile($dump,'database/'.$name.'.jsonl'))throw new \RuntimeException('Cannot archive database dump');
             }
             DB::commit();$snapshot=false;
             if(!$zip->addFromString('database/schema.json',Json::encode(['driver'=>DB::getDriverName(),'tables'=>$schema])))throw new \RuntimeException('Cannot archive database schema');
@@ -246,7 +267,11 @@ final class Backups {
             if(!$zip->addFromString('backup.json',Json::encode($meta)))throw new \RuntimeException('Cannot archive backup metadata');
         }catch(\Throwable $e){if($snapshot&&DB::transactionLevel()>0)DB::rollBack();try{$zip->close();}finally{foreach($dumpFiles as $dump)@unlink($dump);@unlink($temporary);}throw $e;}
         try{if(!$zip->close())throw new \RuntimeException('Backup archive close failed');}catch(\Throwable $e){@unlink($temporary);throw $e;}finally{foreach($dumpFiles as $dump)@unlink($dump);}
-        $relative='backups/'.$id.($inherited?'-delta':'').'.pqb';$target=Storage::disk('local')->path($relative);$partial=$target.'.part';try{$size=filesize($temporary);$free=@disk_free_space(dirname($target));
+        $relative='backups/'.$id.($inherited?'-delta':'').'.pqb';$target=Storage::disk('local')->path($relative);$partial=$target.'.part';
+        foreach([$target,$partial,$target.'.dependency'] as $path){
+            if(file_exists($path)||is_link($path)){@unlink($temporary);throw new \RuntimeException('Backup publication path already exists');}
+        }
+        try{$size=filesize($temporary);$free=@disk_free_space(dirname($target));
             // Physical filesystem capacity is a lower-bound check, not a cPanel quota guarantee.
             if(!is_int($size)||$size<=0||($free!==false&&$free<$size+max(4194304,ceil($size/1048576)*64)))throw new \RuntimeException('Insufficient space to safely encrypt backup');
             $plainDigest=$this->encrypt($temporary,$partial);chmod($partial,0600);

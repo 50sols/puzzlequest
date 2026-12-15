@@ -393,6 +393,9 @@ def main():
         finally: proc.terminate();proc.wait(timeout=10);log.close()
         restore_failure(root,base_setup,update,public)
         restore_differential(root,setup,fresh,differential_expected)
+        isolated=call_probe(fresh,'backup_schema_isolation')
+        check(isolated['isolated'] and isolated['foreign_schema_unchanged'] and isolated['tables']>0,'Cross-schema backup regression')
+        print('PASS: multiple visible MariaDB schemas with overlapping tables; backup contains only current database and leaves foreign data untouched.')
         exercise_migration_interruptions(root,setup,fresh,differential_expected)
 
     print('PASS: exact setup HTTP install, lock, seed, signed update via installed 1.0.37 updater, tamper rejection, authenticated backup readability, preserved data and web health. No production deployment.')
