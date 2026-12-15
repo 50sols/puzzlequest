@@ -227,15 +227,18 @@ final class Backups {
                     $this->addFile($zip,$file->getPathname(),$name);
                 }
             }
-            // Durable private support attachments; exclude backup archives,
-            // generated exports, cache, secrets and transient staging trees.
-            $support=Storage::disk('local')->path('support');
-            if(is_dir($support)&&!is_link($support)){
-                foreach(new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($support,\FilesystemIterator::SKIP_DOTS))as$file){
-                    if(!$file->isFile()||$file->isLink())continue;
-                    $relative=substr($file->getPathname(),strlen($support)+1);
-                    if(preg_match('~^[A-Za-z0-9_.@/-]+$~D',$relative)&&!in_array('..',explode('/',$relative),true))
-                        $this->addFile($zip,$file->getPathname(),'private/support/'.$relative);
+            // Durable private files referenced by the application database.
+            // Exclude secrets, generated exports and transient staging/jobs.
+            foreach(['support','world-categories']as$directory){
+                $private=Storage::disk('local')->path($directory);
+                if(is_link($private))throw new \RuntimeException('Unsafe durable private storage root');
+                if(!is_dir($private))continue;
+                foreach(new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($private,\FilesystemIterator::SKIP_DOTS))as$file){
+                    if($file->isLink())throw new \RuntimeException('Unsafe durable private storage entry');
+                    if(!$file->isFile())continue;
+                    $relative=substr($file->getPathname(),strlen($private)+1);
+                    if(!preg_match('~^[A-Za-z0-9_.@/-]+$~D',$relative)||array_intersect(['','.','..'],explode('/',$relative)))throw new \RuntimeException('Unsafe durable private filename');
+                    $this->addFile($zip,$file->getPathname(),'private/'.$directory.'/'.$relative);
                 }
             }
             foreach(['artisan','composer.json','composer.lock']as$file)$this->addFile($zip,base_path($file),'files/'.$file); $meta=['version'=>app(Updates::class)->version(),'created_at'=>now()->toIso8601String(),'requires_same_app_key'=>true,'contains_env'=>false,'kind'=>$inherited?'incremental_content':'full'];

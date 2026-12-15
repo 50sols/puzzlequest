@@ -146,6 +146,7 @@ elseif($action==='prepare'){
     file_put_contents($fixture.'/unchanged.txt','immutable asset');
     file_put_contents($fixture.'/changed.txt','old asset');
     file_put_contents($fixture.'/deleted.txt','old removed asset');
+    Storage::disk('local')->put('world-categories/ci-category.png','category image fixture');
     $full=$backups->create();
     file_put_contents($fixture.'/changed.txt','new asset');unlink($fixture.'/deleted.txt');
     file_put_contents($fixture.'/new.txt','new only');
@@ -173,6 +174,7 @@ elseif($action==='prepare'){
         ensure($zip->getFromName('files/public/content/ci-backup-fixture/new.txt')==='new only','New asset not restored');
         ensure($zip->locateName('files/public/content/ci-backup-fixture/deleted.txt')===false,'Deleted content resurrected');
         ensure($zip->locateName('database/users.jsonl')!==false&&$zip->getFromName('private/support/ci-upload.txt')==='private attachment','Differential not independently complete for database/support');
+        ensure($zip->getFromName('private/world-categories/ci-category.png')==='category image fixture','Private world category image missing');
         $zip->close();
         $basePath=Storage::disk('local')->path($full['path']);
         rename($basePath,$basePath.'.hidden');
