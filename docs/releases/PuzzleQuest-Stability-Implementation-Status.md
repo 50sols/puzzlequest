@@ -76,3 +76,7 @@ Counts: DEVICE 6; SOURCE 27; PARTIAL 18; INFRA 1; QA 6; RELEASE 4.
 Release manifest reconciliation: 13 changed deployable backend files, 13 allowlisted, no omitted or unrelated payload entries, one forward-only migration. This is a source diff check, not ZIP generation/signature or installed-upgrade evidence.
 
 No production deployment, merge, signed 1.0.37 Update/Setup ZIP or new AAB delivered in this checkpoint. Do not force an app update, change production data or close any acceptance item merely because a source change exists.
+
+## Adaptive performance source batch — 2026-12-15
+
+Parent `948ac057c9888f0900ca12e2c024385beaecf51d`. AP01/AP02/AP03/AP04/AP11 and D01/D02/D03/D10 source progress: visible screen background refresh 6s→60s; activity transport capped to one successful fetch per 60s per session independently of 6s animation; periodic player/catalog 60s/10min; status 12s→60s and presence 15s→30s with in-flight guard; selected visible unfinished world status only, no startup fan-out. Transport rejects responses from obsolete account generations, coalesces reads, backs off optional temporary failures and 429 without retrying writes. Added focused transport regression tests. No final acceptance or device/load evidence; 62 statuses unchanged; AP checklist remains open. Integer Retry-After supported; HTTP-date and complete centralized scheduling remain open. No backend payload change in this batch.

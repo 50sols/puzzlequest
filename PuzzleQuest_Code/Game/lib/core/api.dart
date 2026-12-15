@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
@@ -22,7 +23,22 @@ class ApiClient {
         endpoint = endpoint ?? Uri.parse('https://puzzlequest.50sols.com/api/v1/');
   final http.Client _http;
   final Uri endpoint;
-  String? token;
+  String? _token;
+  String? get token => _token;
+  set token(String? value) {
+    if (_token == value) return;
+    _token = value;
+    _sessionGeneration++;
+    _reads.clear();
+    _readBackoff.clear();
+    _readFailures.clear();
+    _activity = null;
+    _activityAt = null;
+  }
+  int _sessionGeneration = 0;
+  Map<String,dynamic>? _activity;
+  DateTime? _activityAt;
+  final _random = Random();
   final _uuid = const Uuid();
 
   Uri url(String path) {
@@ -32,25 +48,63 @@ class ApiClient {
 
   final Map<String,Future<Map<String,dynamic>>> _reads={};
   final Map<String,DateTime> _readBackoff={};
+  final Map<String,int> _readFailures={};
+  static const _optionalReads = {
+    'missions','activity/recent','collections','village','shop','catalog','me','status',
+  };
+
   Future<Map<String,dynamic>> get(String path) {
-    final key='${token??""}|$path';
-    final until=_readBackoff[key];
-    if(until!=null&&DateTime.now().isBefore(until)){
-      return Future.error(const ApiException(429,'Read throttled; retry shortly'));
+    final key = url(path).toString();
+    final generation = _sessionGeneration;
+    final existing = _reads[key];
+    if(existing != null) return existing;
+    final until = _readBackoff[key];
+    if(until != null && DateTime.now().isBefore(until)){
+      return Future.error(ApiException(429,'Read throttled; retry shortly',{
+        'retry_after': until.difference(DateTime.now()).inSeconds + 1,
+      }));
     }
     _readBackoff.remove(key);
-    final existing=_reads[key];
-    if(existing!=null)return existing;
-    final future=_send('GET',path).then((data)=>data,onError:(Object error){
-      if(error is ApiException&&error.status==429){
-        final seconds=(int.tryParse('${error.payload["retry_after"]??""}')??5).clamp(1,60).toInt();
-        if(_readBackoff.length>=256)_readBackoff.clear();
-        _readBackoff[key]=DateTime.now().add(Duration(seconds:seconds));
+    // Public activity is presentation-only; never cache live, reward,
+    // authorization, update policy or other server-authoritative responses.
+    if(path == 'activity/recent' && _activity != null && _activityAt != null &&
+        DateTime.now().difference(_activityAt!) < const Duration(seconds:60)){
+      return Future.value(objJson(jsonDecode(jsonEncode(_activity))));
+    }
+    late final Future<Map<String,dynamic>> future;
+    future = _send('GET',path).then((data){
+      if(generation != _sessionGeneration) {
+        throw const ApiException(401,'Session changed');
+      }
+      _readFailures.remove(key);
+      if(path == 'activity/recent'){
+        _activity = objJson(jsonDecode(jsonEncode(data)));
+        _activityAt = DateTime.now();
+      }
+      return data;
+    },onError:(Object error){
+      if(generation == _sessionGeneration && error is ApiException &&
+          (error.status == 429 || (_optionalReads.contains(path) &&
+           const {0,502,503,504}.contains(error.status)))){
+        if(_readBackoff.length >= 256){
+          _readBackoff.remove(_readBackoff.keys.first);
+        }
+        if(_readFailures.length >= 256 && !_readFailures.containsKey(key)){
+          _readFailures.remove(_readFailures.keys.first);
+        }
+        final failures = ((_readFailures[key] ?? 0) + 1).clamp(1,6).toInt();
+        _readFailures[key] = failures;
+        final fallback = (5 * (1 << (failures - 1))).clamp(5,180).toInt();
+        final retryAfter = int.tryParse('${error.payload["retry_after"] ?? ""}');
+        final seconds = max(fallback + _random.nextInt(4), retryAfter ?? 0);
+        _readBackoff[key] = DateTime.now().add(Duration(seconds:seconds.clamp(1,86400).toInt()));
       }
       throw error;
+    }).whenComplete((){
+      if(identical(_reads[key],future)) _reads.remove(key);
     });
-    _reads[key]=future;
-    return future.whenComplete((){if(identical(_reads[key],future))_reads.remove(key);});
+    _reads[key] = future;
+    return future;
   }
   Future<Map<String, dynamic>> post(String path, [Map<String, dynamic> json = const {}, bool idempotent = true]) =>
       _send('POST', path, json, idempotent);
@@ -79,11 +133,14 @@ class ApiClient {
         final value = jsonDecode(response.body);
         decoded = value is Map ? Map<String, dynamic>.from(value) : {'data': value};
       } catch (_) {
-        throw ApiException(response.statusCode, 'Invalid server response');
+        throw ApiException(response.statusCode, 'Invalid server response', {
+          if (response.statusCode == 429 || response.statusCode == 503)
+            'retry_after': response.headers['retry-after'],
+        });
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final detail = decoded['error'] ?? decoded['message'] ?? decoded['code'] ?? 'Request failed';
-        if(response.statusCode==429)decoded['retry_after']=response.headers['retry-after'];
+        if(response.statusCode==429||response.statusCode==503)decoded['retry_after']=response.headers['retry-after'];
         throw ApiException(response.statusCode, '$detail', decoded);
       }
       return decoded;

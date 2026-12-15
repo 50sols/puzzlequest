@@ -165,8 +165,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   Map<String,dynamic> _recentPublicEvent={};
   DateTime? _recentPublicVerified;
   bool _recentPublicLoading=false;
+  DateTime? _recentPublicAttempt;
   Future<void> _refreshRecentActivity() async {
     if(id!=2||!mounted||_recentPublicLoading||!s.foreground||s.offline||!(ModalRoute.of(context)?.isCurrent??true))return;
+    final now=DateTime.now();
+    if(_recentPublicAttempt!=null&&now.difference(_recentPublicAttempt!)<const Duration(seconds:60))return;
+    _recentPublicAttempt=now;
     _recentPublicLoading=true;
     try{
       final data=await s.api.get('activity/recent');
@@ -177,17 +181,23 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   Timer? _cosmeticTicker;
   Timer? _visibleDataTicker;
   bool _visibleRefreshing=false;
+  DateTime? _visibleRefreshAt;
   Future<void> _refreshVisible() async {
     if(!mounted||_visibleRefreshing||!s.foreground||!s.authenticated||s.offline||s.busy||
        id==6||!(ModalRoute.of(context)?.isCurrent??true))return;
+    final now=DateTime.now();
+    if(_visibleRefreshAt!=null&&now.difference(_visibleRefreshAt!)<const Duration(seconds:60))return;
+    _visibleRefreshAt=now;
     _visibleRefreshing=true;
+    final bearer=s.api.token;
     try{
       await s.refreshVisibleSession(catalog:const {2,3,4,5,32}.contains(id));
+      if(!mounted||s.api.token!=bearer||!s.foreground||!(ModalRoute.of(context)?.isCurrent??true))return;
       final paths=List<String>.of(_queries.keys);
       final fresh=await Future.wait(paths.map((path)async{
         try{return MapEntry(path,await s.fetch(path,path));}catch(_){return MapEntry<String,Map<String,dynamic>?>(path,null);}
       }));
-      if(mounted&&(ModalRoute.of(context)?.isCurrent??true))setState((){
+      if(mounted&&s.api.token==bearer&&(ModalRoute.of(context)?.isCurrent??true))setState((){
         for(final entry in fresh){if(entry.value!=null&&_queries.containsKey(entry.key))_queries[entry.key]=Future.value(entry.value!);}
       });
     }finally{_visibleRefreshing=false;}
@@ -210,6 +220,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       _seenCatalogEpoch=widget.session.catalogEpoch;
       widget.session.addListener(_onRecoveredSession);
       _queries.clear();
+      _visibleRefreshAt=null;
+      _recentPublicAttempt=null;
+      _recentPublicVerified=null;
+      _recentPublicEvent={};
+      _offlineTasks.clear();
     }
   }
   void _onRecoveredSession(){
@@ -659,11 +674,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
 
   Future<void> _refreshWorldTask(String id) async {
     if(!mounted || !s.authenticated || s.offline ||
-       _offlineTaskLoading.contains(id))return;
+       s.worldDownloads.stateFor(id).finished || _offlineTaskLoading.contains(id))return;
+    final bearer=s.api.token;
     _offlineTaskLoading.add(id);
     try {
       final result=await s.api.get('offline-downloads/$id/status');
-      if(mounted)setState(()=>_offlineTasks[id]=OfflineDownloadTask.fromServer(result));
+      if(mounted&&s.api.token==bearer)setState(()=>_offlineTasks[id]=OfflineDownloadTask.fromServer(result));
     }catch(_){/* Unreachable server never creates a local permission. */}
     finally{_offlineTaskLoading.remove(id);}
   }
@@ -2763,7 +2779,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if(widget.id!=1&&widget.id!=6&&widget.id!=41&&widget.id!=42){
-      _visibleDataTicker=Timer.periodic(const Duration(seconds:6),(_)=>unawaited(_refreshVisible()));
+      _visibleDataTicker=Timer.periodic(const Duration(seconds:60),(_)=>unawaited(_refreshVisible()));
     }
     if(widget.id==7){
       WidgetsBinding.instance.addPostFrameCallback((_){
@@ -2773,17 +2789,19 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     if(widget.id==2){
       WidgetsBinding.instance.addPostFrameCallback((_){
         unawaited(_refreshRecentActivity());
-        for(final world in _homeWorldIds()) {
-          unawaited(_refreshWorldTask(world));
-        }
+        if(mounted)unawaited(_refreshWorldTask(s.selectedWorldId));
       });
       _cosmeticTicker=Timer.periodic(const Duration(seconds:6),(_){
         if(!mounted||!s.foreground||!(ModalRoute.of(context)?.isCurrent??true))return;
         setState((){_badgeGlow=!_badgeGlow;_marqueeLeft=!_marqueeLeft;});
         unawaited(_refreshRecentActivity());
       });
-      _offlineTaskTimer=Timer.periodic(const Duration(seconds:15),(_){
-        if(mounted && s.authenticated && !s.offline){
+      // Only the visible selected world may refresh. Finished downloads
+      // are local, and reward actions explicitly fetch authoritative status.
+      _offlineTaskTimer=Timer.periodic(const Duration(seconds:60),(_){
+        if(mounted && s.foreground && s.authenticated && !s.offline &&
+            (ModalRoute.of(context)?.isCurrent??true) &&
+            !s.worldDownloads.stateFor(s.selectedWorldId).finished){
           unawaited(_refreshWorldTask(s.selectedWorldId));
         }
       });

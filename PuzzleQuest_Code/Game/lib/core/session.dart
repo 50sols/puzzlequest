@@ -42,11 +42,12 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> checkServerStatus() async {
     if(_statusChecking)return;
     _statusChecking=true;
+    final before=serverReachable;
     try {
       final result=await api.get('status').timeout(const Duration(seconds:6));
       serverReachable=result['service']=='PuzzleQuest';
     } catch (_) { serverReachable=false; }
-    finally { _statusChecking=false; notifyListeners(); }
+    finally { _statusChecking=false; if(before!=serverReachable)notifyListeners(); }
   }
 
   bool reduceMotion = false, soundEnabled = true, hapticsEnabled = true;
@@ -107,11 +108,13 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   final Set<String> _staleResponses = {};
   Timer? _recoveryTimer;
   Timer? _friendsPresenceTimer;
+  bool _presenceInFlight=false;
   Future<void> heartbeatFriendsPresence() async {
-    if(!_foreground || !authenticated || offline || guest || player['email_verified']!=true) return;
+    if(_presenceInFlight || !_foreground || !authenticated || offline || guest || player['email_verified']!=true) return;
+    _presenceInFlight=true;
     try {await api.post('social/presence',{},false);} catch (_) {
       // Presence is best effort. Never fake an online server confirmation.
-    }
+    } finally {_presenceInFlight=false;}
   }
   bool _watchingRecovery=false, _foreground=true, _recovering=false;
   bool reauthenticationRequired=false;
@@ -143,12 +146,25 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   }
   bool _liveRefreshBusy=false;
   DateTime _lastLiveCatalog=DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime? _lastVisiblePlayer;
+  String? _visibleRefreshBearer;
   Future<void> refreshVisibleSession({bool catalog=false}) async {
     if(_liveRefreshBusy||!_foreground||!authenticated||offline||busy||gameplayMounted)return;
     _liveRefreshBusy=true;
     try{
-      await refreshPlayer();
-      if(catalog&&DateTime.now().difference(_lastLiveCatalog)>=const Duration(seconds:15)){
+      final bearer=api.token;
+      if(_visibleRefreshBearer!=bearer){
+        _visibleRefreshBearer=bearer;
+        _lastVisiblePlayer=null;
+        _lastLiveCatalog=DateTime.fromMillisecondsSinceEpoch(0);
+      }
+      final now=DateTime.now();
+      if(_lastVisiblePlayer==null||now.difference(_lastVisiblePlayer!)>=const Duration(seconds:60)){
+        _lastVisiblePlayer=now;
+        await refreshPlayer();
+      }
+      if(api.token!=bearer)return;
+      if(catalog&&now.difference(_lastLiveCatalog)>=const Duration(minutes:10)){
         _lastLiveCatalog=DateTime.now();
         await refreshCatalog();
       }
@@ -166,7 +182,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     _watchingRecovery=true;
     WidgetsBinding.instance.addObserver(this);
     unawaited(checkServerStatus());
-    _statusTimer=Timer.periodic(const Duration(seconds:12),(_){
+    _statusTimer=Timer.periodic(const Duration(seconds:60),(_){
       if(_foreground)unawaited(checkServerStatus());
     });
     _recoveryTimer=Timer.periodic(const Duration(seconds:10),(_){
@@ -175,7 +191,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
         unawaited(recoverOnline());
       }
     });
-    _friendsPresenceTimer=Timer.periodic(const Duration(seconds:15),(_){
+    _friendsPresenceTimer=Timer.periodic(const Duration(seconds:30),(_){
       if(_foreground)unawaited(heartbeatFriendsPresence());
     });
     unawaited(heartbeatFriendsPresence());
