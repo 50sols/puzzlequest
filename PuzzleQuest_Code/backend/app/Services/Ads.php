@@ -6,11 +6,17 @@ use Illuminate\Support\Facades\{DB,Http,Cache};
 use Illuminate\Support\Str;
 final class Ads {
     public function __construct(private Wallet $wallet,private Game $game,private AdConfiguration $adConfig){}
-    public static function touchSession(int $uid): void {
-        DB::transaction(function()use($uid){DB::table('users')->where('id',$uid)->lockForUpdate()->first();$s=DB::table('ad_sessions')->where('user_id',$uid)->first();
+    public static function touchSession(int $uid,bool $optionalRead=false): void {
+        // A recently recorded optional read cannot create a new ad session.
+        // Keep all ad authorization and mutations on the original locked path.
+        if($optionalRead){
+            $last=DB::table('ad_sessions')->where('user_id',$uid)->value('last_activity_at');
+            if($last&&CarbonImmutable::parse($last)->gt(now()->subSeconds(15)))return;
+        }
+        DB::transaction(function()use($uid,$optionalRead){DB::table('users')->where('id',$uid)->lockForUpdate()->first();$s=DB::table('ad_sessions')->where('user_id',$uid)->first();
             if(!$s)DB::table('ad_sessions')->insert(['user_id'=>$uid,'session_id'=>(string)Str::uuid(),'started_at'=>now(),'last_activity_at'=>now()]);
             elseif(CarbonImmutable::parse($s->last_activity_at)->diffInSeconds(now())>=1800)DB::table('ad_sessions')->where('user_id',$uid)->update(['session_id'=>(string)Str::uuid(),'started_at'=>now(),'last_activity_at'=>now(),'completions'=>0,'interstitials'=>0,'last_interstitial_at'=>null]);
-            else DB::table('ad_sessions')->where('user_id',$uid)->update(['last_activity_at'=>now()]);
+            elseif(!$optionalRead||CarbonImmutable::parse($s->last_activity_at)->lte(now()->subSeconds(15)))DB::table('ad_sessions')->where('user_id',$uid)->update(['last_activity_at'=>now()]);
         },3);
     }
     public function request(int $uid,string $attempt,string $type,string $platform='android'): array {

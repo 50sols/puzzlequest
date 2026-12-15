@@ -88,3 +88,7 @@ AP01/AP06/AP08 and D07: mission progress now uses aggregate SQL rather than load
 ## Voice lifecycle source batch
 
 B06/A08 partial progress: guard microphone and signaling work by join epoch, foreground and original account; compensate a join request that completes after app exit/background; release local audio on lost server consent, closed room or invalid account; distinguish permission, microphone, closed-room and signaling failures without exposing raw errors. Hidden/paused/detached states release audio. Actual permission/route/TURN/relay and two-device lifecycle tests remain open; B04/B06/A08 statuses unchanged. No native signing, platform audio settings or provider changes. No final test dispatch.
+
+## Shared-hosting hot-path batch
+
+AP08/AP12/AP13 source: batch startup settings in one DB read (no persistent secret caching); preserve token revocation and user eligibility checks; coalesce only optional read last-activity/ad-session bookkeeping to 15s, mutations retain original locked path. Add 1:10 sampled, nonblocking, 60-minute private file telemetry with route-template-only buckets, no raw URL/identity, bounded per-minute cardinality. Dashboard wiring follows; estimates are not CPU or exact request counts. Ad-session inactivity edge tolerance and DB concurrency require acceptance. No manual acceptance/build.

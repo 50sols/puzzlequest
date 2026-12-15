@@ -9,6 +9,10 @@ final class SecurityHeaders {
         $r=$next($request);
         $r->headers->set('X-Request-ID',$requestId);
         $elapsed=(hrtime(true)-$started)/1000000;
+        if($request->is('api/v1/*')){
+            try{app(\App\Services\PerformanceMetrics::class)->record($request->route()?->uri()??'', $r->getStatusCode(),$elapsed);}
+            catch(\Throwable $e){/* Optional telemetry must never fail a request. */}
+        }
         if($request->is('api/*')&&($elapsed>=500||$r->getStatusCode()>=500)){
             // Log only the route template, status and timing; never log request
             // bodies, authorization headers, user IDs, SDP or provider secrets.

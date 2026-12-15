@@ -1,0 +1,68 @@
+<?php
+namespace App\Services;
+
+/** Sampled, fixed-size private local telemetry. No tokens, IPs, raw paths,
+ * payloads or user identifiers. Nonblocking locks deliberately drop samples
+ * rather than delay live gameplay on shared hosting. */
+final class PerformanceMetrics {
+    public const SAMPLE_EVERY=10;
+    public const MINUTES=60;
+    public const BUCKETS=[10,25,50,100,250,500,1000,2500,5000,10000,30000];
+    private function directory(): string {return storage_path('app/private/pq-performance');}
+    private function slot(int $minute): string {return $this->directory().'/'.($minute%self::MINUTES).'.json';}
+    public function record(string $route,int $status,float $ms): void {
+        if(!preg_match('~^api/v1/[A-Za-z0-9_/{}/.-]{1,120}$~D',$route))return;
+        if(random_int(1,self::SAMPLE_EVERY)!==1)return;
+        $dir=$this->directory();
+        if(!is_dir($dir)&&!@mkdir($dir,0700,true)&&!is_dir($dir))return;
+        $minute=intdiv(time(),60);
+        $fp=@fopen($this->slot($minute),'c+');
+        if(!$fp)return;
+        try {
+            if(!flock($fp,LOCK_EX|LOCK_NB))return;
+            $raw=stream_get_contents($fp,262144);
+            $data=json_decode($raw?:'',true);
+            if(!is_array($data)||($data['minute']??null)!==$minute)$data=['minute'=>$minute,'routes'=>[]];
+            if(!isset($data['routes'][$route])&&count($data['routes'])>=48)$route='other';
+            $row=$data['routes'][$route]??['n'=>0,'errors'=>0,'throttled'=>0,'hist'=>array_fill(0,count(self::BUCKETS)+1,0)];
+            $row['n']++;$row['errors']+=(int)($status>=400);$row['throttled']+=(int)($status===429);
+            $i=0;while($i<count(self::BUCKETS)&&$ms>self::BUCKETS[$i])$i++;
+            $row['hist'][$i]++;$data['routes'][$route]=$row;
+            $encoded=json_encode($data,JSON_THROW_ON_ERROR);
+            rewind($fp);ftruncate($fp,0);fwrite($fp,$encoded);fflush($fp);
+        } finally {flock($fp,LOCK_UN);fclose($fp);}
+    }
+    public function report(int $minutes=15): array {
+        $minutes=max(1,min(self::MINUTES,$minutes));$now=intdiv(time(),60);$rows=[];
+        // Exclude the partial current minute for comparable rates.
+        for($m=$now-$minutes;$m<$now;$m++){
+            $fp=@fopen($this->slot($m),'r');if(!$fp)continue;
+            try{
+                if(!flock($fp,LOCK_SH|LOCK_NB))continue;
+                $data=json_decode(stream_get_contents($fp,262144)?:'',true);
+                if(($data['minute']??null)!==$m)continue;
+                foreach($data['routes']??[] as $name=>$row){
+                    $r=$rows[$name]??['n'=>0,'errors'=>0,'throttled'=>0,'hist'=>array_fill(0,count(self::BUCKETS)+1,0)];
+                    foreach(['n','errors','throttled'] as $k)$r[$k]+=$row[$k];
+                    foreach($row['hist'] as $i=>$n)$r['hist'][$i]+=$n;
+                    $rows[$name]=$r;
+                }
+            }finally{flock($fp,LOCK_UN);fclose($fp);}
+        }
+        uasort($rows,fn($a,$b)=>$b['n']<=>$a['n']);
+        foreach($rows as &$row){
+            $row['rpm']=round($row['n']*self::SAMPLE_EVERY/$minutes,1);
+            foreach(['p50'=>.5,'p95'=>.95,'p99'=>.99] as $key=>$q){
+                $sum=0;$row[$key]=null;
+                if($row['n']<1)continue;
+                foreach($row['hist'] as $i=>$n){
+                    $sum+=$n;if($sum>=ceil($row['n']*$q)){
+                        $row[$key]=self::BUCKETS[$i]??'>30000';break;
+                    }
+                }
+            }
+            unset($row['hist']);
+        }unset($row);
+        return $rows;
+    }
+}
