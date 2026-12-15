@@ -1,0 +1,78 @@
+# Stability V1 implementation checkpoint
+
+Source SHA: `92d39fb9f2f02613ca0f3a314d4f0103837b9337` before this documentation commit. Branch: `release/stability-performance-v1`. PR #43 stays draft.
+
+Owner direction: complete source implementation first, then run final acceptance and packaging. Ordinary PR CI can run automatically on commits; no final validation/build was manually dispatched by this checkpoint. Do not represent earlier green runs as verification of these newer changes.
+
+This is a **source review**, not a completion certificate. SOURCE means a concrete implementation exists but acceptance remains open; PARTIAL means code was improved but known work remains; DEVICE/INFRA/QA/RELEASE are not completed. All 62 original acceptance checkboxes remain open until evidence supports closure. The operator will validate actual cPanel and Play/device behavior; staged package verification is still required.
+
+Counts: DEVICE 6; SOURCE 27; PARTIAL 18; INFRA 1; QA 6; RELEASE 4.
+
+| Task | Source/acceptance status | Evidence or remaining action |
+|---|---|---|
+| A01 | DEVICE | Two-phone asymmetric-start reproduction; operator device trace required. |
+| A02 | SOURCE | Explicit snapshot phase and existing state transitions; integrated validation pending. |
+| A03 | SOURCE | 60s deadline from invitation, client timer, expiry checks and neutral terminal reason. |
+| A04 | SOURCE | Pinned revision, verified PNG/SVG contours and predecoded textures before ready. |
+| A05 | PARTIAL | Shared epoch and both ACKs; countdown confirmation refreshed; remaining late-response/lease edge cases need verification. |
+| A06 | PARTIAL | Late/stale confirmation prevents client board release; distributed partition fairness and neutral prestart abort need further work. |
+| A07 | PARTIAL | Pair locks, idempotent accept, transactional expiry; concurrent event/finish ordering still requires review. |
+| A08 | PARTIAL | Countdown background handling and active disconnect grace; full resume/kill/token lifecycle matrix pending. |
+| A09 | SOURCE | Heartbeat carries compact challenge snapshot; terminal navigation and server-owned results. |
+| A10 | PARTIAL | Deadline indexes and bounded live/general reconciliation plus terminal signal removal; complete attempt cleanup audit pending. |
+| A11 | SOURCE | Global dialog deadline, account-bound dedup and terminal feed filtering. |
+| A12 | SOURCE | Friend-specific world then stage picker and confirmation. |
+| A13 | SOURCE | General mode without stage, 48h best verified normal score per stage, persisted totals and no extra economy rewards. |
+| B01 | DEVICE | Reproduce audio failures on actual Wi-Fi/mobile/NAT combinations. |
+| B02 | INFRA | Actual TURN provisioning and relay validation depend on configured service; no credentials invented. |
+| B03 | SOURCE | Generation restart, duplicate signal checks, buffered outgoing ICE and bounded retries. |
+| B04 | PARTIAL | Speaker routing and permission consent; Bluetooth/headset route/audio focus validation pending. |
+| B05 | SOURCE | Scoped sound suppression and restoration without changing settings. |
+| B06 | PARTIAL | Mute state and bounded reconnect; detailed permission/relay error classification still incomplete. |
+| B07 | DEVICE | Two-direction voice, mute, interruption, network changes and microphone release. |
+| C01 | SOURCE | Server-selected immutable content revision used before manifest/piece loading. |
+| C02 | SOURCE | Same revision and mandatory actual SVG cut outlines in live matches. |
+| C03 | SOURCE | Bounded parallel content reads, digest cache, decode preparation and abandonment guards. |
+| C04 | PARTIAL | One active drag, stable tray and existing canonical snap math; aspect/gesture edge cases need device QA. |
+| C05 | SOURCE | Pinned board, isolated timer updates, stable piece keys and explicit texture disposal. |
+| C06 | SOURCE | Live tools/navigation/banner suppression and existing compact HUD. |
+| C07 | SOURCE | Branded progress, lobby countdown and bounded loading deadline. |
+| C08 | SOURCE | Durable serialized journal and independent submission queue with immutable ACK snapshots. |
+| C09 | SOURCE | Clock-only notifier, tray snapshot, rank map and prepared textures. |
+| C10 | PARTIAL | Drag ownership, same geometry and haptics; smooth invalid-drop animation and fine device precision not yet fully verified. |
+| C11 | PARTIAL | Redacted Dart timeline markers for drag, durable journal, snap and ACK; real measurements and complete stress matrix pending. |
+| D01 | PARTIAL | Authenticated read single-flight, visible-route refresh guards; all timers not yet fully consolidated. |
+| D02 | PARTIAL | Heartbeat snapshot, catalog comparison and throttled artwork warming; no complete conditional metadata protocol yet. |
+| D03 | SOURCE | Whole-response timeout, 429 Retry-After, outage confirmation and auth distinction. |
+| D04 | SOURCE | Last verified data, account-change guards, cache clearing and stale handling. |
+| D05 | DEVICE | Measure request counts and PHP worker occupancy on representative hosting; rate limits preserved. |
+| D06 | PARTIAL | Existing FCM and stale invitation handling; actual provider/device acceptance not verified. |
+| D07 | SOURCE | Bulk catalog/progress/revision reads, indexes and bounded reconciliation; production EXPLAIN/load measurements pending. |
+| D08 | SOURCE | Server-wide recent public activity, nonblank ticker and bounded stale display. |
+| D09 | SOURCE | Unknown update policy allows local play, known mandatory gate retained, downloaded pack records and cache-only assets. |
+| D10 | PARTIAL | Digest-addressed puzzle blobs, legacy preservation, shared artwork and verified category assets; complete asset inventory and all-path network trace remain. |
+| D11 | SOURCE | Canonical world/level counts and recovery of unchanged catalog after offline projection. |
+| E01 | QA | All-screen AR/EN route and modal acceptance not run. |
+| E02 | PARTIAL | Stable tray and silent refresh; full route scroll/focus/selection audit remains. |
+| E03 | PARTIAL | Board texture disposal, timers and voice cleanup; full memory/battery profiling remains. |
+| E04 | PARTIAL | Mounted/owner checks and durable attempt journals; process-restart matrix pending. |
+| E05 | SOURCE | Account-isolated cache, revocation handling and compatibility guards. |
+| E06 | QA | Existing server-authoritative economy/SSV retained; full ads/reward regression not run. |
+| E07 | PARTIAL | Read-only report filtering/pagination and optimized catalog; remaining existing admin screen performance audit. |
+| E08 | SOURCE | Redacted slow API timing and request correlation; touch timeline events. |
+| E09 | SOURCE | Removed stage challenge controls; original-logo action loader and real measurable progress where available. |
+| E10 | SOURCE | Protected catalog comparison, stable digest, category/status/player filters and on-demand integrity verification. |
+| F01 | DEVICE | Before/after benchmark samples on actual devices. |
+| F02 | QA | Backend regression acceptance after source freeze, including MySQL concurrency. |
+| F03 | QA | Flutter regression acceptance after source freeze. |
+| F04 | DEVICE | Two-device cross-network live/audio matrix by operator. |
+| F05 | QA | Full existing-screen regression and AR/EN acceptance. |
+| F06 | QA | Final exact-head CI, security/native compatibility and release checks. |
+| F07 | RELEASE | 13-file exact signed update manifest plus Setup packaging workflow; actual artifacts not built in this checkpoint. |
+| F08 | RELEASE | Actual final ZIP clean install/upgrade/recovery with MySQL/cPanel; not yet executed. |
+| F09 | RELEASE | Single draft PR; merge and build only after required gates. |
+| F10 | RELEASE | Attach final CI, measured QA, signed artifacts and checksums when available. |
+
+Release manifest reconciliation: 13 changed deployable backend files, 13 allowlisted, no omitted or unrelated payload entries, one forward-only migration. This is a source diff check, not ZIP generation/signature or installed-upgrade evidence.
+
+No production deployment, merge, signed 1.0.37 Update/Setup ZIP or new AAB delivered in this checkpoint. Do not force an app update, change production data or close any acceptance item merely because a source change exists.
