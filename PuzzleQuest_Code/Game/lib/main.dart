@@ -118,7 +118,8 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
       final route=MaterialPageRoute<void>(builder:(_)=>ScreenPage(
         session:session,id:6,extra:{
           'level':levelId,'challenge':id,'challenge_mode':'live',
-          'setup_remaining_ms':number(match['setup_deadline_ms'])-number(match['server_time_ms']),
+          if(number(match['setup_deadline_ms'])>0&&number(match['server_time_ms'])>0)
+            'setup_remaining_ms':number(match['setup_deadline_ms'])-number(match['server_time_ms']),
         }));
       if(replacing&&nav.canPop()){
         unawaited(nav.pushReplacement(route));
