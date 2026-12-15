@@ -1,30 +1,28 @@
 {
-  "from_version": "1.0.35",
-  "version": "1.0.36",
+  "from_version": "1.0.36",
+  "version": "1.0.37",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
   "files": [
+    "app/Http/Controllers/CatalogVisibilityController.php",
     "app/Http/Controllers/FriendsArenaController.php",
-    "app/Http/Controllers/WorldCategoryController.php",
-    "app/Services/ArenaVoice.php",
-    "app/Services/Fcm.php",
+    "app/Http/Controllers/GameController.php",
     "app/Services/FriendsArena.php",
     "app/Services/Game.php",
-    "app/Services/Notifications.php",
     "config/puzzlequest.php",
-    "database/migrations/2026_12_14_000003_synchronized_live_arena.php",
-    "resources/views/admin/world-categories.blade.php",
-    "routes/api.php",
+    "database/migrations/2026_12_15_000001_general_challenges.php",
+    "resources/views/admin/catalog-visibility.blade.php",
+    "resources/views/admin/module.blade.php",
     "routes/console.php",
     "routes/web.php"
   ],
-  "notes": "Synchronized two-player ready barrier, targeted opt-in FCM invitations, private optional WebRTC audio with mute and TURN settings, and foreground live APIs. Preserve player data and settings; legacy in-progress live matches are cancelled without a winner during protocol migration.",
+  "notes": "Stability and performance: bounded live setup, general challenge, pinned puzzle content, catalog visibility and device recovery. Preserve live player data. Existing unstarted live lobbies are cancelled neutrally on upgrade.",
   "supported_from_versions": [
-    "1.0.35"
+    "1.0.36"
   ],
   "migrations": [
-    "2026_12_14_000003_synchronized_live_arena"
+    "2026_12_15_000001_general_challenges"
   ],
   "include_production_vendor": false
 }
