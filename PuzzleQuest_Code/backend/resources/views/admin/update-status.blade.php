@@ -10,7 +10,7 @@
 @endforeach
 @foreach($recovery_evidence??[] as $id=>$evidence)
 <article><h3>مرحلة التحديث: {{ $evidence['phase'] }}</h3>
-@if($evidence['isolated_required'])<div class="notice error">انقطع ترحيل قاعدة البيانات قبل تسجيل اكتماله. قد تكون بعض أوامر DDL قد نُفذت بالفعل. لا يُعاد الترحيل ولا تُرفع الصيانة تلقائيًا. استرجع النسخة الموثقة إلى بيئة منفصلة، وراجع المخطط والبيانات قبل أي استعادة حية.</div>@endif
+@if($evidence['isolated_required']&&$busy===false)<div class="notice error">انقطع ترحيل قاعدة البيانات قبل تسجيل اكتماله. قد تكون بعض أوامر DDL قد نُفذت بالفعل. لا يُعاد الترحيل ولا تُرفع الصيانة تلقائيًا. استرجع النسخة الموثقة إلى بيئة منفصلة، وراجع المخطط والبيانات قبل أي استعادة حية.</div>@elseif($evidence['isolated_required'])<p>مرحلة ترحيل قاعدة البيانات جارية أو تعذر تأكيد حالة القفل. لا تتدخل حتى يتأكد توقف العملية.</p>@endif
 @if($evidence['backup'])<p>النسخة المرتبطة: {{ $evidence['backup'] }} — SHA-256: <code>{{ $evidence['sha256'] }}</code></p>
 @if($busy===false)<form method="post" action="/admin/system-update-backup/{{ $id }}">@csrf
 <label><input type="checkbox" name="confirm" value="1" required> تنزيل مشفر للاسترجاع المعزول فقط</label>
