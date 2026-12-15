@@ -147,5 +147,22 @@ class ContentStore {
     }
     return manifest;
   }
+  /// Check a saved pack without any HTTP request, even if an online download
+  /// is currently in flight. Check actual playable geometry and every used
+  /// master/piece/mask digest; bundled content does not need disk cache.
+  Future<bool> verifyDownloadedLevel(LevelSpec level) async {
+    if(!level.downloadable)return true;
+    final local=ContentStore(cacheRoot:_cacheRoot,cacheOnly:true);
+    try{
+      final geometry=await local.manifest(level);
+      await local.master(level);
+      for(final piece in geometry.pieces){
+        await local.bytes(level,piece.imagePath);
+        if(piece.maskPath.isNotEmpty)await local.bytes(level,piece.maskPath);
+      }
+      return true;
+    }catch(_){return false;}
+    finally{local.dispose();}
+  }
   void dispose()=>_client.close();
 }

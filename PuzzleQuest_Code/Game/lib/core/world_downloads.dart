@@ -21,6 +21,8 @@ class WorldContentDownloads extends ChangeNotifier {
   final ContentStore _store;
   final Map<String,WorldDownloadState> _states={};
   final Map<String,Future<void>> _jobs={};
+  int _restoreEpoch=0;
+  final Map<String,String> _verifiedPacks={};
   bool _disposed=false;
   String? _owner;
   int _ownerGeneration=0;
@@ -30,25 +32,47 @@ class WorldContentDownloads extends ChangeNotifier {
   }
   String _packKey(String owner,String world)=>'pq.offline_pack.$owner.$world';
   Future<void> restore(String? owner,List<LevelSpec> catalog) async {
-    if(_owner!=owner){_owner=owner;_ownerGeneration++;_states.clear();_warmedCatalogKey=null;}
+    if(_owner!=owner){_owner=owner;_ownerGeneration++;_states.clear();_verifiedPacks.clear();_warmedCatalogKey=null;}
     if(_disposed||owner==null)return;
     final generation=_ownerGeneration;
+    final epoch=++_restoreEpoch;
     final prefs=await SharedPreferences.getInstance();
-    if(_disposed||generation!=_ownerGeneration)return;
+    bool current()=>!_disposed&&generation==_ownerGeneration&&epoch==_restoreEpoch;
+    if(!current())return;
     var changed=false;
     final worlds=catalog.where((l)=>l.published).map((l)=>l.worldId).toSet();
+    for(final world in List<String>.of(_states.keys)){
+      if(world!='__all__'&&!worlds.contains(world)&&!_jobs.containsKey(world)){
+        _states.remove(world);_verifiedPacks.remove(world);changed=true;
+      }
+    }
     for(final world in worlds){
+      if(!current())return;
       if(_jobs.containsKey(world))continue;
       final levels=catalog.where((l)=>l.published&&l.worldId==world).toList();
       final stored=prefs.getString(_packKey(owner,world));
-      final finished=stored==_stamp(levels);
+      final stamp=_stamp(levels);
+      var finished=stored==stamp;
       final old=_states[world];
+      if(finished&&_verifiedPacks[world]!=stamp){
+        for(final level in levels){
+          if(!current())return;
+          if(!await _store.verifyDownloadedLevel(level)){finished=false;break;}
+        }
+        if(!current()||_jobs.containsKey(world))continue;
+        if(finished)_verifiedPacks[world]=stamp;
+        else {
+          // Do not erase the user's saved pack marker or fetch paid content
+          // automatically. A later legitimate repair can restore the pack.
+          _states[world]=const WorldDownloadState(error:'pack_incomplete');changed=true;
+        }
+      }
       if(finished&&old?.finished!=true){_states[world]=const WorldDownloadState(done:1,total:1,finished:true);changed=true;}
-      if(!finished&&old?.finished==true){_states.remove(world);changed=true;}
+      if(!finished){_verifiedPacks.remove(world);if(old?.finished==true&&_states[world]?.finished==true){_states.remove(world);changed=true;}}
     }
-    if(changed&&!_disposed)notifyListeners();
+    if(changed&&current())notifyListeners();
   }
-  void clearOwner(){_owner=null;_ownerGeneration++;_states.clear();_warmedCatalogKey=null;}
+  void clearOwner(){_owner=null;_ownerGeneration++;_restoreEpoch++;_states.clear();_verifiedPacks.clear();_warmedCatalogKey=null;}
   String? _warmedCatalogKey;
 
   /// Sequentially warm every published remote stage, including masters and
@@ -143,6 +167,7 @@ class WorldContentDownloads extends ChangeNotifier {
         await (await SharedPreferences.getInstance()).setString(_packKey(owner,id),_stamp(levels));
       }
       if(_disposed||generation!=_ownerGeneration)return;
+      if(id!='__all__')_verifiedPacks[id]=_stamp(levels);
       _update(id,WorldDownloadState(done:total,total:total,finished:true));
     }catch(_){
       // Preserve the verified partial cache for next retry. No false 100%.

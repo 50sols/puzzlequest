@@ -101,7 +101,7 @@ class ApiClient {
       return data;
     },onError:(Object error){
       if(generation == _sessionGeneration && error is ApiException &&
-          (error.status == 429 || ((_optionalReads.contains(path)||path.startsWith('offline-downloads/')||path.startsWith('ads/requests/')) &&
+          (error.status == 429 || ((_optionalReads.contains(path.split('?').first)||path.startsWith('offline-downloads/')||path.startsWith('ads/requests/')) &&
            (const {502,503,504}.contains(error.status)||(background&&error.status==0))))){
         if(_readBackoff.length >= 256){
           final oldest=_readBackoff.keys.first;

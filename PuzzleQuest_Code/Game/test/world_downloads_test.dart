@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:puzzlequest_game/core/content.dart';
@@ -34,6 +35,7 @@ LevelSpec sample(String id,{bool published=true, bool valid=true}){
   );
 }
 void main(){
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('preloads locked published stage from verified bytes without unlocking it',()async{
     final dir=await Directory.systemTemp.createTemp('pq-world-cache-');
     addTearDown(()=>dir.delete(recursive:true));
@@ -105,4 +107,36 @@ void main(){
     expect(stages.last.unlocked,isFalse);
   });
 
+
+  test('cold restore verifies saved pack locally and rejects missing or damaged bytes',()async{
+    SharedPreferences.setMockInitialValues({});
+    final dir=await Directory.systemTemp.createTemp('pq-restore-pack-');
+    addTearDown(()=>dir.delete(recursive:true));
+    var requests=0;
+    ContentStore store()=>ContentStore(cacheRoot:dir,client:MockClient((req)async{
+      requests++;
+      return http.Response.bytes(req.url.path.endsWith('master.png')?utf8.encode('master'):utf8.encode('piece'),200);
+    }));
+    final stages=[sample('animal_one')];
+    final first=WorldContentDownloads(store:store());
+    await first.restore('player-one',stages);
+    await first.start('animals',stages);
+    expect(first.stateFor('animals').finished,isTrue);
+    first.dispose();
+    final second=WorldContentDownloads(store:store());
+    await second.restore('player-one',stages);
+    expect(second.stateFor('animals').finished,isTrue);
+    expect(requests,2);
+    second.dispose();
+    final blob=File('${dir.path}/puzzlequest_content_blobs/${sha256.convert(utf8.encode('piece'))}');
+    await blob.writeAsString('corrupt');
+    final third=WorldContentDownloads(store:store());
+    addTearDown(third.dispose);
+    await third.restore('player-one',stages);
+    expect(third.stateFor('animals').finished,isFalse);
+    expect(third.stateFor('animals').error,'pack_incomplete');
+    expect(requests,2,reason:'verification must be cache-only');
+    await third.restore('player-two',stages);
+    expect(third.stateFor('animals').finished,isFalse);
+  });
 }
