@@ -50,6 +50,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   bool reduceMotion = false, soundEnabled = true, hapticsEnabled = true;
+  final Set<Object> _voiceAudioOwners={};
+  bool get gameSoundEnabled=>soundEnabled&&_voiceAudioOwners.isEmpty;
+  void holdVoiceAudio(Object owner){_voiceAudioOwners.add(owner);}
+  void releaseVoiceAudio(Object owner){_voiceAudioOwners.remove(owner);}
   String? status;
   Map<String,dynamic> player = {}, daily = {}, catalogData = {};
   /// Selected world affects only published artwork, not gameplay eligibility.
