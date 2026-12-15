@@ -168,7 +168,7 @@ final class Game {
         $challengeId=DB::table('friend_challenge_runs')->where('attempt_id',$id)->value('challenge_id');
         if($challengeId){
             $challenge=DB::table('friend_challenges')->where('id',$challengeId)->first();
-            if(!$challenge||$challenge->state!=='accepted')Json::fail('challenge_already_finished',409);
+            if(!$challenge||$challenge->state!=='accepted'||now()->gte($challenge->expires_at))Json::fail('challenge_already_finished',409);
             if($challenge->mode==='live'&&(!$challenge->start_confirmed ||
                 FriendsArena::nowMs()<(int)$challenge->start_at_ms))
                 Json::fail('challenge_waiting_for_both_players',409);
