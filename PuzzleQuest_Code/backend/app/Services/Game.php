@@ -111,12 +111,20 @@ final class Game {
         });
         $studio=app(\App\Services\StudioDocuments::class)->publicCatalog();
         $categories=DB::table('world_categories')->where('published',true)
-            ->orderBy('position')->get()->map(fn($category)=>[
-                'id'=>$category->id,'title'=>Json::read($category->title),
-                'position'=>(int)$category->position,
-                'image_url'=>$category->image_path
-                    ?secure_url('world-categories/'.$category->id.'/image'):null
-            ]);
+            ->orderBy('position')->get()->map(function($category){
+                $url=$category->image_path?secure_url('world-categories/'.$category->id.'/image'):null;
+                $sha=null;
+                if($category->image_path&&preg_match('~^world-categories/[A-Za-z0-9_.-]+$~D',$category->image_path)){
+                    $disk=\Illuminate\Support\Facades\Storage::disk('local');
+                    if($disk->exists($category->image_path)){
+                        $path=$disk->path($category->image_path);
+                        $key='world-category-image:'.hash('sha256',$category->image_path.'|'.$disk->lastModified($category->image_path).'|'.$disk->size($category->image_path));
+                        $sha=\Illuminate\Support\Facades\Cache::remember($key,3600,fn()=>hash_file('sha256',$path));
+                    }
+                }
+                return ['id'=>$category->id,'title'=>Json::read($category->title),'position'=>(int)$category->position,
+                    'image_url'=>$url,'image'=>$url&&$sha?['url'=>$url,'sha256'=>$sha]:null];
+            });
         $catalog=['schema_version'=>1,'worlds'=>$worlds,'categories'=>$categories,
             'levels'=>$levels,'generated_at'=>now()->toIso8601String(),
             'studio_content'=>$studio['items'],'studio_assets'=>$studio['assets']];
