@@ -234,6 +234,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();_liveTimer?.cancel();_boardFlashTimer?.cancel();_lobbyDeadlineTimer?.cancel();
     _stopwatch.stop();_hudRemaining.dispose();_content.dispose();_trayScroll.dispose();
+    final oldBoard=_board;
+    if(oldBoard!=null)WidgetsBinding.instance.addPostFrameCallback((_)=>oldBoard.releaseTextures());
     super.dispose();
   }
   int get _activeMs=>_elapsed+_stopwatch.elapsedMilliseconds;
@@ -257,6 +259,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _extraTimeAds=number(response['extra_time_ads']);
     }
     _stopwatch.reset();
+    _hudRemaining.value=_remaining;
     if(wasRunning&&!_paused&&snapshot.playing&&!_localComplete){
       _stopwatch.start();
     }
@@ -582,16 +585,41 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             final serverMs=number(reply['server_time_ms']);
             if(serverMs<=0)throw const FormatException('Missing server clock');
             final target=received+proposal-serverMs-((received-sent)~/2);
+            // Never silently release a board after a missed countdown.
+            // Keep a fresh server confirmation until close to the shared epoch.
+            var lastConfirmed=received;
+            var lastCheck=received;
             while(mounted&&!_exiting&&_syncClock.elapsedMilliseconds<target){
-              final seconds=math.max(1,((target-_syncClock.elapsedMilliseconds)/1000).ceil());
+              if(!_gameForeground){
+                _exiting=true;unawaited(_forfeitIfLive());widget.onExit();return;
+              }
+              final now=_syncClock.elapsedMilliseconds;
+              final seconds=math.max(1,((target-now)/1000).ceil());
               if(_startCountdown!=seconds)setState(()=>_startCountdown=seconds);
-              await Future<void>.delayed(const Duration(milliseconds:70));
+              if(now-lastCheck>=1000&&target-now>=450){
+                lastCheck=now;
+                try{
+                  final fresh=await widget.session.api.post(
+                    'social/challenges/${widget.challengeId}/ready',{'ack_start_at_ms':proposal},false)
+                    .timeout(Duration(milliseconds:math.min(850,math.max(100,target-now-100))));
+                  if(!mounted||_exiting)return;
+                  if(fresh['state']!='accepted'||fresh['start_confirmed']!=true||number(fresh['start_at_ms'])!=proposal){
+                    _liveEnding=true;_exiting=true;widget.onExit();return;
+                  }
+                  lastConfirmed=_syncClock.elapsedMilliseconds;
+                  setState(()=>_liveStatus=fresh);
+                }catch(_){/* A stale confirmation cannot release the board. */}
+              }
+              await Future<void>.delayed(const Duration(milliseconds:45));
             }
             if(!mounted||_exiting)return;
-            while(mounted&&!_gameForeground&&!_exiting){
-              await Future<void>.delayed(const Duration(milliseconds:250));
+            final release=_syncClock.elapsedMilliseconds;
+            if(!_gameForeground||release-target>500||release-lastConfirmed>2200){
+              _exiting=true;
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(widget.session.tr(
+                'تعذر تأكيد بداية متزامنة. لم يتم فتح اللوحة.','Synchronized start could not be verified. Board was not released.'))));
+              widget.onExit();return;
             }
-            if(!mounted||_exiting)return;
             _lobbyDeadlineTimer?.cancel();
             _stopwatch.reset();
             _elapsed=math.max(0,_syncClock.elapsedMilliseconds-target);
@@ -1130,6 +1158,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(_practice)await _journal?.discardAfterServerConfirmation();
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     if(!mounted)return;
+    final oldBoard=_board;
+    if(oldBoard!=null)WidgetsBinding.instance.addPostFrameCallback((_)=>oldBoard.releaseTextures());
     setState((){
       _loading=true;_loadProgress=0;_loadStage='Preparing puzzle';_error=null;_board=null;_journal=null;_attemptId=null;
       _master=null;_manifest=null;_pieceImages={};_guideContours={};_selected=null;_hintPieceId=null;
