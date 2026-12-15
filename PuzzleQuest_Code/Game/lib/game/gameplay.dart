@@ -344,10 +344,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   bool get _terminal=>_finished||_remaining<=0||_localComplete;
   List<PuzzlePieceSpec> get _remainingPieces {
     final list=_manifest?.pieces.where((p)=>!(_journal?.placed.contains(p.id)??false)).toList()??[];
-    if(_trayOrder.isNotEmpty){list.sort((a,b){
-      final ai=_trayOrder.indexOf(a.id),bi=_trayOrder.indexOf(b.id);
-      return (ai<0?10000:ai).compareTo(bi<0?10000:bi);
-    });}
+    if(_trayOrder.isNotEmpty){
+      final rank={for(var i=0;i<_trayOrder.length;i++)_trayOrder[i]:i};
+      list.sort((a,b)=>(rank[a.id]??10000).compareTo(rank[b.id]??10000));
+    }
     return list;
   }
 
@@ -384,7 +384,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           } catch (_) {
             // Never mistake a straight grid for the actual cut shape.
             // The published manifest mandates SVGs; surface broken revisions.
-            if(widget.level.downloadable) rethrow;
+            if(widget.level.downloadable&&!widget.practice) rethrow;
           }
         }));
       }
@@ -1037,7 +1037,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _flashBoard(Colors.greenAccent);
       if(_hintPieceId==piece.id)_hintPieceId=null;
       if(widget.session.hapticsEnabled)unawaited(HapticFeedback.lightImpact());
-      if(widget.session.soundEnabled)unawaited(SystemSound.play(SystemSoundType.click));
+      if(widget.session.gameSoundEnabled)unawaited(SystemSound.play(SystemSoundType.click));
       if (_remainingPieces.isEmpty) {
         _localComplete = true;
         _stopwatch.stop();
@@ -1555,8 +1555,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             },
             feedback: Builder(builder: (context) {
               final scale = imageScale();
-              return Image.memory(image, width: sourceSize.width * scale,
-                height: sourceSize.height * scale, fit: BoxFit.fill);
+              return RepaintBoundary(child:Image.memory(image, width: sourceSize.width * scale,
+                height: sourceSize.height * scale, fit: BoxFit.fill, gaplessPlayback:true));
             }),
             childWhenDragging:const SizedBox(width:76,height:76),
             child:SizedBox(width:78,height:76,child:PQPuzzlePieceView(
