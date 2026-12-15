@@ -36,13 +36,11 @@ class PuzzleQuestApp extends StatefulWidget {
 }
 
 class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObserver {
-  Timer? _rewardRecoveryTimer;
-  Timer? _arenaInvitationTimer;
-  Timer? _updateCheckTimer;
   bool _appUpdateStarted=false,_updateChecking=false,_updatePolicyFailed=false;
   bool _updateRequired=false,_showingChallengeRequest=false;
   String _appStoreUrl='';
   DateTime? _lastPolicyAttempt;
+  int _policyFailures=0;
   final Set<String> _handledChallengeRequests={};
 
   Future<void> _checkAppUpdate() async {
@@ -76,10 +74,10 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
       setState((){
         _updateRequired=build<minBuild;
         _appStoreUrl=url.startsWith('https://')?url:'';
-        _updatePolicyFailed=false;
+        _updatePolicyFailed=false;_policyFailures=0;
       });
     }catch(_){
-      if(mounted)setState(()=>_updatePolicyFailed=true);
+      if(mounted)setState((){_updatePolicyFailed=true;_policyFailures=(_policyFailures+1).clamp(1,5).toInt();});
     }finally{
       _updateChecking=false;
     }
@@ -133,7 +131,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
 
   Future<void> _pollChallengeInvitations() async {
     final session=widget.session;
-    if(_arenaPolling||_showingChallengeRequest||_updateRequired||_updatePolicyFailed||
+    if(_arenaPolling||_showingChallengeRequest||_updateRequired||
        !session.ready||!_startupComplete||!session.authenticated||
        session.guest||session.offline||!mounted||!_inForeground||
        session.activeGameplayChallenge!=null||_navigator.currentContext==null)return;
@@ -144,7 +142,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
         _arenaPlayerId=uid;
         _handledChallengeRequests.clear();_openedLiveChallenges.clear();
       }
-      final result=await session.api.get('social/live');
+      final result=await session.api.get('social/live',background:true);
       if(!mounted||!_inForeground||uid!=number(session.player['id']))return;
       final feed=arr(result['challenges']).map(obj).toList();
       final activeIds=feed.map((entry)=>'${entry['id']}').toSet();
@@ -289,23 +287,37 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     unawaited(_friendsChannel.invokeMethod<String>('initialInvite').then((code){
       if(code!=null)_acceptFriendInvite(code);
     }).catchError((Object _) {}));
-    _arenaInvitationTimer=Timer.periodic(const Duration(seconds:3),(_){
-      if(_inForeground)unawaited(_pollChallengeInvitations());
-    });
-    _updateCheckTimer=Timer.periodic(const Duration(seconds:15),(_){
-      final interval=_updatePolicyFailed?const Duration(seconds:15):const Duration(minutes:10);
-      if(_inForeground&&(_lastPolicyAttempt==null||DateTime.now().difference(_lastPolicyAttempt!)>=interval))unawaited(_checkAppUpdate());
-    });
-    _rewardRecoveryTimer=Timer.periodic(const Duration(seconds:20),(_){
-      if(_inForeground)unawaited(
-        RewardedAdsService.reconcilePendingInBackground(widget.session));
-    });
+    _registerBackgroundTasks();
     WidgetsBinding.instance.addPostFrameCallback((_){
       unawaited(RewardedAdsService.reconcilePendingInBackground(widget.session));
     });
   }
+  void _registerBackgroundTasks(){
+    final scheduler=widget.session.scheduler;
+    scheduler.register(this,'invitations',seconds:()=>5,
+      enabled:()=>_inForeground&&!_arenaPolling&&widget.session.authenticated&&!widget.session.offline,
+      run:_pollChallengeInvitations);
+    scheduler.register(this,'update-policy',seconds:()=>15,
+      enabled:(){
+        final interval=_updatePolicyFailed?Duration(seconds:(15*(1<<(_policyFailures-1).clamp(0,4).toInt())).clamp(15,240).toInt()):const Duration(minutes:10);
+        return _inForeground&&(_lastPolicyAttempt==null||DateTime.now().difference(_lastPolicyAttempt!)>=interval);
+      },run:_checkAppUpdate);
+    scheduler.register(this,'pending-rewards',seconds:()=>30,
+      enabled:()=>_inForeground&&widget.session.authenticated&&!widget.session.offline,
+      run:()=>RewardedAdsService.reconcilePendingInBackground(widget.session));
+  }
+  @override void didUpdateWidget(covariant PuzzleQuestApp oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(!identical(oldWidget.session,widget.session)){
+      oldWidget.session.scheduler.remove(this);
+      oldWidget.session.removeListener(_onArenaPush);
+      widget.session.addListener(_onArenaPush);
+      _registerBackgroundTasks();
+    }
+  }
   @override void didChangeAppLifecycleState(AppLifecycleState state){
     _inForeground=state==AppLifecycleState.resumed;
+    widget.session.scheduler.setForeground(_inForeground);
     if(_inForeground){
       unawaited(RewardedAdsService.reconcilePendingInBackground(widget.session));
       unawaited(_checkAppUpdate());
@@ -313,9 +325,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     }
   }
   @override void dispose(){
-    _rewardRecoveryTimer?.cancel();
-    _arenaInvitationTimer?.cancel();
-    _updateCheckTimer?.cancel();
+    widget.session.scheduler.remove(this);
     _friendsChannel.setMethodCallHandler(null);
     widget.session.removeListener(_onArenaPush);
     WidgetsBinding.instance.removeObserver(this);

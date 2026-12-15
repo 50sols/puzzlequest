@@ -12,10 +12,12 @@ import 'push_service.dart';
 import 'ad_policy.dart';
 import 'world_downloads.dart';
 import 'studio_artwork.dart';
+import 'foreground_scheduler.dart';
 
 class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   PuzzleSession({ApiClient? client}) : api = client ?? ApiClient();
   final ApiClient api;
+  final ForegroundScheduler scheduler=ForegroundScheduler();
   final WorldContentDownloads worldDownloads=WorldContentDownloads();
   final StudioArtworkStore _artworkPrefetch=StudioArtworkStore();
   Future<void>? _artPrefetchJob;
@@ -37,9 +39,9 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   }
   /// Null: checking, true: API reachable, false: unreachable. Never used for rewards.
   bool? serverReachable;
-  Timer? _statusTimer;
   bool _statusChecking=false;
   int visibleRefreshSeconds=60,activityRefreshSeconds=60,catalogRefreshSeconds=600;
+  int presenceRefreshSeconds=30;
   void _applyPerformancePolicy(dynamic raw){
     final policy=obj(raw);
     if(policy['schema_version']!=1)return;
@@ -52,6 +54,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     visibleRefreshSeconds=bounded('visible_seconds',60,60,300);
     activityRefreshSeconds=bounded('activity_seconds',60,60,300);
     catalogRefreshSeconds=bounded('catalog_seconds',600,600,1800);
+    presenceRefreshSeconds=bounded('presence_seconds',30,30,60);
   }
   Future<void> checkServerStatus() async {
     if(_statusChecking)return;
@@ -121,8 +124,6 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, dynamic> _cache = {};
   // Cached server data is display-only. It must never authorize an offline claim.
   final Set<String> _staleResponses = {};
-  Timer? _recoveryTimer;
-  Timer? _friendsPresenceTimer;
   bool _presenceInFlight=false;
   Future<void> heartbeatFriendsPresence() async {
     if(_presenceInFlight || !_foreground || !authenticated || offline || guest || player['email_verified']!=true) return;
@@ -197,18 +198,13 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     _watchingRecovery=true;
     WidgetsBinding.instance.addObserver(this);
     unawaited(checkServerStatus());
-    _statusTimer=Timer.periodic(const Duration(seconds:60),(_){
-      if(_foreground)unawaited(checkServerStatus());
-    });
-    _recoveryTimer=Timer.periodic(const Duration(seconds:10),(_){
-      if(_foreground && authenticated && !reauthenticationRequired &&
-          (offline || _staleResponses.isNotEmpty)){
-        unawaited(recoverOnline());
-      }
-    });
-    _friendsPresenceTimer=Timer.periodic(const Duration(seconds:30),(_){
-      if(_foreground)unawaited(heartbeatFriendsPresence());
-    });
+    scheduler.register(this,'status',seconds:()=>60,run:checkServerStatus);
+    scheduler.register(this,'recovery',seconds:()=>10,
+      enabled:()=>authenticated&&!reauthenticationRequired&&(offline||_staleResponses.isNotEmpty),
+      run:()async{await recoverOnline();});
+    scheduler.register(this,'presence',seconds:()=>presenceRefreshSeconds,
+      enabled:()=>authenticated&&!offline&&!guest&&player['email_verified']==true,
+      run:heartbeatFriendsPresence);
     unawaited(heartbeatFriendsPresence());
     // Also reconcile saved journals when the application starts online.
     if(authenticated && !reauthenticationRequired)unawaited(recoverOnline());
@@ -217,6 +213,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
     _foreground=state==AppLifecycleState.resumed;
+    scheduler.setForeground(_foreground);
     if(_foreground)unawaited(checkServerStatus());
     if(_foreground)unawaited(heartbeatFriendsPresence());
     if(_foreground && authenticated && !reauthenticationRequired){
@@ -858,7 +855,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   }
   bool _disposed=false;
   @override
-  void dispose() { _disposed=true; _statusTimer?.cancel(); _recoveryTimer?.cancel(); _friendsPresenceTimer?.cancel();
+  void dispose() { _disposed=true; scheduler.dispose();
     if(_watchingRecovery)WidgetsBinding.instance.removeObserver(this);
     _pushService?.dispose();worldDownloads.dispose();_artworkPrefetch.dispose();api.dispose();super.dispose();}
 }

@@ -93,7 +93,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   final Set<String> _offlineTaskLoading={};
   final Set<String> _offlineTaskBusy={};
   final Set<String> _offlineAdPreparing={};
-  Timer? _offlineTaskTimer;
   bool _preparingNavigation=false;
   bool _completionPending = false;
   bool _bonusCoinsClaimed = false;
@@ -179,12 +178,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     finally{_recentPublicLoading=false;}
   }
   Timer? _cosmeticTicker;
-  Timer? _visibleDataTicker;
   bool _visibleRefreshing=false;
   DateTime? _visibleRefreshAt;
   Future<void> _refreshVisible() async {
     if(!mounted||_visibleRefreshing||!s.foreground||!s.authenticated||s.offline||s.busy||
-       id==6||!(ModalRoute.of(context)?.isCurrent??true))return;
+       id==6||s.gameplayMounted||!(ModalRoute.of(context)?.isCurrent??true))return;
     final now=DateTime.now();
     if(_visibleRefreshAt!=null&&now.difference(_visibleRefreshAt!)<Duration(seconds:s.visibleRefreshSeconds))return;
     _visibleRefreshAt=now;
@@ -193,7 +191,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     try{
       await s.refreshVisibleSession(catalog:const {2,3,4,5,32}.contains(id));
       if(!mounted||s.api.token!=bearer||!s.foreground||!(ModalRoute.of(context)?.isCurrent??true))return;
-      final paths=List<String>.of(_queries.keys);
+      final paths=_queries.keys.where((path)=>const {'missions','collections','village','shop','rewards/daily','inbox'}.contains(path)).toList();
       final fresh=await Future.wait(paths.map((path)async{
         try{return MapEntry(path,await s.fetch(path,path,background:true));}catch(_){return MapEntry<String,Map<String,dynamic>?>(path,null);}
       }));
@@ -217,6 +215,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     super.didUpdateWidget(oldWidget);
     if(!identical(oldWidget.session,widget.session)){
       oldWidget.session.removeListener(_onRecoveredSession);
+      oldWidget.session.scheduler.remove(this);
+      _registerVisibleTasks();
       _seenRecoveryEpoch=widget.session.recoveryEpoch;
       _seenCatalogEpoch=widget.session.catalogEpoch;
       _seenBearer=widget.session.api.token;
@@ -683,13 +683,13 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     await _navigate(4,{'world':worldId});
   }
 
-  Future<void> _refreshWorldTask(String id) async {
+  Future<void> _refreshWorldTask(String id,{bool background=false}) async {
     if(!mounted || !s.authenticated || s.offline ||
        s.worldDownloads.stateFor(id).finished || _offlineTaskLoading.contains(id))return;
     final bearer=s.api.token;
     _offlineTaskLoading.add(id);
     try {
-      final result=await s.api.get('offline-downloads/$id/status');
+      final result=await s.api.get('offline-downloads/$id/status',background:background);
       if(mounted&&s.api.token==bearer)setState(()=>_offlineTasks[id]=OfflineDownloadTask.fromServer(result));
     }catch(_){/* Unreachable server never creates a local permission. */}
     finally{_offlineTaskLoading.remove(id);}
@@ -2789,9 +2789,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   @override void initState(){
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if(widget.id!=1&&widget.id!=6&&widget.id!=41&&widget.id!=42){
-      _visibleDataTicker=Timer.periodic(const Duration(seconds:60),(_)=>unawaited(_refreshVisible()));
-    }
+    _registerVisibleTasks();
     if(widget.id==7){
       WidgetsBinding.instance.addPostFrameCallback((_){
         unawaited(_recoverBonusAutomatically());
@@ -2805,16 +2803,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       _cosmeticTicker=Timer.periodic(const Duration(seconds:6),(_){
         if(!mounted||!s.foreground||!(ModalRoute.of(context)?.isCurrent??true))return;
         setState((){_badgeGlow=!_badgeGlow;_marqueeLeft=!_marqueeLeft;});
-        unawaited(_refreshRecentActivity());
-      });
-      // Only the visible selected world may refresh. Finished downloads
-      // are local, and reward actions explicitly fetch authoritative status.
-      _offlineTaskTimer=Timer.periodic(const Duration(seconds:60),(_){
-        if(mounted && s.foreground && s.authenticated && !s.offline &&
-            (ModalRoute.of(context)?.isCurrent??true) &&
-            !s.worldDownloads.stateFor(s.selectedWorldId).finished){
-          unawaited(_refreshWorldTask(s.selectedWorldId));
-        }
       });
     }
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
@@ -2833,13 +2821,30 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     if(_otpChallengeId!=null)_resendAvailableAt=DateTime.now().add(const Duration(seconds:60));
     _otpTicker=Timer.periodic(const Duration(seconds:1),(_){if(mounted)setState((){});});
   }}
+  void _registerVisibleTasks(){
+    bool visible()=>mounted&&s.foreground&&(ModalRoute.of(context)?.isCurrent??true);
+    if(!const {1,6,41,42}.contains(widget.id)){
+      s.scheduler.register(this,'visible',seconds:()=>s.visibleRefreshSeconds,
+        enabled:()=>visible()&&s.authenticated&&!s.offline&&!s.busy&&!s.gameplayMounted,
+        run:_refreshVisible);
+    }
+    if(widget.id==2){
+      s.scheduler.register(this,'activity',seconds:()=>s.activityRefreshSeconds,
+        enabled:()=>visible()&&!s.offline,run:_refreshRecentActivity);
+      s.scheduler.register(this,'world-status',seconds:()=>s.visibleRefreshSeconds,
+        enabled:()=>visible()&&s.authenticated&&!s.offline&&
+          _offlineTaskBusy.contains(s.selectedWorldId)&&
+          !s.worldDownloads.stateFor(s.selectedWorldId).finished,
+        run:()=>_refreshWorldTask(s.selectedWorldId,background:true));
+    }
+  }
   int get _otpWait => _resendAvailableAt==null?0:math.max(0,_resendAvailableAt!.difference(DateTime.now()).inSeconds+1);
   @override void dispose(){
     WidgetsBinding.instance.removeObserver(this);
     widget.session.removeListener(_onRecoveredSession);
     _nameField.dispose();_emailField.dispose();_passwordField.dispose();_confirmPasswordField.dispose();
-    _otpTicker?.cancel();_offlineTaskTimer?.cancel();
-    _cosmeticTicker?.cancel();_visibleDataTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();
+    _otpTicker?.cancel();s.scheduler.remove(this);
+    _cosmeticTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();
     _homeScenePages.dispose();
     _homeCollectionPages.dispose();
     _collectionWorldPages.dispose();

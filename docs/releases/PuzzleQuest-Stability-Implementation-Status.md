@@ -108,3 +108,7 @@ A06/A07/A10/D01/E05/AP03/AP14: serialize live heartbeat/terminal transitions, lo
 ## Optional-read scope regression coverage
 
 Explicit foreground reads and /me recovery are excluded from the staged optional limiter for coordinated clients. Only tagged background GETs count; legacy enforcement remains owner opt-in (all). Added two-account/legacy/foreground/rate-limit/default-policy and explicit-reconnect tests. No final acceptance run dispatched. The existing global API limits still apply.
+
+## Central foreground scheduler source batch
+
+D01/AP04/AP10/AP11/AP12: single session scheduler for status, reconnect, presence, visible screen reads, marquee reads, active world tasks, invitation feed, update policy and pending reward reconciliation. Stops its clock in background; no replay of missed intervals; independent in-flight guards, dynamic intervals, remove owners on dispose/session switch. Cosmetic animation, match/voice/OTP deadline clocks remain separate. Idle offline-world server status no longer repeats after entry, swipe or reward action; global invite polling 3s→5s, push remains immediate, policy outage retries bounded 15–240s; known mandatory update still blocks. Added scheduler regressions. Exact-head previous CI 49491582975 green; new acceptance remains open.
