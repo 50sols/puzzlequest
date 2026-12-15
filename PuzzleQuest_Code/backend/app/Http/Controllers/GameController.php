@@ -2,7 +2,7 @@
 namespace App\Http\Controllers;
 use App\Services\{Game,Rewards,Identity,Ads};
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\{Cache,DB};
 use App\Support\Json;
 final class GameController extends Controller {
     public function __construct(private Game $game,private Rewards $rewards,private Identity $identity,private Ads $ads){}
@@ -100,16 +100,67 @@ final class GameController extends Controller {
             ])])->header('Cache-Control','private, no-store');
     }
 
-    public function recentActivity(Request $r) {
-        $row=DB::table('ledger')->join('users','ledger.user_id','=','users.id')
+    private function publicActivityQuery() {
+        return DB::table('ledger')->join('users','ledger.user_id','=','users.id')
             ->where('users.visibility','public')->where('users.status','active')
             ->where('users.is_guest',false)->whereNotNull('users.email_verified_at')
             ->where(function($q){
                 $q->where('ledger.reference','like','first:%')
                     ->orWhere('ledger.reference','like','mission:%')
                     ->orWhere('ledger.reference','like','daily:%');
-            })->orderByDesc('ledger.created_at')->orderByDesc('ledger.id')
-            ->first(['users.name','ledger.reference','ledger.created_at']);
+            });
+    }
+
+    private function latestActivity() {
+        return $this->publicActivityQuery()
+            ->orderByDesc('ledger.created_at')->orderByDesc('ledger.id')
+            ->first(['ledger.id as ledger_id','users.name','ledger.reference','ledger.created_at']);
+    }
+
+    private function cachedPublicActivity() {
+        // Shared hosting: avoid a database cache read/write for every public
+        // marquee request when a private writable file cache is available.
+        // Cache only the ledger identifier; never cache names or visibility.
+        $key='pq:public-activity:candidate:v1';
+        try {
+            $cache=Cache::store(config('cache.default')==='database'?'file':null);
+            $candidate=$cache->get($key);
+        } catch (\Throwable $e) {
+            return $this->latestActivity();
+        }
+        if(is_string($candidate)) {
+            if($candidate==='')return null;
+            $row=$this->publicActivityQuery()->where('ledger.id',$candidate)
+                ->first(['ledger.id as ledger_id','users.name','ledger.reference','ledger.created_at']);
+            // Account privacy, deletion and name changes take effect even
+            // during the candidate cache TTL. Never serve the old name.
+            if($row)return $row;
+            try {$cache->forget($key);}catch(\Throwable $e){}
+            return null;
+        }
+        try {
+            $lock=$cache->lock($key.':refresh',10);
+            if(!$lock->get())return null; // Another worker is refreshing.
+        } catch (\Throwable $e) {
+            return $this->latestActivity();
+        }
+        try {
+            try {$candidate=$cache->get($key);}catch(\Throwable $e){$candidate=null;}
+            if(is_string($candidate)) {
+                if($candidate==='')return null;
+                return $this->publicActivityQuery()->where('ledger.id',$candidate)
+                    ->first(['ledger.id as ledger_id','users.name','ledger.reference','ledger.created_at']);
+            }
+            $row=$this->latestActivity();
+            try {$cache->put($key,$row?(string)$row->ledger_id:'',30);}catch(\Throwable $e){}
+            return $row;
+        } finally {
+            try {$lock->release();}catch(\Throwable $e){}
+        }
+    }
+
+    public function recentActivity(Request $r) {
+        $row=$this->cachedPublicActivity();
         if(!$row)return response()->json(['event'=>null])->header('Cache-Control','no-store');
         $action=str_starts_with($row->reference,'first:')?'level':
             (str_starts_with($row->reference,'mission:')?'mission':'daily');

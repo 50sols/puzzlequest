@@ -7,6 +7,7 @@ Supported installed version: **1.0.36 only**. The existing admin ZIP updater ver
 - Server-pinned revision metadata for challenge attempts, deterministic tray seed, verified content loading and texture preparation.
 - Read-only catalog visibility report for owner/content roles, optional owner player context and bounded revision checksum check.
 - Client fixes to caching, placement queue, audio routing, activity ticker and offline recovery.
+- Reduce existing-client mission query overhead with aggregate progress and batched claim lookup; short shared candidate cache for public activity with live privacy checks and no cached personal response.
 
 The migration is forward-only and changes challenge level/revision columns to nullable for general challenges. Back up the database and files before installing, retain APP_KEY and original trusted release key. Do not attempt automatic down migration. If the updater reports recovery_required, keep maintenance active and restore from a verified backup using the documented recovery procedure.
 

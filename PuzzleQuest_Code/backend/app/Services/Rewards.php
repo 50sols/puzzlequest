@@ -57,7 +57,41 @@ final class Rewards {
         },3);
     }
     public function missions(int $uid): array {
-        $rows=[];foreach(['daily'=>now()->startOfDay(),'weekly'=>now()->startOfWeek(\Carbon\CarbonInterface::MONDAY)]as$period=>$start){$successes=DB::table('attempts')->where('user_id',$uid)->where('state','completed')->where('completed_at','>=',$start)->get();$pieces=DB::table('game_events')->where('user_id',$uid)->where('type','piece_placed')->where('created_at','>=',$start)->count();foreach(config('puzzlequest.rules.missions.'.$period)as$m){$progress=match($m['type']){'successful_attempts'=>$successes->count(),'unique_correct_piece_placements'=>$pieces,'successful_attempt_without_any_used_assistance'=>$successes->filter(fn($a)=>$a->hints_used+$a->shuffles_used+$a->full_images_used===0)->count(),default=>0};$ref=$m['id'].':'.$start->toDateString();$rows[]=$m+['period'=>$period,'cycle'=>$start->toDateString(),'progress'=>$progress,'eligible'=>$progress>=$m['target'],'claimed'=>DB::table('claims')->where('user_id',$uid)->where('type','mission')->where('reference',$ref)->exists()];}}
+        // Preserve the server-owned eligibility calculation, but do not
+        // hydrate every historical attempt or query claims one at a time.
+        $now=now();
+        $cycles=['daily'=>$now->copy()->startOfDay(),
+            'weekly'=>$now->copy()->startOfWeek(\Carbon\CarbonInterface::MONDAY)];
+        $rows=[];$references=[];
+        foreach($cycles as $period=>$start){
+            $rules=config('puzzlequest.rules.missions.'.$period,[]);
+            if(!$rules)continue;
+            $totals=DB::table('attempts')->where('user_id',$uid)
+                ->where('state','completed')->where('completed_at','>=',$start)
+                ->selectRaw('COUNT(*) AS successes, SUM(CASE WHEN COALESCE(hints_used,0) + COALESCE(shuffles_used,0) + COALESCE(full_images_used,0) = 0 THEN 1 ELSE 0 END) AS unassisted')
+                ->first();
+            $pieces=DB::table('game_events')->where('user_id',$uid)
+                ->where('type','piece_placed')->where('created_at','>=',$start)->count();
+            foreach($rules as $m){
+                $progress=match($m['type']){
+                    'successful_attempts'=>(int)$totals->successes,
+                    'unique_correct_piece_placements'=>(int)$pieces,
+                    'successful_attempt_without_any_used_assistance'=>(int)($totals->unassisted??0),
+                    default=>0,
+                };
+                $ref=$m['id'].':'.$start->toDateString();
+                $references[]=$ref;
+                $rows[]=$m+['period'=>$period,'cycle'=>$start->toDateString(),
+                    'progress'=>$progress,'eligible'=>$progress>=$m['target']];
+            }
+        }
+        if(!$references)return [];
+        $claimed=array_fill_keys(DB::table('claims')->where('user_id',$uid)
+            ->where('type','mission')->whereIn('reference',$references)->pluck('reference')->all(),true);
+        foreach($rows as $index=>&$row){
+            $row+=['claimed'=>isset($claimed[$references[$index]])];
+        }
+        unset($row);
         return $rows;
     }
     public function mission(int $uid,string $id): array {

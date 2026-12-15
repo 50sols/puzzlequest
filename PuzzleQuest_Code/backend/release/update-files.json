@@ -12,6 +12,7 @@
     "app/Services/ArenaVoice.php",
     "app/Services/FriendsArena.php",
     "app/Services/Game.php",
+    "app/Services/Rewards.php",
     "config/puzzlequest.php",
     "database/migrations/2026_12_15_000001_general_challenges.php",
     "resources/views/admin/catalog-visibility.blade.php",
