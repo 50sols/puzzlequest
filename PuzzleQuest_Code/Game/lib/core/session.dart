@@ -366,6 +366,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
         try{player=obj(jsonDecode(savedPlayer));}catch(_){}
       }
       api.token=await _secure.read(key:tokenKey);
+      await worldDownloads.restore(authenticated&&player['id']!=null?'${player['id']}':null,levels);
       _startupStep(.68);
       if(api.token!=null){
         offlineGuest=false;
@@ -447,6 +448,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     if (next is! String || next.isEmpty) throw const FormatException('Missing session token');
     if (guest && api.token != null) previousGuestToken = api.token;
     if(player['id']!=obj(response['player'])['id']){
+      worldDownloads.clearOwner();
       _cache.clear();_staleResponses.clear();catalogData={};worlds=[];levels=_bundledLevels;
       _catalogProjectionDirty=false;_artPrefetchCatalogKey=null;_shopWarmAt=null;
       final prefs=await SharedPreferences.getInstance();await prefs.remove('puzzlequest.catalog');
@@ -521,7 +523,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     try { await api.post('auth/logout',{}); } catch (_) {}
     try {await _pushService?.disable();}catch(_){}
     api.token = null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;
-    levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
+    worldDownloads.clearOwner();levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
     final prefs=await SharedPreferences.getInstance();
     await _secure.delete(key:'puzzlequest.confirmed_player');
     await prefs.remove('puzzlequest.offline_guest');
@@ -542,7 +544,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     // The deletion endpoint revoked the server session. Never call auth/logout
     // or refreshPlayer with a token which has just been invalidated.
     api.token=null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;
-    levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
+    worldDownloads.clearOwner();levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
     final prefs=await SharedPreferences.getInstance();
     await _secure.delete(key:'puzzlequest.confirmed_player');
     await prefs.remove('puzzlequest.offline_guest');
@@ -602,6 +604,8 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     final next=Map<String,dynamic>.of(incoming)..remove('generated_at');
     if(_catalogProjectionDirty||jsonEncode(previous)!=jsonEncode(next)){_readCatalog(result);}
     offline=false;
+    await worldDownloads.restore(player['id']!=null?'${player['id']}':null,levels);
+    if(api.token!=bearer)return;
     // Puzzles must not bulk-download on catalog refresh; the user must
     // unlock and explicitly start one offline-world download through SSV.
     // Bundled assets remain accessible for normal local practice.
