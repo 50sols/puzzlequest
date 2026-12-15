@@ -58,6 +58,52 @@ require $_SERVER['DOCUMENT_ROOT'].'/index.php';
     except BaseException:
         process.terminate();process.wait(timeout=10);log.close()
         raise
+def restore_failure(root, base_setup, update, public):
+    failed=root/'failed'
+    proc,log,get=install(failed,base_setup,'pq_failed',18083,'1.0.36')
+    try:
+        before=call_probe(failed,'prepare',public)
+        app=failed/'puzzlequest_app'
+        before_env=sha(app/'.env')
+        backup=root/'verified-recovery.zip'
+        result=call_probe(failed,'fail_upgrade',update,backup)
+        check(result['recovery_required'] and result['maintenance'],'Failed upgrade did not remain in recovery state')
+        check(sha(app/'.env')==before_env,'Failed upgrade changed environment')
+        check((app/'VERSION').read_text().strip()=='1.0.36','Failed update advanced version')
+        recovered=root/'recovered'
+        recovered.mkdir()
+        with zipfile.ZipFile(base_setup) as z:z.extractall(recovered)
+        recovered_app=recovered/'puzzlequest_app'
+        recovered_web=recovered/'public_html/puzzlequest.50sols.com'
+        with zipfile.ZipFile(backup) as z:
+            check(z.testzip() is None,'Recovery archive damaged')
+            metadata=json.loads(z.read('backup.json'))
+            check(metadata['version']=='1.0.36','Wrong backup version')
+            for entry in z.infolist():
+                if not entry.filename.startswith('files/') or entry.is_dir():continue
+                rel=pathlib.PurePosixPath(entry.filename.removeprefix('files/'))
+                check(not rel.is_absolute() and '..' not in rel.parts,'Unsafe recovery destination')
+                if rel.parts[0]=='public':target=recovered_web.joinpath(*rel.parts[1:])
+                elif rel.parts[0]=='legacy-public':target=recovered_app.joinpath('public',*rel.parts[1:])
+                else:target=recovered_app.joinpath(*rel.parts)
+                target.parent.mkdir(parents=True,exist_ok=True)
+                target.write_bytes(z.read(entry))
+        env=(app/'.env').read_text()
+        env,count=re.subn(r'^DB_DATABASE="pq_failed"$','DB_DATABASE="pq_recovery"',env,flags=re.M)
+        check(count==1,'Recovery database not isolated')
+        (recovered_app/'.env').write_text(env)
+        (recovered_app/'.env').chmod(0o600)
+        for relative in ['storage/installed.lock','storage/app/private/ci-upload-marker.txt']:
+            target=recovered_app/relative;target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(app/relative,target)
+        (recovered_app/'VERSION').write_text('1.0.36\n')
+        call_probe(recovered,'restore_db',backup)
+        after=call_probe(recovered,'inspect',before['player_id'])
+        check(after['profile']==before['profile'],'Recovered player/wallet/progress mismatch')
+        check(after['settings']==before['settings'],'Recovered encrypted settings mismatch')
+        check((recovered_app/'storage/app/private/ci-upload-marker.txt').read_text()=='preserve me','Recovered upload mismatch')
+        print('PASS: injected mid-apply failure, recovery_required + maintenance, authenticated backup restored into isolated MariaDB and file tree; original version/data/settings verified.')
+    finally:proc.terminate();proc.wait(timeout=10);log.close()
 def main():
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('PQ_DB_PORT')!='3306':
         raise RuntimeError('CI-only disposable database harness')
@@ -98,5 +144,6 @@ def main():
             check(json.loads(get('/api/v1/status'))['version']=='1.0.37','Upgraded API unavailable')
             check(b'PuzzleQuest' in get('/admin/login'),'Upgraded admin unavailable')
         finally: proc.terminate();proc.wait(timeout=10);log.close()
+        restore_failure(root,base_setup,update,public)
     print('PASS: exact setup HTTP install, lock, seed, signed update via installed 1.0.36 updater, tamper rejection, authenticated backup readability, preserved data and web health. No production deployment.')
 if __name__=='__main__':main()

@@ -244,7 +244,7 @@ jobs:
         env:
           MYSQL_PWD: pq_ci_root_only
         run: |
-          mysql -h 127.0.0.1 -u root -e "CREATE DATABASE pq_fresh; CREATE DATABASE pq_upgrade; CREATE USER 'pq_ci'@'%' IDENTIFIED BY 'pq_ci_test_only'; GRANT ALL ON pq_fresh.* TO 'pq_ci'@'%'; GRANT ALL ON pq_upgrade.* TO 'pq_ci'@'%';"
+          mysql -h 127.0.0.1 -u root -e "CREATE DATABASE pq_fresh; CREATE DATABASE pq_upgrade; CREATE DATABASE pq_failed; CREATE DATABASE pq_recovery; CREATE USER 'pq_ci'@'%' IDENTIFIED BY 'pq_ci_test_only'; GRANT ALL ON pq_fresh.* TO 'pq_ci'@'%'; GRANT ALL ON pq_upgrade.* TO 'pq_ci'@'%'; GRANT ALL ON pq_failed.* TO 'pq_ci'@'%'; GRANT ALL ON pq_recovery.* TO 'pq_ci'@'%';"
           git fetch --no-tags origin 8cab1e57ed6c3d1c771104ef1840ea6b32e8c6c4
           git worktree add --detach "$RUNNER_TEMP/pq-base" 8cab1e57ed6c3d1c771104ef1840ea6b32e8c6c4
           (cd "$RUNNER_TEMP/pq-base" && git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/backend/public/content/**" --exclude="")
@@ -283,4 +283,4 @@ jobs:
         run: |
           echo 'Source SHA: ${{ github.sha }}' >> "$GITHUB_STEP_SUMMARY"
           echo 'Signed v1.0.36 -> v1.0.37 package and Setup ZIP created from the same tested source.' >> "$GITHUB_STEP_SUMMARY"
-          echo 'MariaDB disposable actual-package installation, upgrade, data preservation, tamper rejection and backup readability passed. Real cPanel deployment and full restoration rehearsal remain separate.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'MariaDB disposable actual-package installation, upgrade, data preservation, tamper rejection, injected failure and isolated backup restoration passed. Real cPanel deployment and operator recovery remain separate.' >> "$GITHUB_STEP_SUMMARY"

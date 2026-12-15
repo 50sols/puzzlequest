@@ -164,3 +164,7 @@ Previous exact head 2709fd1 passed Laravel and Flutter run 49496607387. Added CI
 ## Pending-reward, push and setup-abort source closure
 
 AP12/D06/A06/A11: filter verified reward IDs before the 12-item rotating pending batch, keep failed balance refresh pending. Gate push callbacks by current consented bearer, dedupe message IDs, serialize disable/reconfigure; arena push uses priority read, stale-account dialog/navigation guards. Explicit setup_abort neutral within 5s of shared epoch only before caller places pieces and before either result, otherwise reject rather than convert into a win. Legacy forfeit remains unchanged. This improves bounded abort but cannot prove perfectly simultaneous devices or partition safety. Added neutral-abort regression; latest CI required. No new deployable paths.
+
+## Isolated failure and recovery rehearsal
+
+F08/AP16: extend package acceptance with a disposable 1.0.36 instance, block a file replacement after maintenance/backup, require recovery_required and maintenance with unchanged VERSION/.env. Decrypt authenticated backup, restore code/public files and database schema/data into a separate empty MariaDB and cPanel-layout tree, retain original APP_KEY and private upload, verify old version/player/wallet/progress/encrypted setting. CI-only script and credentials are test-only; no production recovery hook or payload path. Previous real ZIP acceptance job 152378366339 passed; new recovery gate needs exact-head verification.

@@ -3,6 +3,37 @@
 if(getenv('GITHUB_ACTIONS')!=='true')throw new RuntimeException('CI only');
 [$script,$base,$action]=array_slice($argv,0,3);
 if(!str_contains($base,'pq-package-ci-')||basename($base)!=='puzzlequest_app')throw new RuntimeException('Unsafe test location');
+// Recovery deliberately bypasses Laravel while the recovered DB is empty.
+if($action==='restore_db'){
+    $zip=new ZipArchive();
+    if($zip->open($argv[3],ZipArchive::CHECKCONS)!==true)throw new RuntimeException('Invalid recovery archive');
+    $schema=json_decode($zip->getFromName('database/schema.json'),true,512,JSON_THROW_ON_ERROR);
+    if(($schema['driver']??null)!=='mysql')throw new RuntimeException('Unexpected recovery driver');
+    $pdo=new PDO('mysql:host=127.0.0.1;port=3306;dbname=pq_recovery;charset=utf8mb4','pq_ci','pq_ci_test_only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+    if($pdo->query('SHOW TABLES')->fetchColumn()!==false)throw new RuntimeException('Recovery database must be empty');
+    $pdo->exec('SET FOREIGN_KEY_CHECKS=0');
+    try{
+        foreach($schema['tables'] as $name=>$ddl){
+            if(!preg_match('/^[A-Za-z0-9_]+$/D',$name)||!is_string($ddl)||!str_starts_with($ddl,'CREATE TABLE '))throw new RuntimeException('Invalid schema entry');
+            $pdo->exec($ddl);
+        }
+        foreach(array_keys($schema['tables']) as $name){
+            $stream=$zip->getStream('database/'.$name.'.jsonl');
+            if(!$stream)throw new RuntimeException('Missing backup table data');
+            try{while(($line=fgets($stream))!==false){
+                $row=json_decode($line,true,512,JSON_THROW_ON_ERROR);
+                if(!is_array($row)||!$row)throw new RuntimeException('Invalid recovery row');
+                foreach(array_keys($row) as $column)if(!preg_match('/^[A-Za-z0-9_]+$/D',$column))throw new RuntimeException('Unsafe recovery column');
+                $q=chr(96);
+                $fields=implode(',',array_map(fn($x)=>$q.$x.$q,array_keys($row)));
+                $params=implode(',',array_fill(0,count($row),'?'));
+                $statement=$pdo->prepare('INSERT INTO '.$q.$name.$q.' ('.$fields.') VALUES ('.$params.')');
+                $statement->execute(array_values($row));
+            }}finally{fclose($stream);}
+        }
+    }finally{$pdo->exec('SET FOREIGN_KEY_CHECKS=1');$zip->close();}
+    echo json_encode(['restored'=>true]);exit;
+}
 require $base.'/vendor/autoload.php';
 $app=require $base.'/bootstrap/app.php';
 $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
@@ -35,6 +66,19 @@ elseif($action==='prepare'){
 }elseif($action==='reject'){
     try{app(\App\Services\Updates::class)->verify($argv[3]);$out=['rejected'=>false];}
     catch(\RuntimeException $e){$out=['rejected'=>true];}
+}elseif($action==='fail_upgrade'){
+    $updates=app(\App\Services\Updates::class);
+    $verified=$updates->verify($argv[3]);
+    $obstruction=$base.'/routes/web.php.pq-updating';
+    file_put_contents($obstruction,'test obstruction');
+    $failed=false;
+    try{$updates->install($verified['id']);}catch(\RuntimeException $e){$failed=true;}
+    ensure($failed,'Fault injection failed to stop update');
+    $row=DB::table('system_releases')->where('id',$verified['id'])->first();
+    ensure($row->state==='recovery_required'&&$row->backup_path,'Missing recovery state/backup');
+    ensure(is_file(storage_path('framework/down'))||is_file(storage_path('framework/maintenance.php')),'Maintenance not retained');
+    app(\App\Services\Backups::class)->decrypt(Storage::disk('local')->path($row->backup_path),$argv[4]);
+    $out=['recovery_required'=>true,'maintenance'=>true];
 }elseif($action==='upgrade'){
     $updates=app(\App\Services\Updates::class);
     $verified=$updates->verify($argv[3]);
