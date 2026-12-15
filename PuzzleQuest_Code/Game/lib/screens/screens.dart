@@ -1842,6 +1842,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     final challengeId=widget.extra['challenge']?.toString();
     final gameplay = PuzzleGameplay(key:_gameplayKey,level:level,session:s,
       challengeId:challengeId,challengeMode:widget.extra['challenge_mode']?.toString(),
+      setupRemainingMs:widget.extra['setup_remaining_ms'] is int?widget.extra['setup_remaining_ms'] as int:null,
       practice:challengeId==null&&practice,offlineTicket:widget.extra['offline']==true&&!practice,
       onExit:()=>Navigator.pop(context),
       onLocalCompleted: () {
