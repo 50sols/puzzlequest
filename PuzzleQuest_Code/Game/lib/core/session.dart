@@ -662,8 +662,8 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     const safeCache={'missions','collections','village','shop','rewards/daily','leaderboard/weekly'};
     // A previous network outage must not prevent the next real GET.
     // In particular, missions and daily rewards need to recover after reconnect.
+    final bearer=api.token;
     try {
-      final bearer=api.token;
       final data=await api.get(endpoint);
       if(api.token!=bearer)throw const ApiException(401,'Session changed');
       final changed=jsonEncode(_cache[key])!=jsonEncode(data);
@@ -675,6 +675,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       if(changed||wasStale)notifyListeners();
       return data;
     }on ApiException catch(e){
+      if(api.token!=bearer)throw const ApiException(401,'Session changed');
       reportTransportError(e);
       // Never reuse private cached data after authentication or authorization
       // failures. Restrict stale fallback to transport / temporary server faults.
