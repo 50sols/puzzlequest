@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform,TargetPlatform,kIsWeb;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../core/api.dart';
 import '../core/models.dart';
@@ -77,6 +78,9 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
     }
     await _closePeer();
     try{await Helper.setSpeakerphoneOn(false);}catch(_){}
+    if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){
+      try{await Helper.clearAndroidCommunicationDevice();}catch(_){}
+    }
     _generation=-1;_cursor=0;
     if(inform&&wasJoined&&bearer!=null&&s.api.token==bearer){
       try{await s.api.post(_endpoint,{'action':'leave'});}catch(_){}
@@ -93,14 +97,23 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
     bool joinRequested=false;
     bool capturing=true;
     try{
+      // Configure native communication audio only after explicit join consent.
+      // Never force a speaker route over a connected Bluetooth device.
+      if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){
+        try{await Helper.setAndroidAudioConfiguration(AndroidAudioConfiguration.communication);}catch(_){}
+      }
+      if(!_stillCurrent(epoch,bearer)||!s.foreground)return;
       // No camera capture and no microphone request before this explicit tap.
       final stream=await navigator.mediaDevices.getUserMedia({
         'audio':{'echoCancellation':true,'noiseSuppression':true},
         'video':false,
       });
       if(!_stillCurrent(epoch,bearer)||!s.foreground){
-        for(final t in stream.getTracks()){await t.stop();}
-        await stream.dispose();return;
+        final tracks=stream.getTracks();
+        for(final t in tracks){try{t.enabled=false;}catch(_){}}
+        for(final t in tracks){try{await t.stop();}catch(_){}}
+        try{await stream.dispose();}catch(_){}
+        return;
       }
       if(stream.getAudioTracks().isEmpty){await stream.dispose();throw StateError('No microphone');}
       for(final track in stream.getAudioTracks()){track.enabled=false;}
@@ -108,7 +121,7 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       capturing=false;
       s.holdVoiceAudio(this);
       // Native routing is best effort; joining the room remains optional.
-      try{await Helper.setSpeakerphoneOn(true);}catch(_){}
+      try{await Helper.setSpeakerphoneOnButPreferBluetooth();}catch(_){}
       // Clear stale consent from an interrupted previous app instance.
       if(!_stillCurrent(epoch,bearer)||!s.foreground){await _leave();return;}
       await s.api.post(_endpoint,{'action':'leave'});
@@ -232,6 +245,10 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
         await _leave(inform:false);return;
       }
       final gen=number(state['generation']);
+      if(gen==_generation&&state['local_muted']==true&&!_muted){
+        for(final t in _local?.getAudioTracks()??<MediaStreamTrack>[]){try{t.enabled=false;}catch(_){}}
+        if(mounted)setState(()=>_muted=true);
+      }
       if(gen!=_generation){
         await _closePeer();
         if(!_stillCurrent(epoch,bearer)||!_joined)return;
@@ -271,6 +288,11 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       }
       unawaited(_flushIce());
       await _restartIfNeeded();
+      if(!_connected&&_reconnects>=3&&_lastRestart!=null&&
+          DateTime.now().difference(_lastRestart!)>=const Duration(seconds:20)){
+        _failed=true;_failureReason='relay';
+        await _leave();
+      }
     }catch(error){
       if(!_stillCurrent(epoch,bearer)||!_joined)return;
       if(error is ApiException&&isTerminalVoiceError(error)){
@@ -322,6 +344,7 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       'microphone'=>s.tr('الميكروفون غير متاح • أعد المحاولة','Microphone unavailable • try again'),
       'closed'=>s.tr('الغرفة الصوتية مغلقة • أعد الانضمام','Voice room closed • rejoin'),
       'signaling'=>s.tr('تعذر الاتصال بخدمة الصوت • أعد المحاولة','Voice signaling unavailable • retry'),
+      'relay'=>s.tr('تعذر إنشاء اتصال الصوت • أعد الانضمام','Could not establish audio connection • rejoin'),
       _=>s.tr('تعذر اتصال الصوت • أعد الانضمام','Voice unavailable • rejoin'),
     }:
       !_joined?s.tr('صوت اختياري · الميكروفون مغلق','Optional voice · mic off'):
