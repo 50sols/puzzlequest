@@ -183,4 +183,17 @@ final class ReadPerformanceContractTest extends TestCase {
         $this->assertNull(\App\Http\Controllers\PerformanceCenterController::capacity($bad,$rows,12,'1.0.37',$policy,'normal',$now)['safe_players']);
         $this->assertSame('stale',\App\Http\Controllers\PerformanceCenterController::capacity($baseline,$rows,12,'1.0.38',$policy,'normal',$now)['status']);
     }
+
+    public function test_mission_projection_is_read_only_and_invalidates_after_mutation(): void {
+        $one=$this->player('Cache one');$two=$this->player('Cache two');
+        $rewards=app(\App\Services\Rewards::class);
+        $rows=$rewards->missionProjection($one);
+        $this->assertNotEmpty($rows);
+        $first=$rows[0];
+        DB::table('claims')->insert(['user_id'=>$one,'type'=>'mission','reference'=>$first['id'].':'.$first['cycle'],'created_at'=>now()]);
+        \App\Services\Rewards::invalidateMissionProjection($one);
+        $this->assertTrue($rewards->missionProjection($one)[0]['claimed']);
+        $this->assertFalse($rewards->missionProjection($two)[0]['claimed']);
+        $this->assertTrue($rewards->missions($one)[0]['claimed']);
+    }
 }

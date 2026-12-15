@@ -49,7 +49,7 @@ class AppServiceProvider extends ServiceProvider
                 ->by('puzzlequest:world-bulk:'.($import?'import:':'preview:').$identity);
         });
         if(is_file(storage_path('installed.lock'))){
-            try{if(Schema::hasTable('settings')){
+            try{if(is_file(storage_path('installed.lock'))){
                 $settings=app(\App\Services\Settings::class)->many(['legal_approved','delete_enabled','google_client_id','release_public_key','ad_units','offer_prices','daily_rewards','building_prices','smtp','performance_policy','performance_auto_state']);
                 config(['puzzlequest.performance'=>\App\Services\PerformancePolicy::normalize($settings['performance_policy']??[]),
                     'puzzlequest.performance_auto'=>$settings['performance_auto_state']??[]]);

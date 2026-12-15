@@ -26,7 +26,8 @@ final class PlayerAuth {
             if($optional)$q->where(fn($q)=>$q->whereNull('last_activity_at')->orWhere('last_activity_at','<=',now()->subSeconds(15)));
             $q->update(['last_activity_at'=>now()]);
         }
-        \App\Services\Ads::touchSession($user->id,$optional);
+        if(!$optional||!$token->last_activity_at||\Carbon\CarbonImmutable::parse($token->last_activity_at)->lte(now()->subSeconds(15)))
+            \App\Services\Ads::touchSession($user->id,$optional);
         return $next($request);
     }
 }

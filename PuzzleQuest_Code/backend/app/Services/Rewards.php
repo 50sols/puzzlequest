@@ -56,6 +56,38 @@ final class Rewards {
             ];
         },3);
     }
+    /** Display-only projection. Fixed slots, exact owner and cycle; never authorizes rewards. */
+    public function missionProjection(int $uid): array {
+        if(DB::transactionLevel()>0)return $this->missions($uid);
+        $key=self::missionSlot($uid);$cycle=now()->toDateString();
+        $rules=hash('sha256',Json::encode(config('puzzlequest.rules.missions')));
+        $ttl=match(PerformancePolicy::effective()){'critical'=>90,'high'=>60,default=>30};
+        try{
+            $cache=\Illuminate\Support\Facades\Cache::store('file');
+            $valid=fn($row)=>is_array($row)&&($row['uid']??null)===$uid&&($row['cycle']??null)===$cycle
+                &&($row['rules']??null)===$rules&&is_array($row['missions']??null);
+            $row=$cache->get($key);
+            if($valid($row)){self::markMissionCache(true);return $row['missions'];}
+            $lock=$cache->lock($key.':lock',10);
+            if(!$lock->get()){self::markMissionCache(false);return $this->missions($uid);}
+            try{
+                $row=$cache->get($key);if($valid($row)){self::markMissionCache(true);return $row['missions'];}
+                $rows=$this->missions($uid);
+                $cache->put($key,['uid'=>$uid,'cycle'=>$cycle,'rules'=>$rules,'missions'=>$rows],$ttl);
+                self::markMissionCache(false);return $rows;
+            }finally{$lock->release();}
+        }catch(\Throwable $e){self::markMissionCache(false);return $this->missions($uid);}
+    }
+    private static function missionSlot(int $uid): string {return 'pq:mission-display:v1:'.($uid%2048);}
+    private static function markMissionCache(bool $hit): void {
+        if(app()->bound('request'))app('request')->attributes->set('pq_cache_hit',$hit);
+    }
+    public static function invalidateMissionProjection(int $uid): void {
+        $forget=static function()use($uid){
+            try{\Illuminate\Support\Facades\Cache::store('file')->forget(self::missionSlot($uid));}catch(\Throwable $e){}
+        };
+        if(DB::transactionLevel()>0)DB::afterCommit($forget);else $forget();
+    }
     public function missions(int $uid): array {
         // Preserve the server-owned eligibility calculation, but do not
         // hydrate every historical attempt or query claims one at a time.
@@ -95,7 +127,7 @@ final class Rewards {
         return $rows;
     }
     public function mission(int $uid,string $id): array {
-        $m=collect($this->missions($uid))->firstWhere('id',$id);if(!$m||!$m['eligible'])Json::fail('mission_not_eligible',409);if($m['claimed'])Json::fail('mission_already_claimed',409);$ref=$id.':'.$m['cycle'];$w=$this->wallet->change($uid,'mission:'.$ref,['coins'=>(int)$m['reward_coins']]);DB::table('claims')->insert(['user_id'=>$uid,'type'=>'mission','reference'=>$ref,'created_at'=>now()]);return ['wallet'=>$w];
+        $m=collect($this->missions($uid))->firstWhere('id',$id);if(!$m||!$m['eligible'])Json::fail('mission_not_eligible',409);if($m['claimed'])Json::fail('mission_already_claimed',409);$ref=$id.':'.$m['cycle'];$w=$this->wallet->change($uid,'mission:'.$ref,['coins'=>(int)$m['reward_coins']]);DB::table('claims')->insert(['user_id'=>$uid,'type'=>'mission','reference'=>$ref,'created_at'=>now()]);self::invalidateMissionProjection($uid);return ['wallet'=>$w];
     }
     public function chest(int $uid): array {
         $rule=config('puzzlequest.rules.collections.reward_chest');$progress=DB::table('progress')->where('user_id',$uid)->whereIn('level_id',$rule['eligible_only_if']['all_level_ids_completed'])->get();if($progress->count()!==5||$progress->sum('best_stars')<10)Json::fail('chest_not_eligible',409);if(DB::table('claims')->where('user_id',$uid)->where('type','chest')->where('reference',$rule['id'])->exists())Json::fail('chest_already_claimed',409);$w=$this->wallet->change($uid,'chest:'.$rule['id'],['coins'=>300,'hints'=>2]);DB::table('claims')->insert(['user_id'=>$uid,'type'=>'chest','reference'=>$rule['id'],'created_at'=>now()]);return ['wallet'=>$w];

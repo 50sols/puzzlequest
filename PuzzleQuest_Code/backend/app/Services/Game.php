@@ -273,6 +273,7 @@ final class Game {
             DB::table('game_events')->insert(['id'=>$event['event_id'],'user_id'=>$a->user_id,'attempt_id'=>$a->id,'type'=>'piece_placed','piece_id'=>$event['piece_id'],'payload'=>Json::encode($event),'created_at'=>now()]);$placed[]=$event['piece_id'];
         }
         DB::table('attempts')->where('id',$a->id)->update(['placed'=>Json::encode($placed),'updated_at'=>now()]);
+        Rewards::invalidateMissionProjection((int)$a->user_id);
     }
     public function finish(int $uid,string $id,int $elapsed,bool $verified): void {
         $a=$this->owned($uid,$id);if($a->state==='completed')return;$v=Json::read($a->snapshot);$helps=$a->hints_used+$a->shuffles_used+$a->full_images_used;
@@ -280,6 +281,7 @@ final class Game {
         $rating=$elapsed<=$v['three_star_seconds']*1000&&$helps===0?3:($elapsed<=$v['two_star_seconds']*1000&&$helps<=1?2:1);
         $score=(int)max(0,min(1500,1000+floor(500*max(0,1-$elapsed/$this->effectiveLimitMs($a,$v)))-100*$helps));
         DB::table('attempts')->where('id',$id)->update(['state'=>'completed','elapsed_ms'=>$elapsed,'active_since'=>null,'rating'=>$rating,'score'=>$score,'completed_at'=>now(),'rank_verified'=>$verified,'updated_at'=>now()]);
+        Rewards::invalidateMissionProjection($uid);
         $arena=DB::table('friend_challenge_runs')->where('attempt_id',$id)->exists();
         if($arena){
             app(FriendsArena::class)->completedAttempt($id,$uid,$score,$elapsed,$rating);

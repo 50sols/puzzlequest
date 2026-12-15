@@ -123,6 +123,7 @@ final class Identity {
             DB::table('attempts')->where('user_id',$guestId)->where('state','completed')->update(['user_id'=>$targetId,'rank_verified'=>false]);
             DB::table('api_tokens')->where('user_id',$guestId)->delete();DB::table('push_devices')->where('user_id',$guestId)->update(['active'=>false]);
             DB::table('users')->where('id',$guestId)->update(['status'=>'merged','merged_into'=>$targetId,'updated_at'=>now()]);
+            Rewards::invalidateMissionProjection($guestId);Rewards::invalidateMissionProjection($targetId);
             return $this->profile($targetId);
         },3);
     }

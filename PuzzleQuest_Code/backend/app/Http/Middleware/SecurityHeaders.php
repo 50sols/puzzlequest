@@ -22,7 +22,7 @@ final class SecurityHeaders {
             try{app(\App\Services\PerformanceMetrics::class)->record($request->route()?->uri()??'', $r->getStatusCode(),$elapsed,is_array($sql)?$sql:null,true);}
             catch(\Throwable $e){/* Optional telemetry must never fail a request. */}
         }
-        if($request->is('api/*')&&($elapsed>=500||$r->getStatusCode()>=500)){
+        if($request->is('api/*')&&(($sampled&&$elapsed>=500)||$r->getStatusCode()>=500)){
             // Log only the route template, status and timing; never log request
             // bodies, authorization headers, user IDs, SDP or provider secrets.
             \Illuminate\Support\Facades\Log::warning('pq.api.performance',[

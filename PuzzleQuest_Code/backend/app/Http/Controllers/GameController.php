@@ -55,7 +55,7 @@ final class GameController extends Controller {
     public function purchase(Request $r){$d=$r->validate(['offer_id'=>'required|string|max:50']);return response()->json($this->rewards->shop($this->uid($r),$d['offer_id'],$r->attributes->get('operation_key')));}
     public function daily(Request $r){return response()->json($this->rewards->daily($this->uid($r)));}
     public function dailyClaim(Request $r){return response()->json($this->rewards->daily($this->uid($r),true));}
-    public function missions(Request $r){return response()->json(['missions'=>$this->rewards->missions($this->uid($r)),'events'=>[]]);}
+    public function missions(Request $r){return response()->json(['missions'=>$this->rewards->missionProjection($this->uid($r)),'events'=>[]]);}
     public function claimMission(Request $r,string $id){return response()->json($this->rewards->mission($this->uid($r),$id));}
     public function chest(Request $r){return response()->json($this->rewards->chest($this->uid($r)));}
     /**
@@ -159,7 +159,7 @@ final class GameController extends Controller {
                     ->first(['ledger.id as ledger_id','users.name','ledger.reference','ledger.created_at']);
             }
             $row=$this->latestActivity();
-            try {$cache->put($key,$row?(string)$row->ledger_id:'',30);}catch(\Throwable $e){}
+            try {$cache->put($key,$row?(string)$row->ledger_id:'',match(\App\Services\PerformancePolicy::effective()){'critical'=>120,'high'=>60,default=>30});}catch(\Throwable $e){}
             return $row;
         } finally {
             try {$lock->release();}catch(\Throwable $e){}
