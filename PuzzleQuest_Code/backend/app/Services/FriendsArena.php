@@ -299,6 +299,7 @@ final class FriendsArena {
                     'finished_at'=>now(),'updated_at'=>now()]);
             $row->state=$state;
             $row->winner_id=$winner;
+            if($row->mode==='live'&&!$row->start_confirmed)$row->finish_reason='setup_timeout';
         }
         if($row->state==='accepted'&&$row->mode==='live'&&$row->start_confirmed&&
             (int)$row->start_at_ms<=self::nowMs()){
