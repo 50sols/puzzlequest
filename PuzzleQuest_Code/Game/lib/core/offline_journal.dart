@@ -7,6 +7,16 @@ import 'models.dart';
 /// saved attempt. Legacy pointers may only be adopted after a server lookup.
 class AttemptStorage {
   static const activePrefix='pq.active_attempt.';
+  /// The creation key remains durable until both the offline snapshot and
+  /// the attempt pointer are saved. Never orphan a successful server create.
+  static Future<void> saveAttempt(SharedPreferences prefs,{required String pointerKey,
+      required String id,required Map<String,dynamic> snapshot,String? creationKey})async{
+    if(snapshot['offline']==true){
+      if(!await prefs.setString('pq.attempt_snapshot.$id',jsonEncode(snapshot)))throw StateError('Unable to persist attempt snapshot');
+    }
+    if(!await prefs.setString(pointerKey,id))throw StateError('Unable to persist attempt pointer');
+    if(creationKey!=null)await prefs.remove(creationKey);
+  }
   static String ownerScope(Object? playerId) =>
       playerId==null?'device':Uri.encodeComponent('$playerId');
   static String scoped(String legacyKey,String scope) {

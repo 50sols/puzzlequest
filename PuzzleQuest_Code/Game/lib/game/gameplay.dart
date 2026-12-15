@@ -551,7 +551,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       if(attempt==null){
         final opKey=_creationStorageKey;
         final operation=prefs.getString(opKey)??const Uuid().v4();
-        await prefs.setString(opKey,operation);
+        if(!await prefs.setString(opKey,operation))throw StateError('Unable to persist creation operation');
         if(!mounted||_exiting||!_sameAttemptAccount)return;
         attempt=await widget.session.api.postWithKey('attempts',{
           'level_id':widget.level.id,'offline':widget.offlineTicket,
@@ -570,10 +570,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       }
       final id='${activeAttempt['id']}';
       if(id=='null')throw const FormatException('Missing attempt id');
-      await prefs.setString(activeKey,id);
-      if(!_challenge)await prefs.remove(_creationStorageKey);
+      await AttemptStorage.saveAttempt(prefs,pointerKey:activeKey,id:id,snapshot:activeAttempt,
+        creationKey:_challenge||widget.practice?null:_creationStorageKey);
       if(legacyVerified&&prefs.getString(_legacyActiveStorageKey)==storedId)await prefs.remove(_legacyActiveStorageKey);
-      if(activeAttempt['offline']==true)await prefs.setString('pq.attempt_snapshot.$id',jsonEncode(activeAttempt));
       if(_challenge&&!live)unawaited(_refreshLive());
       final journal=await PlacementJournal.restore(id);
       journal.placed.addAll(arr(activeAttempt['placed_piece_ids']).map((e)=>'$e'));
@@ -1181,22 +1180,34 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
   Future<void> _syncOffline()async{
-    if(_attemptId==null||_journal==null||!_offlineTicket)return;
+    if(_attemptId==null||_journal==null||!_offlineTicket||!_localComplete||
+       !_sameAttemptAccount||_finished||!mounted)return;
+    final id=_attemptId!,journal=_journal!;
     _stopwatch.stop();
     final elapsedMs=_activeMs;
-    _journal!.elapsedMs=elapsedMs;await _journal!.persist();
+    journal.elapsedMs=elapsedMs;
+    bool current()=>mounted&&!_exiting&&_sameAttemptAccount&&identical(journal,_journal)&&id==_attemptId;
     try{
-      final result=await widget.session.api.post('attempts/$_attemptId/offline/sync',{
-        'journal':_journal!.events,'elapsed_ms':elapsedMs,'allocations':[],
+      await journal.persist();
+      if(!current())return;
+      // No speculative submission while offline or backgrounded. The
+      // persisted proof is retried only after authenticated recovery.
+      if(widget.session.offline||!_gameForeground){
+        setState(()=>_syncPending=true);return;
+      }
+      final events=journal.events.map((event)=>Map<String,dynamic>.of(event)).toList();
+      final result=await widget.session.api.post('attempts/$id/offline/sync',{
+        'journal':events,'elapsed_ms':elapsedMs,'allocations':[],
       });
+      if(!current())return;
       if(result['state']!='completed')throw StateError('Offline result not verified');
       _finished=true;_syncPending=false;
-      await _journal!.discardAfterServerConfirmation();
+      await journal.discardAfterServerConfirmation();
       final prefs=await SharedPreferences.getInstance();
-      await prefs.remove(_activeStorageKey);
-      await prefs.remove('pq.attempt_snapshot.$_attemptId');
-      if(mounted)widget.onCompleted(result);
-    }catch(e){widget.session.reportTransportError(e);_syncPending=true;if(mounted)setState((){});_showError(
+      if(prefs.getString(_activeStorageKey)==id)await prefs.remove(_activeStorageKey);
+      await prefs.remove('pq.attempt_snapshot.$id');
+      if(current())widget.onCompleted(result);
+    }catch(e){if(!current())return;widget.session.reportTransportError(e);setState(()=>_syncPending=true);_showError(
       widget.session.tr('النتيجة تنتظر تحقق الخادم؛ لن تُمنح مكافأة الآن.','Result pending server verification; no reward has been granted.'));
     }
   }

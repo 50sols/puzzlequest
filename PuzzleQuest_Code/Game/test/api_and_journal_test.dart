@@ -57,6 +57,16 @@ void main() {
     await afterAck.discardAfterServerConfirmation();
   });
 
+  test('offline snapshot and pointer persist before operation key is cleared', () async {
+    SharedPreferences.setMockInitialValues({'creation':'operation-1'});
+    final prefs=await SharedPreferences.getInstance();
+    await AttemptStorage.saveAttempt(prefs,pointerKey:'pointer',id:'attempt-1',
+      snapshot:{'id':'attempt-1','offline':true},creationKey:'creation');
+    expect(prefs.getString('pointer'),'attempt-1');
+    expect(jsonDecode(prefs.getString('pq.attempt_snapshot.attempt-1')!)['offline'],true);
+    expect(prefs.getString('creation'),isNull);
+  });
+
   test('account-specific pointers isolate same-level attempts and retain legacy lookup', () {
     const key='pq.active_attempt.level_001';
     final a=AttemptStorage.scoped(key,AttemptStorage.ownerScope(5));
