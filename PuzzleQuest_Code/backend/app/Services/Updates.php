@@ -96,12 +96,13 @@ final class Updates {
         }
         return true;
     }
-    private function recordVersion(string $version): void {
-        $target=base_path('VERSION');$temp=$target.'.pq-updating';
-        if(is_link($target)||is_link($temp)||file_exists($temp))throw new \RuntimeException('Unsafe version checkpoint');
+    private function recordVersion(string $id,string $version): void {
+        $target=base_path('VERSION');$temp=$target.'.pq-updating-'.$id;
+        if(is_link($target)||is_link($temp)||is_dir($temp)||file_exists($target.'.pq-updating')||is_link($target.'.pq-updating'))throw new \RuntimeException('Unsafe version checkpoint');
+        if(is_file($temp)&&!unlink($temp))throw new \RuntimeException('Cannot remove own partial version checkpoint');
         $handle=fopen($temp,'xb');if(!$handle)throw new \RuntimeException('Cannot stage installed version');
         try{
-            try{if(fwrite($handle,$version)!==strlen($version)||!fflush($handle))throw new \RuntimeException('Cannot write installed version');}finally{fclose($handle);}
+            try{if(fwrite($handle,$version)!==strlen($version)||!fflush($handle))throw new \RuntimeException('Cannot write installed version');if(function_exists('fsync')&&!fsync($handle))throw new \RuntimeException('Cannot sync installed version');}finally{fclose($handle);}
             if(!rename($temp,$target))throw new \RuntimeException('Cannot publish installed version');
             clearstatcache(true,$target);
         }finally{if(is_file($temp)&&!is_link($temp))unlink($temp);}
@@ -188,9 +189,9 @@ final class Updates {
         foreach($manifest['files']as$file=>$hash){$target=$this->destination($file);if(!is_file($target)||!hash_equals($hash,hash_file('sha256',$target)))throw new \RuntimeException('Installed payload verification failed');}
         if(Artisan::call('optimize:clear')!==0)throw new \RuntimeException('Cache rebuild failed');
         DB::select('SELECT 1');
-        if($this->version()!==$manifest['version'])$this->recordVersion($manifest['version']);
-        if(DB::table('system_releases')->where('id',$id)->whereIn('state',['installing','recovery_required'])->update(['state'=>'installed','error'=>null,'updated_at'=>now()])!==1)throw new \RuntimeException('Cannot persist installed state');
+        if($this->version()!==$manifest['version'])$this->recordVersion($id,$manifest['version']);
         $journal['phase']='complete';$this->checkpoint($id,$journal);
+        if(DB::table('system_releases')->where('id',$id)->whereIn('state',['installing','recovery_required'])->update(['state'=>'installed','error'=>null,'updated_at'=>now()])!==1)throw new \RuntimeException('Cannot persist installed state');
         if(Artisan::call('up')!==0||app()->isDownForMaintenance())throw new \RuntimeException('Could not exit maintenance');
         @unlink($this->checkpointPath($id));
     }
@@ -235,7 +236,7 @@ final class Updates {
             $j=$this->readCheckpoint($row->id);
             if(!$j||!$this->ownsMaintenance($j)||($j['archive_sha256']??null)!==$row->sha256||($j['target']??null)!==$row->version)continue;
             if(($j['phase']??null)==='pre_apply'&&in_array($row->state,['backing_up','failed','recovery_required'],true)&&$row->backup_path===null&&($j['from']??null)===$this->version())$result[$row->id]='cancel_pre_apply';
-            if(($j['phase']??null)==='complete'&&in_array($row->state,['installed','recovery_required'],true)&&$row->backup_path&&$row->version===$this->version())$result[$row->id]='finish';
+            if(($j['phase']??null)==='complete'&&in_array($row->state,['installing','installed','recovery_required'],true)&&$row->backup_path&&$row->version===$this->version())$result[$row->id]='finish';
             if(self::schedulerReady()&&$this->resumePhase($row,$j)&&!($j['resume_requested']??false))$result[$row->id]='resume';
         }
         // Never guess which operation owns maintenance when checkpoints disagree.
@@ -262,7 +263,7 @@ final class Updates {
             }
             if($action==='cancel_pre_apply'&&($j['phase']??null)==='pre_apply'&&in_array($row->state,['backing_up','failed','recovery_required'],true)&&$row->backup_path===null&&($j['from']??null)===$this->version()){
                 DB::table('system_releases')->where('id',$id)->update(['state'=>'failed','error'=>'Owner cancelled interrupted update before apply. Verify a new package before retrying.','updated_at'=>now()]);
-            }elseif($action==='finish'&&($j['phase']??null)==='complete'&&in_array($row->state,['installed','recovery_required'],true)&&$row->backup_path&&$row->version===$this->version()){
+            }elseif($action==='finish'&&($j['phase']??null)==='complete'&&in_array($row->state,['installing','installed','recovery_required'],true)&&$row->backup_path&&$row->version===$this->version()){
                 $archive=Storage::disk('local')->path($row->archive_path);$stage=Storage::disk('local')->path('updates/'.$id);
                 $backup=Storage::disk('local')->path($row->backup_path);
                 if(($j['protocol']??null)===2)$this->validateRecoveryBackup($j);

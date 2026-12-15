@@ -134,6 +134,23 @@ def exercise_new_scheduler(fresh, root, get):
     check(after['profile']==before['profile'] and after['settings']==before['settings'],'Queued update changed player/settings')
     check((support/'ci-upload.txt').read_text()=='private attachment','Queued update changed private attachment')
     print('PASS: isolated ephemeral successor queued, duplicate refused, actual worker applies, new encrypted backup contains private support attachment, data preserved; fixture not published.')
+    check(result.get('differential_verified'),'Differential reconstruction not verified')
+    # A second ephemeral successor tests owner-confirmed phase recovery. It is
+    # never an actual release/version change or a published artifact.
+    next_payload={'resources/ci-resume-marker.txt':b'resume fixture'}
+    next_manifest={'product':'PuzzleQuest','schema_version':1,'deployment_layout':'cpanel_fixed_subdomain_v1',
+                   'version':'1.0.40','from_version':'1.0.39','php_min':'8.3.0',
+                   'files':{k:hashlib.sha256(v).hexdigest() for k,v in next_payload.items()},'migrations':[]}
+    next_body=json.dumps(next_manifest,separators=(',',':')).encode()
+    next_fixture=root/'ephemeral-resume-test.zip'
+    with zipfile.ZipFile(next_fixture,'w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('release.json',next_body)
+        z.writestr('release.sig',base64.b64encode(signer.sign(next_body).signature))
+        for k,v in next_payload.items():z.writestr('payload/'+k,v)
+    resumed=call_probe(fresh,'resume_test',next_fixture)
+    check(resumed['resumed'] and resumed['version']=='1.0.40','Safe phase resume not verified')
+    check(json.loads(get('/api/v1/status'))['version']=='1.0.40','Resume health failed')
+    print('PASS: simulated interrupted file phase, explicit owner-authorized scheduler resume, uncertain migration rejected, finish checkpoint recovery; no production artifact.')
 def main():
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('PQ_DB_PORT')!='3306':
         raise RuntimeError('CI-only disposable database harness')

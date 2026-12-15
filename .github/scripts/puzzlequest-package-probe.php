@@ -186,6 +186,44 @@ elseif($action==='prepare'){
         finally{flock($operation,LOCK_UN);fclose($operation);}
     }finally{@unlink($raw);@unlink($materialized);}
     $out=['installed'=>true,'backup_verified'=>true,'differential_verified'=>true];
+}elseif($action==='resume_test'){
+    $updates=app(\App\Services\Updates::class);
+    $backups=app(\App\Services\Backups::class);
+    $verified=$updates->verify($argv[3]);$id=$verified['id'];
+    $oldVersion=$updates->version();$row=DB::table('system_releases')->where('id',$id)->first();
+    \Illuminate\Support\Facades\Artisan::call('down',['--retry'=>60]);
+    $backup=$backups->createForUpdate();
+    $fingerprint=new ReflectionMethod($updates,'maintenanceFingerprint');
+    $writeCheckpoint=new ReflectionMethod($updates,'checkpoint');
+    $journal=['protocol'=>2,'from'=>$oldVersion,'target'=>$row->version,'archive_sha256'=>$row->sha256,'phase'=>'migrating','resume_requested'=>false,'maintenance'=>$fingerprint->invoke($updates),'backup_path'=>$backup['path'],'backup_sha256'=>$backup['sha256']];
+    DB::table('system_releases')->where('id',$id)->update(['state'=>'installing','backup_path'=>$backup['path']]);
+    $writeCheckpoint->invoke($updates,$id,$journal);
+    \App\Services\Updates::schedulerHeartbeat();
+    ensure($updates->recoveryOptions()===[],'Uncertain migration advertised as resumable');
+    $refused=false;try{$updates->recoverInterrupted($id,'resume');}catch(RuntimeException $e){$refused=true;}
+    ensure($refused&&app()->isDownForMaintenance(),'Uncertain migration incorrectly resumed');
+    // Simulated interruption at an earlier safe phase: partial file copy belongs
+    // to this exact release. The scheduler must resume only after owner approval.
+    $journal['phase']='files';$writeCheckpoint->invoke($updates,$id,$journal);
+    $partial=resource_path('ci-resume-marker.txt.pq-updating-'.$id);
+    file_put_contents($partial,'interrupted partial copy');
+    ensure(!$updates->runQueuedRecovery()&&is_file($partial),'Unapproved resume executed');
+    ensure(($updates->recoveryOptions()[$id]??null)==='resume','Safe file phase unavailable');
+    $request=$updates->recoverInterrupted($id,'resume');
+    ensure(($request['queued']??false)&&app()->isDownForMaintenance(),'Owner authorization did not queue resume');
+    ensure(\Illuminate\Support\Facades\Artisan::call('pq:tick')===0,'Maintenance scheduler failed');
+    $row=DB::table('system_releases')->where('id',$id)->first();
+    ensure($row->state==='installed'&&$updates->version()===$row->version&&!app()->isDownForMaintenance(),'Safe resume failed');
+    ensure(file_get_contents(resource_path('ci-resume-marker.txt'))==='resume fixture'&&!is_file($partial),'Partial copy was not reconciled');
+    // Simulate termination after durable complete checkpoint but before up.
+    \Illuminate\Support\Facades\Artisan::call('down',['--retry'=>60]);
+    $journal['phase']='complete';$journal['maintenance']=$fingerprint->invoke($updates);$journal['resume_requested']=false;
+    DB::table('system_releases')->where('id',$id)->update(['state'=>'installing']);
+    $writeCheckpoint->invoke($updates,$id,$journal);
+    ensure(($updates->recoveryOptions()[$id]??null)==='finish','Final checkpoint could not be recovered');
+    $updates->recoverInterrupted($id,'finish');
+    ensure(!app()->isDownForMaintenance()&&DB::table('system_releases')->where('id',$id)->value('state')==='installed','Finish-only recovery failed');
+    $out=['resumed'=>true,'version'=>$updates->version()];
 }elseif($action==='fail_upgrade'){
     $updates=app(\App\Services\Updates::class);
     $verified=$updates->verify($argv[3]);
