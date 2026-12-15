@@ -504,7 +504,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _trayOrder=initialPuzzleTrayOrder(
           manifest.pieces.map((piece)=>piece.id).toList(),live?widget.challengeId!:id);
         if(!widget.practice)widget.session.registerGameplayAttempt(id);
-        _loading=false;_loadProgress=live?.97:1;
+        _loading=false;_loadProgress=live ? .97 : 1;
         _liveMode=live;_waitingLiveStart=live;
         _elapsed=widget.practice||activeAttempt['offline']==true
           ?math.max(number(activeAttempt['elapsed_ms']),journal.elapsedMs)
