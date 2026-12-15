@@ -89,6 +89,16 @@ void main() {
     );
   });
 
+  test('long Retry-After stops automatic asset retries', () async {
+    var requests=0;
+    final store=ContentStore(cacheRoot:await _cache(),client:MockClient((request)async{
+      requests++;return http.Response('busy',429,headers:{'retry-after':'120'});
+    }));
+    addTearDown(store.dispose);
+    await expectLater(store.bytes(_level(),'master.png'),throwsStateError);
+    expect(requests,1);
+  });
+
   test('foreign host is never fetched or retried through our gateway', () async {
     var requests = 0;
     final store = ContentStore(

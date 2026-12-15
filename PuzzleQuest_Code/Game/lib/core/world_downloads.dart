@@ -13,7 +13,7 @@ class WorldDownloadState {
   final int done,total;
   final bool running,finished;
   final String? error;
-  int get percent=>total<=0?0:((done/total)*100).round().clamp(0,100);
+  int get percent=>finished?100:total<=0?0:((done/total)*100).floor().clamp(0,99);
 }
 
 class WorldContentDownloads extends ChangeNotifier {
@@ -85,12 +85,13 @@ class WorldContentDownloads extends ChangeNotifier {
     if(_warmedCatalogKey==key)return Future<void>.value();
     final existing=_jobs['__all__'];
     if(existing!=null)return existing;
+    final generation=_ownerGeneration;
     final inProgress=_jobs.values.toList();
     final future=() async {
       if(inProgress.isNotEmpty)await Future.wait(inProgress);
-      if(_disposed)return;
+      if(_disposed||generation!=_ownerGeneration)return;
       await _download('__all__',stages);
-      if(stateFor('__all__').finished)_warmedCatalogKey=key;
+      if(!_disposed&&generation==_ownerGeneration&&stateFor('__all__').finished)_warmedCatalogKey=key;
     }().whenComplete(() { _jobs.remove('__all__'); });
     _jobs['__all__']=future;
     return future;
@@ -131,6 +132,7 @@ class WorldContentDownloads extends ChangeNotifier {
   Future<void> _download(String id,List<LevelSpec> levels) async {
     final generation=_ownerGeneration;
     final owner=_owner;
+    bool current()=>!_disposed&&generation==_ownerGeneration;
     final total=levels.fold<int>(0,(sum,l)=>
       sum+(l.downloadable?l.pieceCount*2+1:1));
     var done=0;
@@ -145,26 +147,32 @@ class WorldContentDownloads extends ChangeNotifier {
           continue;
         }
         final manifest=await _store.manifest(level);
+        if(!current())return;
         if(!manifest.valid||manifest.pieces.length!=level.pieceCount){
           throw const FormatException('Published puzzle geometry is invalid');
         }
         // One verified master + every verified playable PNG piece.
         await _store.master(level);
+        if(!current())return;
         done++;
         _update(id,WorldDownloadState(done:done,total:total,running:true));
         for(final piece in manifest.pieces){
           if(_disposed||generation!=_ownerGeneration)return;
           await _store.bytes(level,piece.imagePath);
+          if(!current())return;
           done++;
           _update(id,WorldDownloadState(done:done,total:total,running:true));
           if(piece.maskPath.isNotEmpty){await _store.bytes(level,piece.maskPath);}
+          if(!current())return;
           done++;
           _update(id,WorldDownloadState(done:done,total:total,running:true));
         }
       }
       if(_disposed||generation!=_ownerGeneration)return;
       if(owner!=null&&id!='__all__'){
-        await (await SharedPreferences.getInstance()).setString(_packKey(owner,id),_stamp(levels));
+        final prefs=await SharedPreferences.getInstance();
+        if(!current())return;
+        if(!await prefs.setString(_packKey(owner,id),_stamp(levels)))throw StateError('Offline inventory could not be saved');
       }
       if(_disposed||generation!=_ownerGeneration)return;
       if(id!='__all__')_verifiedPacks[id]=_stamp(levels);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
@@ -56,6 +57,28 @@ void main(){
     // A second explicit download request gets cache hits, not another network fetch.
     await downloads.start('animals',[first]);
     expect(requests,2);
+  });
+  test('account switch during a transfer never publishes old progress',()async{
+    SharedPreferences.setMockInitialValues({});
+    final dir=await Directory.systemTemp.createTemp('pq-owner-transfer-');
+    addTearDown(()=>dir.delete(recursive:true));
+    final entered=Completer<void>(),gate=Completer<http.Response>();
+    var requests=0;
+    final downloads=WorldContentDownloads(store:ContentStore(cacheRoot:dir,
+      client:MockClient((req)async{requests++;entered.complete();return gate.future;})));
+    addTearDown(downloads.dispose);
+    final stages=[sample('animal_one')];
+    await downloads.restore('player-one',stages);
+    final running=downloads.start('animals',stages);
+    await entered.future;
+    await downloads.restore('player-two',stages);
+    gate.complete(http.Response.bytes(utf8.encode('master'),200));
+    await running;
+    expect(requests,1);
+    expect(downloads.stateFor('animals').running,isFalse);
+    expect(downloads.stateFor('animals').finished,isFalse);
+    final prefs=await SharedPreferences.getInstance();
+    expect(prefs.getKeys().where((k)=>k.startsWith('pq.offline_pack.')),isEmpty);
   });
   test('checksum mismatch never reports completed or 100%',()async{
     final dir=await Directory.systemTemp.createTemp('pq-world-cache-');
