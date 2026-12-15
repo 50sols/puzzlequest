@@ -76,7 +76,47 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
   bool _placing=false;
-  String? _draggingPiece;
+  String? _draggingPiece,_acceptedDragPiece,_returningPiece;
+  BuildContext? _dragSource;
+  OverlayEntry? _dragReturn;
+  void _clearDragReturn({bool repaint=true}){
+    final entry=_dragReturn;_dragReturn=null;
+    entry?.remove();entry?.dispose();
+    if(_returningPiece!=null){
+      _returningPiece=null;
+      if(repaint&&mounted)setState((){});
+    }
+  }
+  void _animateInvalidDrop(String id,Uint8List image,Size sourceSize,
+      Offset drop,double scale){
+    if(!mounted||_exiting||!_gameForeground||!_sameAttemptAccount||
+        widget.session.reduceMotion||!scale.isFinite||scale<=0)return;
+    final source=_dragSource;
+    if(source==null||!source.mounted)return;
+    final tray=source.findRenderObject();
+    final overlay=Overlay.maybeOf(context,rootOverlay:true);
+    final render=overlay?.context.findRenderObject();
+    if(tray is! RenderBox||!tray.hasSize||!tray.attached||
+        render is! RenderBox||!render.hasSize||!render.attached||overlay==null)return;
+    final fitted=applyBoxFit(BoxFit.contain,sourceSize,tray.size).destination;
+    if(fitted.isEmpty||!drop.dx.isFinite||!drop.dy.isFinite)return;
+    final local=Alignment.center.inscribe(fitted,Offset.zero&tray.size);
+    final destination=render.globalToLocal(tray.localToGlobal(local.topLeft))&fitted;
+    final origin=render.globalToLocal(drop)&Size(sourceSize.width*scale,sourceSize.height*scale);
+    if(!origin.isFinite||!destination.isFinite)return;
+    _clearDragReturn(repaint:false);
+    _returningPiece=id;
+    late final OverlayEntry entry;
+    entry=OverlayEntry(builder:(_)=>TweenAnimationBuilder<Rect?>(
+      tween:RectTween(begin:origin,end:destination),
+      duration:const Duration(milliseconds:190),curve:Curves.easeOutCubic,
+      onEnd:(){if(identical(_dragReturn,entry))_clearDragReturn();},
+      builder:(_,rect,child)=>Positioned.fromRect(rect:rect!,
+        child:IgnorePointer(child:child)),
+      child:Image.memory(image,fit:BoxFit.fill,gaplessPlayback:true,
+        excludeFromSemantics:true)));
+    _dragReturn=entry;overlay.insert(entry);
+  }
   final ValueNotifier<int> _lobbySeconds=ValueNotifier<int>(60);
   Timer? _lobbyClock;
   bool _loading=true,_paused=false,_submitting=false,_finished=false,_offlineTicket=false,_practice=false,_exiting=false,_localComplete=false,_syncPending=false;
@@ -266,6 +306,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     widget.session.leaveGameplay(owner:this);
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     WidgetsBinding.instance.removeObserver(this);
+    _clearDragReturn(repaint:false);_dragSource=null;
     _ticker?.cancel();_liveTimer?.cancel();_boardFlashTimer?.cancel();_lobbyDeadlineTimer?.cancel();_lobbyClock?.cancel();_lobbySeconds.dispose();
     _stopwatch.stop();_hudRemaining.dispose();_content.dispose();_trayScroll.dispose();
     final oldBoard=_board;
@@ -1127,6 +1168,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
     _gameForeground=state==AppLifecycleState.resumed;
+    if(!_gameForeground)_clearDragReturn();
     if(_isLive){
       if(_gameForeground&&!_waitingLiveStart){unawaited(_refreshLive());unawaited(_pollServerClock());}
       return;
@@ -1162,6 +1204,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       {bool isDrag = false}) async {
     if (!_sameAttemptAccount || !_gameForeground || _paused || _terminal || _placing || _waitingLiveStart || _journal == null ||
         _manifest == null || _journal!.placed.contains(piece.id)) return;
+    if(isDrag&&_draggingPiece!=piece.id)return;
+    if(!boardWidth.isFinite||boardWidth<=0)return;
     final manifest = _manifest!;
     final candidate = local * (manifest.boardSize / boardWidth);
     final cell = manifest.boardSize / math.sqrt(manifest.pieces.length);
@@ -1174,6 +1218,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       if(!widget.session.reduceMotion&&!_challenge)_flashBoard(Colors.redAccent);
       return;
     }
+    if(isDrag)_acceptedDragPiece=piece.id;
     setState(()=>_placing=true);
     try{
       final placement=Stopwatch()..start();
@@ -1252,6 +1297,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   Future<void> restartPractice() async { if(_practice)await _restart(); }
   Future<void> _restart() async {
     if(_challenge)return; // The challenge has one pinned attempt, never reroll.
+    _clearDragReturn();_dragSource=null;_draggingPiece=null;_acceptedDragPiece=null;
     _stopwatch.stop();_stopwatch.reset();
     _ticker?.cancel();
     final prefs=await SharedPreferences.getInstance();
@@ -1600,7 +1646,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         return Center(child:SizedBox(width:width,height:width,child:LayoutBuilder(builder:(boardContext,box){
           return DragTarget<String>(
             key: _boardDropKey,
-            onWillAcceptWithDetails:(details)=>!_paused&&!_terminal&&!_placing&&!_waitingLiveStart&&!(_journal?.placed.contains(details.data)??true),
+            onWillAcceptWithDetails:(details)=>_gameForeground&&_sameAttemptAccount&&_draggingPiece==details.data&&!_paused&&!_terminal&&!_placing&&!_waitingLiveStart&&!(_journal?.placed.contains(details.data)??true),
             onAcceptWithDetails:(details){
               final render = _boardDropKey.currentContext?.findRenderObject() as RenderBox?;
               if(render==null||!render.hasSize||render.size.width<=0)return;
@@ -1702,10 +1748,27 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           return Padding(key:ValueKey(piece.id),padding:const EdgeInsets.symmetric(horizontal:5),child:Draggable<String>(
             data: piece.id,
             affinity: Axis.vertical,
-            maxSimultaneousDrags: _paused || _terminal || _placing || _waitingLiveStart || (_draggingPiece!=null&&_draggingPiece!=piece.id) ? 0 : 1,
-            onDragStarted:(){if(mounted)setState(()=>_draggingPiece=piece.id);developer.Timeline.instantSync('pq.drag.start');},
-            onDragEnd:(_){if(mounted&&_draggingPiece==piece.id)setState(()=>_draggingPiece=null);developer.Timeline.instantSync('pq.drag.end');},
+            maxSimultaneousDrags: _paused || _terminal || _placing || _waitingLiveStart ||
+                !_gameForeground || _returningPiece==piece.id ||
+                (_draggingPiece!=null&&_draggingPiece!=piece.id) ? 0 : 1,
+            onDragStarted:(){
+              if(!mounted||(_draggingPiece!=null&&_draggingPiece!=piece.id))return;
+              _clearDragReturn(repaint:false);_acceptedDragPiece=null;
+              setState(()=>_draggingPiece=piece.id);
+              developer.Timeline.instantSync('pq.drag.start');
+            },
+            onDragEnd:(details){
+              if(mounted&&_draggingPiece==piece.id){
+                if(_acceptedDragPiece!=piece.id){
+                  _animateInvalidDrop(piece.id,image,sourceSize,details.offset,imageScale());
+                }
+                _dragSource=null;_acceptedDragPiece=null;
+                setState(()=>_draggingPiece=null);
+              }
+              developer.Timeline.instantSync('pq.drag.end');
+            },
             dragAnchorStrategy: (draggable, context, globalPosition) {
+              if(_draggingPiece==null||_draggingPiece==piece.id)_dragSource=context;
               final tray = context.findRenderObject();
               if(tray is! RenderBox||!tray.hasSize||tray.size.isEmpty||sourceSize.isEmpty)return Offset.zero;
               final fitted = applyBoxFit(BoxFit.contain, sourceSize, tray.size).destination;
@@ -1722,11 +1785,11 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
                 height: sourceSize.height * scale, fit: BoxFit.fill, gaplessPlayback:true));
             }),
             childWhenDragging:const SizedBox(width:76,height:76),
-            child:SizedBox(width:78,height:76,child:PQPuzzlePieceView(
+            child:Opacity(opacity:_returningPiece==piece.id?0:1,child:SizedBox(width:78,height:76,child:PQPuzzlePieceView(
               image:image,label:'${s.tr('قطعة','Piece')} ${piece.id}',
               state:PQPieceState.idle,selected:_selected==piece.id,
               reduceMotion:s.reduceMotion,
-              onSelect:()=>setState(()=>_selected=piece.id))),
+              onSelect:(){if(_returningPiece!=piece.id)setState(()=>_selected=piece.id);}))),
           ));
         })),
         IconButton(tooltip: s.tr('القطع التالية', 'Next pieces'),

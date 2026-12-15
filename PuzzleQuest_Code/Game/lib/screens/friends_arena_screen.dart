@@ -102,7 +102,7 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
     super.initState();
     if(widget.initialFriendCode!=null)_id.text=widget.initialFriendCode!;
     unawaited(_reload());
-    s.scheduler.register(this,'arena',seconds:()=>s.visibleRefreshSeconds.clamp(10,30).toInt(),
+    s.scheduler.register(this,'arena',seconds:()=>(s.visibleRefreshSeconds~/6).clamp(10,30).toInt(),
       enabled:()=>mounted&&s.foreground&&(ModalRoute.of(context)?.isCurrent??true)&&!_acting&&!_loading&&!s.offline,
       run:()=>_reload(silent:true,background:true));
   }
