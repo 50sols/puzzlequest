@@ -26,7 +26,7 @@ $dir=realpath(getenv('RUNNER_TEMP')?:'/nonexistent');
 $target=$argv[1];
 if(!$dir||dirname($target)!==$dir||basename($target)!=='pq-load-fixtures.json'||file_exists($target))
     throw new RuntimeException('Fixture must be new private runner-temp file');
-$level=DB::table('levels')->where('published',true)->whereNull('previous_level_id')->whereNotNull('active_revision_id')->orderBy('position')->first();
+$level=DB::table('levels')->join('worlds','worlds.id','=','levels.world_id')->where('levels.published',true)->where('worlds.published',true)->whereNull('levels.previous_level_id')->whereNotNull('levels.active_revision_id')->orderBy('levels.position')->orderBy('levels.id')->first(['levels.*']);
 if(!$level)throw new RuntimeException('Missing seeded level');
 $fixtures=[];$uids=[];
 for($i=0;$i<20;$i++){

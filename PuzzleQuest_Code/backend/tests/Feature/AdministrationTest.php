@@ -73,6 +73,19 @@ final class AdministrationTest extends TestCase {
         $this->get($next)->assertOk()->assertSee('PageMarker-000')->assertDontSee('PageMarker-050')->assertSee('Previous');
         $this->withSession(['admin_id'=>$this->admin('content')])->get($next)->assertForbidden();
     }
+    public function test_provider_probe_is_owner_only_and_unknown_outside_cpanel_layout(): void {
+        $this->assertNotSame('puzzlequest_app',basename(base_path()));
+        $url='/admin/performance-center/capacity';$payload=['kind'=>'provider_snapshot','confirm'=>1];
+        $this->withSession(['admin_id'=>$this->admin('content'),'admin_reauth_at'=>time()])->post($url,$payload)->assertForbidden();
+        $this->withSession(['admin_id'=>$this->admin(),'admin_reauth_at'=>time()-700])->post($url,$payload)->assertSessionHasErrors('reauth');
+        $this->assertDatabaseMissing('settings',['key'=>'hosting_provider_snapshot']);
+        $this->withSession(['admin_reauth_at'=>time()])->post($url,$payload)->assertSessionHasErrors('resource');
+        $snapshot=app(Settings::class)->get('hosting_provider_snapshot');
+        $this->assertSame('unavailable',$snapshot['status']);
+        $this->assertNull($snapshot['lve']);$this->assertNull($snapshot['quota']);
+        $this->assertDatabaseMissing('settings',['key'=>'capacity_test_baseline']);
+        $this->get($url.'?lang=en')->assertOk()->assertSee('Unavailable; use manual observation');
+    }
     public function test_hosting_resource_snapshot_requires_owner_reauth_and_preserves_unknown_values(): void {
         $url='/admin/performance-center/capacity';
         $payload=['kind'=>'resource_snapshot','source'=>'cpanel','age_minutes'=>5,'cpu_used'=>0,'cpu_limit'=>200,'confirm'=>1];

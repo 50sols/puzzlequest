@@ -150,8 +150,8 @@ final class PerformanceCenterController extends Controller {
             $settings->audit($adminId,'performance.resources.provider','local-account-readonly',['status'=>$snapshot['status'],
                 'lve_available'=>$snapshot['lve']!==null,'quota_available'=>$snapshot['quota']!==null]);
         },3);
-        return back()->with('success',$snapshot['status']==='available'?'Provider observation recorded / تم تسجيل قراءة المزود':
-            'Provider unavailable; use manual account observations / المزود غير متاح؛ استخدم القياس اليدوي');
+        if($snapshot['status']!=='available')return back()->withErrors(['resource'=>'Provider unavailable; use manual account observations / المزود غير متاح؛ استخدم القياس اليدوي']);
+        return back()->with('success','Provider observation recorded / تم تسجيل قراءة المزود');
     }
     private static function hostingAccount(): ?array {
         if(PHP_OS_FAMILY!=='Linux'||!function_exists('posix_geteuid')||!function_exists('posix_getpwuid'))return null;
