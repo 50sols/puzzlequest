@@ -242,55 +242,7 @@ def restore_differential(root, setup, fresh, expected):
             with z.open(entry) as source,target.open('wb') as destination:
                 shutil.copyfileobj(source,destination,1024*1024)
     source=fresh/'puzzlequest_app'
-    env,count=re.subn(r'^DB_DATABASE="pq_fresh"
-    if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('PQ_DB_PORT')!='3306':
-        raise RuntimeError('CI-only disposable database harness')
-    setup,update,base_setup=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:4])
-    public=os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']
-    with tempfile.TemporaryDirectory(prefix='pq-package-ci-') as tmp:
-        root=pathlib.Path(tmp)
-        fresh=root/'fresh'
-        proc,log,get=install(fresh,setup,'pq_fresh',18081,'1.0.38')
-        try:
-            info=call_probe(fresh,'inspect')
-            check(info['owner']==1 and info['worlds']>0 and info['levels']>0,'Missing initial seed/owner')
-            differential_expected=exercise_new_scheduler(fresh,root,get)
-
-            exercise_process_kill(fresh,root,get)
-        finally: proc.terminate();proc.wait(timeout=10);log.close()
-        old=root/'upgrade'
-        proc,log,get=install(old,base_setup,'pq_upgrade',18082,'1.0.37')
-        try:
-            before=call_probe(old,'prepare',public)
-            env=sha(old/'puzzlequest_app/.env')
-            # Change a signed payload without changing its trusted manifest.
-            corrupt=root/'tampered.zip'
-            with zipfile.ZipFile(update) as src,zipfile.ZipFile(corrupt,'w',zipfile.ZIP_DEFLATED) as dest:
-                modified=False
-                for name in src.namelist():
-                    data=src.read(name)
-                    if name.startswith('payload/') and not name.endswith('/') and not modified:
-                        data+=b'\n';modified=True
-                    dest.writestr(name,data)
-                check(modified,'No payload to tamper')
-            check(call_probe(old,'reject',corrupt)['rejected'],'Tampered payload accepted')
-            check((old/'puzzlequest_app/VERSION').read_text().strip()=='1.0.37','Rejection changed version')
-            result=call_probe(old,'upgrade',update)
-            check(result['installed'] and result['version']=='1.0.38' and result['backup_verified'],'Actual updater failed')
-            after=call_probe(old,'inspect',before['player_id'])
-            check(before['profile']==after['profile'],'Player/wallet/progress changed')
-            check(before['settings']==after['settings'],'Settings changed')
-            check(sha(old/'puzzlequest_app/.env')==env,'Environment changed')
-            check((old/'puzzlequest_app/storage/app/private/ci-upload-marker.txt').read_text()=='preserve me','Private upload changed')
-            check(json.loads(get('/api/v1/status'))['version']=='1.0.38','Upgraded API unavailable')
-            check(b'PuzzleQuest' in get('/admin/login'),'Upgraded admin unavailable')
-        finally: proc.terminate();proc.wait(timeout=10);log.close()
-        restore_failure(root,base_setup,update,public)
-        restore_differential(root,setup,fresh,differential_expected)
-
-    print('PASS: exact setup HTTP install, lock, seed, signed update via installed 1.0.37 updater, tamper rejection, authenticated backup readability, preserved data and web health. No production deployment.')
-if __name__=='__main__':main()
-,'DB_DATABASE="pq_recovery"',(source/'.env').read_text(),flags=re.M)
+    env,count=re.subn(r'^DB_DATABASE="pq_fresh"$','DB_DATABASE="pq_recovery"',(source/'.env').read_text(),flags=re.M)
     check(count==1,'Differential recovery database not isolated')
     (app/'.env').write_text(env)
     (app/'.env').chmod(0o600)
