@@ -48,31 +48,37 @@ class ContentStore {
     await dir.create(recursive:true);
     final file=File('${dir.path}/$digest');
     final legacy=File('${root.path}/puzzlequest_content/${level.id}/${level.revision}/$digest');
-    // Preserve previously installed offline packs: migrate lazily without a
-    // network request. Only exact authorized digest bytes are reused.
-    if(!await file.exists()&&await legacy.exists()){
-      final old=await legacy.readAsBytes();
-      if(sha256.convert(old).toString()==digest)return old;
-    }
+    // Offline reads cannot wait on an in-flight network download.
     if(cacheOnly){
-      if(await file.exists()){
-        final bytes=await file.readAsBytes();
-        if(sha256.convert(bytes).toString()==digest)return bytes;
+      for(final candidate in [file,legacy]){
+        if(await candidate.exists()){
+          final bytes=await candidate.readAsBytes();
+          if(sha256.convert(bytes).toString()==digest)return bytes;
+        }
       }
       throw StateError('Puzzle files are not fully downloaded for offline play');
     }
     final key=file.path;
     final pending=_pending[key];
     if(pending!=null)return pending;
-    final future=_fetchVerified(level,relativePath,uri,digest,file);
+    final future=_fetchVerified(level,relativePath,uri,digest,file,legacy);
     _pending[key]=future;
     try{return await future;}finally{if(identical(_pending[key],future))_pending.remove(key);}
   }
-  Future<Uint8List> _fetchVerified(LevelSpec level,String relativePath,Uri uri,String digest,File file) async {
+  Future<Uint8List> _fetchVerified(LevelSpec level,String relativePath,Uri uri,String digest,File file,File legacy) async {
     if(await file.exists()){
       final bytes=await file.readAsBytes();
       if(sha256.convert(bytes).toString()==digest)return bytes;
       await file.delete();
+    }
+    if(await legacy.exists()){
+      final old=await legacy.readAsBytes();
+      if(sha256.convert(old).toString()==digest){
+        final temp=File('${file.path}.partial');
+        await temp.writeAsBytes(old,flush:true);
+        await temp.rename(file.path);
+        return old;
+      }
     }
     // Retry transient socket resets/timeouts without changing the pinned revision.
     // A failed response never reaches the verified on-disk cache.
