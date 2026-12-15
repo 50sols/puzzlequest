@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import '../core/api.dart';
 import '../core/models.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
@@ -23,6 +24,10 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
   bool _busy=false,_polling=false,_connected=false,_remoteDescription=false;
   bool _closing=false,_failed=false;
   int _generation=-1,_cursor=0,_epoch=0;
+  String? _voiceBearer;
+  String? _failureReason;
+  bool _stillCurrent(int epoch,String? bearer)=>mounted&&epoch==_epoch&&
+      bearer!=null&&s.api.token==bearer&&!_closing;
   int _reconnects=0;
   DateTime? _connectingSince;
   DateTime? _lastRestart;
@@ -48,6 +53,8 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
     _closing=true;
     _epoch++;
     final wasJoined=_joined;
+    final bearer=_voiceBearer;
+    _voiceBearer=null;
     _joined=false;_muted=true;_peerJoined=false;_peerMuted=true;
     s.releaseVoiceAudio(this);
     _timer?.cancel();_timer=null;
@@ -63,48 +70,70 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
     await _closePeer();
     try{await Helper.setSpeakerphoneOn(false);}catch(_){}
     _generation=-1;_cursor=0;
-    if(inform&&wasJoined){try{await s.api.post(_endpoint,{'action':'leave'});}catch(_){}}
+    if(inform&&wasJoined&&bearer!=null&&s.api.token==bearer){
+      try{await s.api.post(_endpoint,{'action':'leave'});}catch(_){}
+    }
     _closing=false;
     if(repaint&&mounted)setState((){});
   }
   Future<void> _join() async {
-    if(_busy||_joined||_closing||s.offline)return;
-    setState((){_busy=true;_failed=false;_reconnects=0;_lastRestart=null;});
+    if(_busy||_joined||_closing||s.offline||!s.foreground||s.api.token==null)return;
+    setState((){_busy=true;_failed=false;_failureReason=null;_reconnects=0;_lastRestart=null;});
     final epoch=++_epoch;
+    final bearer=s.api.token;
+    _voiceBearer=bearer;
+    bool joinRequested=false;
+    bool capturing=true;
     try{
       // No camera capture and no microphone request before this explicit tap.
       final stream=await navigator.mediaDevices.getUserMedia({
         'audio':{'echoCancellation':true,'noiseSuppression':true},
         'video':false,
       });
-      if(!mounted||epoch!=_epoch){
+      if(!_stillCurrent(epoch,bearer)||!s.foreground){
         for(final t in stream.getTracks()){await t.stop();}
         await stream.dispose();return;
       }
       if(stream.getAudioTracks().isEmpty){await stream.dispose();throw StateError('No microphone');}
       for(final track in stream.getAudioTracks()){track.enabled=false;}
       _local=stream;
+      capturing=false;
       s.holdVoiceAudio(this);
       // Native routing is best effort; joining the room remains optional.
       try{await Helper.setSpeakerphoneOn(true);}catch(_){}
       // Clear stale consent from an interrupted previous app instance.
+      if(!_stillCurrent(epoch,bearer)||!s.foreground){await _leave();return;}
       await s.api.post(_endpoint,{'action':'leave'});
+      if(!_stillCurrent(epoch,bearer)||!s.foreground){await _leave();return;}
+      joinRequested=true;
       await s.api.post(_endpoint,{'action':'join'});
-      if(!mounted||epoch!=_epoch){
+      if(!_stillCurrent(epoch,bearer)||!s.foreground){
+        // Join may have committed while the app was leaving or backgrounded.
+        // Clear that consent only with the original authenticated account.
+        if(s.api.token==bearer){try{await s.api.post(_endpoint,{'action':'leave'});}catch(_){}}
         await _leave();return;
       }
       _joined=true;_muted=true;
       _timer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(_poll()));
       unawaited(_poll());
-    }catch(_){
-      _failed=true;
+    }catch(error){
+      if(mounted&&epoch==_epoch){
+        _failed=true;
+        final message=error.toString().toLowerCase();
+        _failureReason=capturing
+            ?(message.contains('permission')||message.contains('notallowed')||message.contains('denied')?'permission':'microphone')
+            :error is ApiException&&(error.status==401||error.status==403||error.status==409)?'closed':'signaling';
+      }
+      if(joinRequested&&s.api.token==bearer){
+        try{await s.api.post(_endpoint,{'action':'leave'});}catch(_){}
+      }
       await _leave();
     }finally{
       if(mounted)setState(()=>_busy=false);
     }
   }
   Future<void> _send(String kind,Map<String,dynamic> payload,int generation) async {
-    if(!_joined||_generation!=generation||_closing)return;
+    if(!_joined||_generation!=generation||_closing||_voiceBearer==null||s.api.token!=_voiceBearer)return;
     await s.api.post(_endpoint,{
       'action':'signal','kind':kind,'payload':payload,'generation':generation,
       'after':_cursor,
@@ -125,7 +154,8 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
     finally{_sendingIce=false;}
   }
   Future<void> _restartIfNeeded() async {
-    if(!_joined||!_peerJoined||_closing||_connected||_generation<0||_reconnects>=3)return;
+    if(!_joined||!_peerJoined||_closing||_connected||_generation<0||_reconnects>=3||
+        _voiceBearer==null||s.api.token!=_voiceBearer)return;
     final now=DateTime.now();
     if(!_failed&&(_connectingSince==null||now.difference(_connectingSince!)<const Duration(seconds:12)))return;
     if(_lastRestart!=null&&now.difference(_lastRestart!)<Duration(seconds:4*(1<<_reconnects)))return;
@@ -172,13 +202,21 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
   }
   Future<void> _poll() async {
     if(!_joined||_polling||_closing||!mounted)return;
+    final bearer=_voiceBearer;
+    final epoch=_epoch;
+    if(bearer==null||s.api.token!=bearer||!s.foreground){await _leave(inform:false);return;}
     _polling=true;
     try{
       final state=await s.api.get('$_endpoint?after=$_cursor');
-      if(!mounted||!_joined||_closing)return;
+      if(!_stillCurrent(epoch,bearer)||!_joined)return;
+      if(state['local_joined']!=true){
+        _failed=true;_failureReason='closed';
+        await _leave(inform:false);return;
+      }
       final gen=number(state['generation']);
       if(gen!=_generation){
         await _closePeer();
+        if(!_stillCurrent(epoch,bearer)||!_joined)return;
         _generation=gen;_cursor=0;_failed=false;
         // A changed generation invalidates every cursor from the old room.
         if(mounted)setState((){
@@ -195,7 +233,7 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       if(_pc==null)await _openPeer(state,gen);
       final pc=_pc;if(pc==null)return;
       for(final raw in arr(state['signals'])){
-        if(!_joined||_pc!=pc||gen!=_generation)return;
+        if(!_stillCurrent(epoch,bearer)||!_joined||_pc!=pc||gen!=_generation)return;
         final signal=obj(raw);final payload=obj(signal['payload']);
         final kind=signal['kind'];
         if(kind=='offer'||kind=='answer'){
@@ -210,34 +248,44 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
             number(payload['sdpMLineIndex']));
           if(_remoteDescription){await pc.addCandidate(ice);}else{_pendingIce.add(ice);}
         }
+        if(!_stillCurrent(epoch,bearer)||!_joined||_pc!=pc||gen!=_generation)return;
         _cursor=number(signal['id']);
       }
       unawaited(_flushIce());
       await _restartIfNeeded();
-    }catch(_){
-      if(mounted&&_joined)setState(()=>_failed=true);
+    }catch(error){
+      if(!_stillCurrent(epoch,bearer)||!_joined)return;
+      if(error is ApiException&&const {401,403,409}.contains(error.status)){
+        _failed=true;_failureReason='closed';
+        await _leave(inform:false);return;
+      }
+      if(mounted)setState((){_failed=true;_failureReason='signaling';});
       try{await _restartIfNeeded();}catch(_){}
     }finally{_polling=false;}
   }
   Future<void> _toggleMute() async {
-    if(!_joined||_busy)return;
+    if(!_joined||_busy||_voiceBearer==null||s.api.token!=_voiceBearer)return;
+    final epoch=_epoch;
+    final bearer=_voiceBearer;
     final next=!_muted;
     // Mute locally before any network call; never fake a remote mute status.
     if(next){for(final t in _local?.getAudioTracks()??<MediaStreamTrack>[]){t.enabled=false;}}
     setState(()=>_busy=true);
     try{
       await s.api.post(_endpoint,{'action':'mute','muted':next});
-      if(!mounted||!_joined)return;
+      if(!_stillCurrent(epoch,bearer)||!_joined)return;
       for(final t in _local?.getAudioTracks()??<MediaStreamTrack>[]){t.enabled=!next;}
       setState(()=>_muted=next);
     }catch(_){
       for(final t in _local?.getAudioTracks()??<MediaStreamTrack>[]){t.enabled=false;}
-      if(mounted)setState((){_muted=true;_failed=true;});
-      try{await s.api.post(_endpoint,{'action':'mute','muted':true});}catch(_){}
+      if(_stillCurrent(epoch,bearer)&&_joined){
+        setState((){_muted=true;_failed=true;_failureReason='signaling';});
+        try{await s.api.post(_endpoint,{'action':'mute','muted':true});}catch(_){}
+      }
     }finally{if(mounted)setState(()=>_busy=false);}
   }
   @override void didChangeAppLifecycleState(AppLifecycleState state){
-    if(state==AppLifecycleState.paused||state==AppLifecycleState.detached){
+    if(state==AppLifecycleState.hidden||state==AppLifecycleState.paused||state==AppLifecycleState.detached){
       unawaited(_leave());
     }
   }
@@ -248,7 +296,13 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
     super.dispose();
   }
   @override Widget build(BuildContext context){
-    final status=_failed?s.tr('تعذر اتصال الصوت • أعد الانضمام','Voice unavailable • rejoin'):
+    final status=_failed?switch(_failureReason){
+      'permission'=>s.tr('اسمح بالميكروفون من إعدادات الجهاز','Allow microphone access in device settings'),
+      'microphone'=>s.tr('الميكروفون غير متاح • أعد المحاولة','Microphone unavailable • try again'),
+      'closed'=>s.tr('الغرفة الصوتية مغلقة • أعد الانضمام','Voice room closed • rejoin'),
+      'signaling'=>s.tr('تعذر الاتصال بخدمة الصوت • أعد المحاولة','Voice signaling unavailable • retry'),
+      _=>s.tr('تعذر اتصال الصوت • أعد الانضمام','Voice unavailable • rejoin'),
+    }:
       !_joined?s.tr('صوت اختياري · الميكروفون مغلق','Optional voice · mic off'):
       !_peerJoined?s.tr('في انتظار انضمام صديقك','Waiting for friend to join'):
       !_connected?s.tr('جارٍ توصيل الغرفة الصوتية','Connecting voice room'):

@@ -84,3 +84,7 @@ Parent `948ac057c9888f0900ca12e2c024385beaecf51d`. AP01/AP02/AP03/AP04/AP11 and 
 ## Backend read-hotspot source batch
 
 AP01/AP06/AP08 and D07: mission progress now uses aggregate SQL rather than loading historical attempts, with one scoped claim lookup for both cycles; authoritative claims still recompute from live DB state. Public marquee uses a 30-second shared candidate-ID cache, lock against concurrent refresh, current user privacy/name/status revalidation on every response, and direct-query fallback if the cache is unavailable. Existing API response fields preserved. Added backend contract tests and updated signed update allowlist to 14 deployable files; no migration added. Prior 13/13 figure is historical. No PHP tests, load benchmark, CI acceptance, ZIP build or deployment claimed at this checkpoint.
+
+## Voice lifecycle source batch
+
+B06/A08 partial progress: guard microphone and signaling work by join epoch, foreground and original account; compensate a join request that completes after app exit/background; release local audio on lost server consent, closed room or invalid account; distinguish permission, microphone, closed-room and signaling failures without exposing raw errors. Hidden/paused/detached states release audio. Actual permission/route/TURN/relay and two-device lifecycle tests remain open; B04/B06/A08 statuses unchanged. No native signing, platform audio settings or provider changes. No final test dispatch.
