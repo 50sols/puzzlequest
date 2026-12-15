@@ -103,9 +103,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     _liveRefreshing=true;
     try{
       final id=widget.challengeId!;
-      final details=await widget.session.api.get('social/challenges/$id');
-      if(!mounted)return;
-      setState(()=>_liveStatus=details);
+      final details=_isLive?await widget.session.api.post('social/challenges/$id/heartbeat',{},false):await widget.session.api.get('social/challenges/$id');
+      if(!mounted||_exiting)return;
+      if(details.containsKey('participants'))setState(()=>_liveStatus=details);
       if(details['state']!='accepted'){
         _liveEnding=true;
         _ticker?.cancel();
@@ -116,10 +116,16 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         widget.onExit();
         return;
       }
-      if(details['mode']=='live'){
-        await widget.session.api.post('social/challenges/$id/heartbeat',{},false);
+      // New backends include the snapshot in the heartbeat response.
+    }catch(error){
+      if(error is ApiException&&error.status==409&&mounted&&!_exiting){
+        try{
+          final detail=await widget.session.api.get('social/challenges/${widget.challengeId}');
+          if(mounted&&!_exiting&&detail['state']!='accepted'){
+            _liveEnding=true;_ticker?.cancel();_stopwatch.stop();widget.onExit();
+          }
+        }catch(_){}
       }
-    }catch(_){
       // No client-reported forfeit on a transient transport failure.
       // Server checks signed-in heartbeat staleness and opponent activity.
     }finally{_liveRefreshing=false;}
