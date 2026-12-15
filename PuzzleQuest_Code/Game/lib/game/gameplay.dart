@@ -1,6 +1,7 @@
 import '../widgets/puzzle_dialog.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flame/game.dart';
@@ -75,6 +76,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
   bool _placing=false;
+  String? _draggingPiece;
+  final ValueNotifier<int> _lobbySeconds=ValueNotifier<int>(60);
+  Timer? _lobbyClock;
   bool _loading=true,_paused=false,_submitting=false,_finished=false,_offlineTicket=false,_practice=false,_exiting=false,_localComplete=false,_syncPending=false;
   String? _error;
   int _elapsed=0;
@@ -205,6 +209,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     WidgetsBinding.instance.addObserver(this);
     if(_isLive){
       final budget=(widget.setupRemainingMs??60000).clamp(0,60000).toInt();
+      final deadline=_syncClock.elapsedMilliseconds+budget;
+      _lobbySeconds.value=(budget/1000).ceil();
+      _lobbyClock=Timer.periodic(const Duration(milliseconds:250),(_){
+        if(!mounted)return;
+        _lobbySeconds.value=math.max(0,((deadline-_syncClock.elapsedMilliseconds)/1000).ceil());
+      });
       _lobbyDeadlineTimer=Timer(Duration(milliseconds:budget),(){
         if(!mounted||_exiting||_finished||(!_loading&&!_waitingLiveStart&&_error==null))return;
         _exiting=true;
@@ -233,7 +243,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     widget.session.leaveGameplay(owner:this);
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     WidgetsBinding.instance.removeObserver(this);
-    _ticker?.cancel();_liveTimer?.cancel();_boardFlashTimer?.cancel();_lobbyDeadlineTimer?.cancel();
+    _ticker?.cancel();_liveTimer?.cancel();_boardFlashTimer?.cancel();_lobbyDeadlineTimer?.cancel();_lobbyClock?.cancel();_lobbySeconds.dispose();
     _stopwatch.stop();_hudRemaining.dispose();_content.dispose();_trayScroll.dispose();
     final oldBoard=_board;
     if(oldBoard!=null)WidgetsBinding.instance.addPostFrameCallback((_)=>oldBoard.releaseTextures());
@@ -494,7 +504,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _trayOrder=initialPuzzleTrayOrder(
           manifest.pieces.map((piece)=>piece.id).toList(),live?widget.challengeId!:id);
         if(!widget.practice)widget.session.registerGameplayAttempt(id);
-        _loading=false;_loadProgress=1;
+        _loading=false;_loadProgress=live?.97:1;
         _liveMode=live;_waitingLiveStart=live;
         _elapsed=widget.practice||activeAttempt['offline']==true
           ?math.max(number(activeAttempt['elapsed_ms']),journal.elapsedMs)
@@ -565,6 +575,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     try{
       // The Flame board is mounted behind an opaque loading overlay.
       await game.readyForChallenge.timeout(const Duration(seconds:45));
+      if(!mounted||_exiting)return;
+      setState(()=>_loadProgress=1);
       int? proposal;
       while(mounted&&!_exiting&&!_finished&&_waitingLiveStart){
         if(!_gameForeground){
@@ -621,7 +633,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
                 'تعذر تأكيد بداية متزامنة. لم يتم فتح اللوحة.','Synchronized start could not be verified. Board was not released.'))));
               widget.onExit();return;
             }
-            _lobbyDeadlineTimer?.cancel();
+            _lobbyDeadlineTimer?.cancel();_lobbyClock?.cancel();
             _stopwatch.reset();
             _elapsed=math.max(0,_syncClock.elapsedMilliseconds-target);
             setState((){
@@ -680,7 +692,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         if(_placing)break;
         final batch=journal.events.take(100).map((event)=>Map<String,dynamic>.of(event)).toList();
         await journal.persist();
+        final sendClock=Stopwatch()..start();
         final result=await widget.session.api.postWithKey('attempts/$id/events',{'events':batch},_batchKey(batch));
+        developer.Timeline.instantSync('pq.placement.ack',arguments:{'ms':sendClock.elapsedMicroseconds/1000,'count':batch.length});
         if(!mounted||!identical(journal,_journal)||id!=_attemptId)return;
         await _handleServerEvents(result);
         final acknowledged=arr(result['placed_piece_ids']).map((x)=>'$x').toSet();
@@ -1081,9 +1095,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
     setState(()=>_placing=true);
     try{
+      final placement=Stopwatch()..start();
       _journal!.elapsedMs = _activeMs;
       await _journal!.add(piece);
+      developer.Timeline.instantSync('pq.placement.durable',arguments:{'ms':placement.elapsedMicroseconds/1000});
       await _board!.place(piece);
+      developer.Timeline.instantSync('pq.placement.snap',arguments:{'ms':placement.elapsedMicroseconds/1000});
       if(!widget.session.reduceMotion&&!_challenge)_flashBoard(Colors.greenAccent);
       if(_hintPieceId==piece.id)_hintPieceId=null;
       if(widget.session.hapticsEnabled)unawaited(HapticFeedback.lightImpact());
@@ -1597,7 +1614,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           return Padding(key:ValueKey(piece.id),padding:const EdgeInsets.symmetric(horizontal:5),child:Draggable<String>(
             data: piece.id,
             affinity: Axis.vertical,
-            maxSimultaneousDrags: _paused || _terminal || _placing || _waitingLiveStart ? 0 : 1,
+            maxSimultaneousDrags: _paused || _terminal || _placing || _waitingLiveStart || (_draggingPiece!=null&&_draggingPiece!=piece.id) ? 0 : 1,
+            onDragStarted:(){if(mounted)setState(()=>_draggingPiece=piece.id);developer.Timeline.instantSync('pq.drag.start');},
+            onDragEnd:(_){if(mounted&&_draggingPiece==piece.id)setState(()=>_draggingPiece=null);developer.Timeline.instantSync('pq.drag.end');},
             dragAnchorStrategy: (draggable, context, globalPosition) {
               final tray = context.findRenderObject()! as RenderBox;
               final fitted = applyBoxFit(BoxFit.contain, sourceSize, tray.size).destination;
@@ -1670,6 +1689,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             const SizedBox(height:10),
             Text(s.tr('لن يبدأ التحدي حتى تصبح اللوحتان جاهزتين.',
               'The match will not start until both boards are ready.'),textAlign:TextAlign.center),
+            LinearProgressIndicator(value:_loadProgress,color:PQColors.gold),
+            Text('${(_loadProgress*100).round()}%'),
+            ValueListenableBuilder<int>(valueListenable:_lobbySeconds,builder:(_,seconds,__)=>Text(s.tr('المهلة المتبقية: $seconds ثانية','Setup remaining: $seconds seconds'))),
             const SizedBox(height:14),
             for(final item in arr(_liveStatus['participants']).map(obj))
               Padding(padding:const EdgeInsets.symmetric(vertical:3),
