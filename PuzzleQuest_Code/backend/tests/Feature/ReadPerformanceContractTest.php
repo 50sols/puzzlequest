@@ -164,4 +164,23 @@ final class ReadPerformanceContractTest extends TestCase {
             \Illuminate\Support\Facades\File::deleteDirectory($tmp);
         }
     }
+
+    public function test_capacity_planning_never_invents_an_untested_limit(): void {
+        $policy=['mode'=>'normal','enforcement'=>'observe'];
+        $now=1700000000;
+        $rows=['api/v1/missions'=>['rpm'=>120,'n'=>60,'errors'=>0,'throttled'=>0,'p95'=>250]];
+        $estimate=\App\Http\Controllers\PerformanceCenterController::capacity([], $rows,12,'1.0.37',$policy,'normal',$now);
+        $this->assertSame('unmeasured',$estimate['status']);
+        $this->assertNull($estimate['safe_players']);
+        $baseline=['version'=>'1.0.37','mode'=>'normal','effective'=>'normal','enforcement'=>'observe',
+            'recorded_at'=>$now,'minutes'=>20,'players'=>100,'rpm'=>600,'p95_ms'=>250,'errors_pct'=>0.1,
+            'cpu_pct'=>65,'memory_pct'=>60,'entry_pct'=>50,'faults'=>0];
+        $good=\App\Http\Controllers\PerformanceCenterController::capacity($baseline,$rows,12,'1.0.37',$policy,'normal',$now);
+        $this->assertSame(75,$good['safe_players']);
+        $this->assertSame(450,$good['safe_rpm']);
+        $this->assertSame('within_tested_envelope',$good['status']);
+        $bad=$baseline;$bad['faults']=1;
+        $this->assertNull(\App\Http\Controllers\PerformanceCenterController::capacity($bad,$rows,12,'1.0.37',$policy,'normal',$now)['safe_players']);
+        $this->assertSame('stale',\App\Http\Controllers\PerformanceCenterController::capacity($baseline,$rows,12,'1.0.38',$policy,'normal',$now)['status']);
+    }
 }

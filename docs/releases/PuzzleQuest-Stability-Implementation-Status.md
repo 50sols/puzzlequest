@@ -152,3 +152,7 @@ AP07/D02: opt-in sync=2 uses a fixed 256-slot, 45-minute local file-cache invent
 ## Sampled SQL metrics and cache-owner hardening
 
 AP08/AP13: sample before middleware execution, accumulate query count/time and >=100ms query count through one boot listener; no SQL strings, bindings, or user identifiers captured; old sample rows report unknown SQL values, excludes boot phase. Dashboard displays average count/time and slow query samples; CPU/cache-hit measurements still explicitly unavailable. Explicit owner equality added to delta cache base validation, beyond player-bound revision. Added aggregation regression. Previous exact head cc1210a passed both Laravel and Flutter; new exact-head CI pending.
+
+## Hosting capacity planning (owner request)
+
+Dedicated owner-only /admin/performance-center/capacity, recent distinct active authenticated players (5 min, not instantaneous), sampled RPM/errors/route p95, audited owner-reported real load baseline with CPU/RAM/EP account peak percentages, faults, duration and workload. Conservative 75% planning budgets only for passing >=15-minute baseline matching version and policy, seven-day validity. No automatic load generation, no extrapolated untested user count. Existing 23-path payload unchanged. Previous exact-head 4ad25c0 CI passed. Actual representative cPanel measurements remain operator-dependent; no production capacity certification.
