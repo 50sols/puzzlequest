@@ -4,17 +4,60 @@ use App\Support\Json;
 use Illuminate\Support\Facades\{DB,Storage,Schema};
 use Illuminate\Support\Str;
 final class Backups {
-    public function create(): array {
+    public function create(): array {return $this->createWithBase(null);}
+    public function createIncremental(string $base): array {return $this->createWithBase($base);}
+    private function createWithBase(?string $base): array {
         $lock=fopen(storage_path('framework/backup-operation.lock'),'c+');
         if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);throw new \RuntimeException('Another backup is running');}
         $mask=umask(0077);
-        try{return $this->createLocked();}finally{umask($mask);flock($lock,LOCK_UN);fclose($lock);}
+        try{return $this->createLocked($base);}finally{umask($mask);flock($lock,LOCK_UN);fclose($lock);}
+    }
+    private function validName(string $name,bool $fullOnly=false): bool {
+        return preg_match($fullOnly?'/^[0-9]{8}-[0-9]{6}-[a-f0-9-]{36}\.pqb$/D':'/^[0-9]{8}-[0-9]{6}-[a-f0-9-]{36}(?:-delta)?\.pqb$/D',$name)===1;
+    }
+    private function contentEntry(string $name): bool {
+        return str_starts_with($name,'files/public/content/')&&strlen($name)<=512
+            &&preg_match('~^[A-Za-z0-9_.@/-]+$~D',$name)&&!array_intersect(['','.','..'],explode('/',$name));
+    }
+    private function dependencyMac(string $child,string $parent): string {
+        return hash_hmac('sha256','pq-backup-dependency-v1|'.$child.'|'.$parent,(string)config('app.key'));
+    }
+    private function dependency(string $child): ?string {
+        $file=Storage::disk('local')->path('backups/'.$child.'.dependency');
+        if(is_link($file)||!is_file($file)||filesize($file)>1024)return null;
+        try{$data=Json::read(file_get_contents($file));}catch(\Throwable $e){return null;}
+        $parent=$data['parent']??null;
+        if(!is_string($parent)||!$this->validName($parent,true)||!is_string($data['mac']??null)||!hash_equals($this->dependencyMac($child,$parent),$data['mac']))return null;
+        $archive=Storage::disk('local')->path('backups/'.$parent);
+        return is_file($archive)&&!is_link($archive)?$parent:null;
+    }
+    private function baseIndex(string $base): array {
+        if(!$this->validName($base,true))throw new \RuntimeException('Choose a complete full backup, not a differential backup');
+        $archive=Storage::disk('local')->path('backups/'.$base);
+        if(is_link($archive)||!is_file($archive))throw new \RuntimeException('Full backup not available');
+        $plain=storage_path('framework/pq-backup-index-'.Str::uuid().'.zip.part');$zip=new \ZipArchive();$opened=false;
+        try{
+            $digest=hash_file('sha256',$archive);$this->decrypt($archive,$plain);
+            if(!is_string($digest)||!hash_equals($digest,hash_file('sha256',$archive)))throw new \RuntimeException('Base archive changed');
+            if($zip->open($plain,\ZipArchive::CHECKCONS)!==true)throw new \RuntimeException('Full backup unreadable');$opened=true;
+            $meta=Json::read($zip->getFromName('backup.json'));
+            if(($meta['kind']??'full')!=='full'||$zip->numFiles>150000)throw new \RuntimeException('Unsupported differential base');
+            $index=[];
+            for($i=0;$i<$zip->numFiles;$i++){
+                $name=$zip->getNameIndex($i);
+                if(!is_string($name)||!$this->contentEntry($name))continue;
+                if(isset($index[$name]))throw new \RuntimeException('Duplicate content in base');
+                $stream=$zip->getStream($name);if(!$stream)throw new \RuntimeException('Base content unavailable');
+                try{$hash=hash_init('sha256');hash_update_stream($hash,$stream);$index[$name]=hash_final($hash);}finally{fclose($stream);}
+            }
+            return ['name'=>$base,'sha256'=>$digest,'content'=>$index];
+        }finally{if($opened)$zip->close();@unlink($plain);}
     }
     /** Inventory only: never decrypt, hash or read full archives in an admin GET. */
     public function retentionInventory(): array {
         $disk=Storage::disk('local');$entries=[];$partial=0;
         foreach($disk->files('backups') as $path){
-            if(!preg_match('~^backups/[0-9]{8}-[0-9]{6}-[a-f0-9-]{36}\\.pqb$~D',$path)){
+            if(!$this->validName(basename($path))){
                 if(str_contains($path,'.part'))$partial++;
                 continue;
             }
@@ -24,8 +67,18 @@ final class Backups {
                 $entries[]=['path'=>$path,'bytes'=>$disk->size($path),'modified'=>$disk->lastModified($path)];
             }catch(\Throwable $e){continue;}
         }
-        $references=DB::table('system_releases')->whereNotNull('backup_path')->distinct()->pluck('backup_path')->all();
-        $plan=self::retentionPlan($entries,$references,time());
+         $references=DB::table('system_releases')->whereNotNull('backup_path')->distinct()->pluck('backup_path')->all();
+        $dependencyUnknown=false;
+        foreach($entries as &$entry){
+            $entry['base']=null;$entry['kind']='full';
+            if(str_ends_with($entry['path'],'-delta.pqb')){
+                $entry['kind']='incremental_content';$entry['base']=$this->dependency(basename($entry['path']));
+                if($entry['base']===null)$dependencyUnknown=true;else $references[]='backups/'.$entry['base'];
+            }
+        }unset($entry);
+        // Missing or corrupt dependency metadata must never permit deleting a possible base.
+        if($dependencyUnknown)$references=array_merge($references,array_column($entries,'path'));
+        $plan=self::retentionPlan($entries,$references,time());$plan['dependency_unknown']=$dependencyUnknown;
         $plan['partial_count']=$partial;return $plan;
     }
     public static function retentionPlan(array $entries,array $references,int $now): array {
@@ -42,7 +95,7 @@ final class Backups {
     }
     /** Owner must explicitly request one eligible archive; re-evaluate under both operation locks. */
     public function pruneReviewed(string $name): array {
-        if(!preg_match('/^[0-9]{8}-[0-9]{6}-[a-f0-9-]{36}\\.pqb$/D',$name))throw new \RuntimeException('Invalid backup name');
+        if(!$this->validName($name))throw new \RuntimeException('Invalid backup name');
         $locks=[];
         try{
             foreach(['update-operation','backup-operation'] as $kind){
@@ -60,11 +113,14 @@ final class Backups {
             if(is_link($file)||!is_file($file)||$disk->size($path)!==$row['bytes']||$disk->lastModified($path)!==$row['modified'])
                 throw new \RuntimeException('Backup changed; refresh inventory');
             if(!$disk->delete($path))throw new \RuntimeException('Backup could not be removed');
+            if(str_ends_with($name,'-delta.pqb'))$disk->delete($path.'.dependency');
             return ['path'=>$path,'bytes'=>$row['bytes']];
         }finally{foreach(array_reverse($locks) as $lock){flock($lock,LOCK_UN);fclose($lock);}}
     }
-    private function createLocked(): array {
-        Storage::disk('local')->makeDirectory('backups');$id=now()->format('Ymd-His').'-'.Str::uuid();$temporary=Storage::disk('local')->path('backups/'.$id.'.zip.part');$zip=new \ZipArchive();if($zip->open($temporary,\ZipArchive::CREATE|\ZipArchive::OVERWRITE)!==true)throw new \RuntimeException('Backup storage unavailable');
+    private function createLocked(?string $baseName): array {
+        Storage::disk('local')->makeDirectory('backups');
+        $base=$baseName===null?null:$this->baseIndex($baseName);$inherited=[];
+        $id=now()->format('Ymd-His').'-'.Str::uuid();$temporary=Storage::disk('local')->path('backups/'.$id.'.zip.part');$zip=new \ZipArchive();if($zip->open($temporary,\ZipArchive::CREATE|\ZipArchive::OVERWRITE)!==true)throw new \RuntimeException('Backup storage unavailable');
         $dumpFiles=[];$snapshot=false;
         try{
             // MySQL/MariaDB InnoDB repeatable-read snapshot. Do not change session
@@ -98,7 +154,12 @@ final class Backups {
                     if(!$file->isFile()||$file->isLink())continue;
                     $relative=str_replace('\\','/',substr($file->getPathname(),strlen($root['path'])+1));
                     if(str_contains($relative,'../') || str_contains($relative,'\\'))continue;
-                    $this->addFile($zip,$file->getPathname(),$root['archive'].$relative);
+                     $name=$root['archive'].$relative;
+                    if($base&&$this->contentEntry($name)&&isset($base['content'][$name])){
+                        $digest=hash_file('sha256',$file->getPathname());
+                        if(is_string($digest)&&hash_equals($base['content'][$name],$digest)){$inherited[$name]=$digest;continue;}
+                    }
+                    $this->addFile($zip,$file->getPathname(),$name);
                 }
             }
             // Durable private support attachments; exclude backup archives,
@@ -112,14 +173,64 @@ final class Backups {
                         $this->addFile($zip,$file->getPathname(),'private/support/'.$relative);
                 }
             }
-            foreach(['artisan','composer.json','composer.lock']as$file)$this->addFile($zip,base_path($file),'files/'.$file);$zip->addFromString('backup.json',Json::encode(['version'=>app(Updates::class)->version(),'created_at'=>now()->toIso8601String(),'requires_same_app_key'=>true,'contains_env'=>false]));
+            foreach(['artisan','composer.json','composer.lock']as$file)$this->addFile($zip,base_path($file),'files/'.$file); $meta=['version'=>app(Updates::class)->version(),'created_at'=>now()->toIso8601String(),'requires_same_app_key'=>true,'contains_env'=>false,'kind'=>$inherited?'incremental_content':'full'];
+            if($inherited){$meta['base']=$base['name'];$meta['base_sha256']=$base['sha256'];$meta['inherited_content']=$inherited;}
+            if(!$zip->addFromString('backup.json',Json::encode($meta)))throw new \RuntimeException('Cannot archive backup metadata');
         }catch(\Throwable $e){if($snapshot&&DB::transactionLevel()>0)DB::rollBack();try{$zip->close();}finally{foreach($dumpFiles as $dump)@unlink($dump);@unlink($temporary);}throw $e;}
         try{if(!$zip->close())throw new \RuntimeException('Backup archive close failed');}catch(\Throwable $e){@unlink($temporary);throw $e;}finally{foreach($dumpFiles as $dump)@unlink($dump);}
-        $relative='backups/'.$id.'.pqb';$target=Storage::disk('local')->path($relative);$partial=$target.'.part';try{$this->encrypt($temporary,$partial);chmod($partial,0600);
+        $relative='backups/'.$id.($inherited?'-delta':'').'.pqb';$target=Storage::disk('local')->path($relative);$partial=$target.'.part';try{$this->encrypt($temporary,$partial);chmod($partial,0600);
             // Verify every encrypted frame and final tag against the original ZIP
             // before publishing a recovery reference; no second plaintext file.
             if(!hash_equals(hash_file('sha256',$temporary),$this->authenticatedDigest($partial)))throw new \RuntimeException('Backup verification failed');
-            $digest=hash_file('sha256',$partial);if(!is_string($digest)||!rename($partial,$target))throw new \RuntimeException('Cannot publish backup');}finally{@unlink($temporary);@unlink($partial);}return ['path'=>$relative,'sha256'=>$digest,'created_at'=>now()->toIso8601String()];
+             $digest=hash_file('sha256',$partial);if(!is_string($digest))throw new \RuntimeException('Cannot hash backup');
+            if($inherited){
+                $child=basename($relative);$parent=$base['name'];$dependency=Json::encode(['parent'=>$parent,'mac'=>$this->dependencyMac($child,$parent)]);
+                $sidecar=$target.'.dependency';$handle=fopen($sidecar,'xb');if(!$handle)throw new \RuntimeException('Cannot record backup dependency');
+                try{chmod($sidecar,0600);if(fwrite($handle,$dependency)!==strlen($dependency)||!fflush($handle))throw new \RuntimeException('Cannot persist backup dependency');if(function_exists('fsync')&&!fsync($handle))throw new \RuntimeException('Cannot sync backup dependency');}finally{fclose($handle);}
+            }
+            if(!rename($partial,$target))throw new \RuntimeException('Cannot publish backup');
+        }finally{@unlink($temporary);@unlink($partial);if(!is_file($target))@unlink($target.'.dependency');}
+        return ['path'=>$relative,'sha256'=>$digest,'created_at'=>now()->toIso8601String(),'kind'=>$inherited?'incremental_content':'full','base'=>$inherited?$base['name']:null,'reused_content_count'=>count($inherited)];
+    }
+    /** Reconstruct a complete plaintext archive in an isolated private recovery location.
+     * Never extract into a live application or execute any database restore here.
+     * The original encrypted base must be adjacent to the encrypted differential.
+     */
+    public function materializeBackup(string $input,string $output): void {
+        $this->decrypt($input,$output);
+        $zip=new \ZipArchive();$parent=new \ZipArchive();$opened=false;$parentOpened=false;$ok=false;$temps=[];$plain=null;
+        try{
+            if($zip->open($output,\ZipArchive::CHECKCONS)!==true)throw new \RuntimeException('Invalid backup ZIP');$opened=true;
+            $meta=Json::read($zip->getFromName('backup.json'));
+            if(($meta['kind']??'full')==='full'){$ok=$zip->close();$opened=false;if(!$ok)throw new \RuntimeException('Cannot close backup');return;}
+            $base=$meta['base']??null;$index=$meta['inherited_content']??null;$sha=$meta['base_sha256']??null;
+            if(($meta['kind']??null)!=='incremental_content'||!is_string($base)||!$this->validName($base,true)||!is_string($sha)||!preg_match('/^[a-f0-9]{64}$/D',$sha)||!is_array($index)||!$index||count($index)>150000)throw new \RuntimeException('Invalid differential metadata');
+            $archive=dirname($input).'/'.$base;
+            if(is_link($archive)||!is_file($archive)||!hash_equals($sha,hash_file('sha256',$archive)))throw new \RuntimeException('Required full base missing or changed');
+            $plain=$output.'.base-'.Str::uuid().'.part';$this->decrypt($archive,$plain);
+            if($parent->open($plain,\ZipArchive::CHECKCONS)!==true)throw new \RuntimeException('Invalid full base ZIP');$parentOpened=true;
+            $parentMeta=Json::read($parent->getFromName('backup.json'));
+            if(($parentMeta['kind']??'full')!=='full')throw new \RuntimeException('Nested differential base rejected');
+            foreach($index as $name=>$expected){
+                if(!is_string($name)||!$this->contentEntry($name)||!is_string($expected)||!preg_match('/^[a-f0-9]{64}$/D',$expected)||$zip->locateName($name)!==false)throw new \RuntimeException('Unsafe or duplicate inherited content');
+                $stream=$parent->getStream($name);if(!$stream)throw new \RuntimeException('Inherited content missing');
+                $temp=$output.'.asset-'.Str::uuid().'.part';$out=fopen($temp,'xb');
+                if(!$out){fclose($stream);throw new \RuntimeException('Cannot stage inherited content');}
+                $temps[]=$temp;chmod($temp,0600);
+                try{if(stream_copy_to_stream($stream,$out)===false)throw new \RuntimeException('Cannot read inherited content');}finally{fclose($stream);fclose($out);}
+                if(!hash_equals($expected,hash_file('sha256',$temp)))throw new \RuntimeException('Inherited content hash mismatch');
+                $this->addFile($zip,$temp,$name);
+            }
+            unset($meta['base'],$meta['base_sha256'],$meta['inherited_content']);$meta['kind']='full';
+            if(!$zip->addFromString('backup.json',Json::encode($meta)))throw new \RuntimeException('Cannot write materialized metadata');
+            $ok=$zip->close();$opened=false;if(!$ok)throw new \RuntimeException('Cannot close materialized backup');
+        }finally{
+            if($parentOpened)$parent->close();
+            if($opened)$zip->close();
+            foreach($temps as $temp)@unlink($temp);
+            if($plain!==null)@unlink($plain);
+            if(!$ok)@unlink($output);
+        }
     }
     private function addFile(\ZipArchive $zip,string $source,string $name): void {
         if(!$zip->addFile($source,$name))throw new \RuntimeException('Cannot archive backup file');
