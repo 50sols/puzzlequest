@@ -116,3 +116,7 @@ D01/AP04/AP10/AP11/AP12: single session scheduler for status, reconnect, presenc
 ## Optional transport and reward reconciliation source batch
 
 AP02/AP03/AP04/AP12: cap optional in-flight reads at four, defer overflow (no queue burst), reject background reads while paused and obsolete responses on dispose/account generation. Foreground requests and mutations bypass optional concurrency budget. Extend backoff to optional invitation, reward-status and world-status routes; background profile refresh tagged. Pending SSV reconciliation stops re-reading already confirmed request IDs during the current account session, preserves persisted proof for explicit consumption, bounds memory and checks account/foreground before applying results. Added concurrency and pause regression. Active native transport cancellation and full provider/device acceptance remain open.
+
+## Adaptive policy source batch
+
+AP09/AP13: owner opt-in Auto mode evaluated by existing minute scheduler, independent of enforcement switch. Requires sustained sampled optional-route request rate AND latency for escalation, slower five-minute recovery, no escalation from low-confidence samples, stale observation fallback to Normal; manual override always wins. Presence intervals bounded to 30–60s to preserve existing 90s online threshold. Explicitly sample-based, not host CPU measurement. Added deterministic hysteresis/manual override regression; actual hosting calibration and scheduler/provider acceptance remain open. No new payload path.

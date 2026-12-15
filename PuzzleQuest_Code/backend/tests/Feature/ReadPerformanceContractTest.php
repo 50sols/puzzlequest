@@ -71,4 +71,29 @@ final class ReadPerformanceContractTest extends TestCase {
         $this->getJson('/api/v1/status')->assertOk()->assertJsonPath('performance.visible_seconds',300);
         $this->assertSame(['mode'=>'normal','enforcement'=>'observe'],PerformancePolicy::normalize(['mode'=>'bad','enforcement'=>'bad']));
     }
+
+    public function test_auto_policy_hysteresis_stale_fallback_and_manual_override(): void {
+        $high=['api/v1/missions'=>['n'=>35,'rpm'=>350,'p95'=>500]];
+        $critical=['api/v1/missions'=>['n'=>65,'rpm'=>650,'p95'=>1000]];
+        $quiet=['api/v1/missions'=>['n'=>20,'rpm'=>200,'p95'=>250]];
+        $state=[];
+        foreach([10,11] as $m)$state=PerformancePolicy::nextAuto($state,$high,$m);
+        $this->assertSame('normal',$state['mode']);
+        $state=PerformancePolicy::nextAuto($state,$high,12);
+        $this->assertSame('high',$state['mode']);
+        $state=PerformancePolicy::nextAuto($state,$critical,13);
+        $this->assertSame('high',$state['mode']);
+        $state=PerformancePolicy::nextAuto($state,$critical,14);
+        $this->assertSame('critical',$state['mode']);
+        foreach([15,16,17,18] as $m)$state=PerformancePolicy::nextAuto($state,$quiet,$m);
+        $this->assertSame('critical',$state['mode']);
+        $state=PerformancePolicy::nextAuto($state,$quiet,19);
+        $this->assertSame('normal',$state['mode']);
+        config(['puzzlequest.performance'=>['mode'=>'auto','enforcement'=>'observe'],
+            'puzzlequest.performance_auto'=>['mode'=>'critical','observed'=>20]]);
+        $this->assertSame('critical',PerformancePolicy::effective(23));
+        $this->assertSame('normal',PerformancePolicy::effective(26));
+        config(['puzzlequest.performance'=>['mode'=>'high','enforcement'=>'observe']]);
+        $this->assertSame('high',PerformancePolicy::effective(26));
+    }
 }
