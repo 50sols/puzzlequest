@@ -32,6 +32,24 @@ void main() {
       restarted.dispose();
     }finally{await dir.delete(recursive:true);}
   });
+  test('same-session damaged artwork is repaired instead of trusted by digest name',()async{
+    final dir=await Directory.systemTemp.createTemp('pq-artwork-damaged-');
+    addTearDown(()=>dir.delete(recursive:true));
+    final bytes=List<int>.filled(32,7);
+    final digest=sha256.convert(bytes).toString();
+    var calls=0;
+    final store=StudioArtworkStore(cacheRoot:dir,client:MockClient((request)async{
+      calls++;return http.Response.bytes(bytes,200);
+    }));
+    addTearDown(store.dispose);
+    final entry={'url':'https://puzzlequest.50sols.com/studio-media/asset.png','sha256':digest};
+    final first=await store.fileFor(entry);
+    expect(first,isNotNull);
+    await first!.writeAsString('damaged');
+    final repaired=await store.fileFor(entry);
+    expect(await repaired!.readAsBytes(),bytes);
+    expect(calls,2);
+  });
   test('Revised artwork digest downloads another file and never serves stale bytes',() async {
     final dir=await Directory.systemTemp.createTemp('pq-artwork-revision-');
     var calls=0;

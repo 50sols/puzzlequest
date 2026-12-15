@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -12,11 +13,19 @@ class StudioArtworkStore {
   final http.Client _http;
   final Directory? _cacheRoot;
   static final Map<String, Future<File?>> _pending = {};
-  final Set<String> _verifiedThisSession={};
+  final Map<String,FileStat> _verifiedThisSession={};
+  bool _disposed=false;
+  static const _maxSingleArtworkBytes=20*1024*1024;
+  void _remember(String digest,FileStat stat){
+    _verifiedThisSession.remove(digest);
+    if(_verifiedThisSession.length>=512)_verifiedThisSession.remove(_verifiedThisSession.keys.first);
+    _verifiedThisSession[digest]=stat;
+  }
   static const int maxArtworkBytes=220*1024*1024; // capped disk use
   static DateTime? _lastPrune;
 
   Future<File?> fileFor(Map<String,dynamic> entry) {
+    if(_disposed)return Future.value(null);
     final digest = '${entry['sha256'] ?? ''}'.toLowerCase();
     final uri = Uri.tryParse('${entry['url'] ?? ''}');
     if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(digest) ||
@@ -49,30 +58,45 @@ class StudioArtworkStore {
     await dir.create(recursive: true);
     final file = File('${dir.path}/$digest');
     if (await file.exists()) {
-      // A digest is verified again on a new process launch, but never needs
-      // another full-file SHA read when opened repeatedly in this session.
-      if (_verifiedThisSession.contains(digest) ||
-          sha256.convert(await file.readAsBytes()).toString()==digest) {
-        _verifiedThisSession.add(digest);
+      // Re-hash on process restart or any observed file metadata change.
+      final stat=await file.stat();
+      final previous=_verifiedThisSession[digest];
+      final unchanged=previous!=null&&previous.size==stat.size&&
+        previous.modified==stat.modified&&previous.changed==stat.changed;
+      if(stat.size>0&&stat.size<=_maxSingleArtworkBytes&&
+          (unchanged||sha256.convert(await file.readAsBytes()).toString()==digest)){
         await file.setLastModified(DateTime.now());
+        _remember(digest,await file.stat());
         return file;
       }
       _verifiedThisSession.remove(digest);
       await file.delete();
     }
-    final request = http.Request('GET', uri)..followRedirects = false;
-    final stream = await _http.send(request).timeout(const Duration(seconds: 20));
-    if (stream.statusCode != 200 ||
-        (stream.contentLength ?? 0) > 20 * 1024 * 1024) return null;
-    final response = await http.Response.fromStream(stream).timeout(const Duration(seconds:20));
-    final bytes = response.bodyBytes;
-    if (bytes.isEmpty || bytes.length > 20 * 1024 * 1024 ||
-        sha256.convert(bytes).toString() != digest) return null;
+    if(_disposed)return null;
+    final abort=Completer<void>();
+    final request=http.AbortableRequest('GET',uri,abortTrigger:abort.future)..followRedirects=false;
+    Future<Uint8List?> read()async{
+      final stream=await _http.send(request);
+      if(stream.statusCode!=200||(stream.contentLength??0)>_maxSingleArtworkBytes){
+        await stream.stream.listen((_){ }).cancel();
+        return null;
+      }
+      final buffer=BytesBuilder(copy:false);
+      await for(final chunk in stream.stream){
+        if(_disposed||buffer.length+chunk.length>_maxSingleArtworkBytes)return null;
+        buffer.add(chunk);
+      }
+      return buffer.takeBytes();
+    }
+    final bytes=await read().timeout(const Duration(seconds:20),onTimeout:(){
+      if(!abort.isCompleted)abort.complete();return null;
+    });
+    if(_disposed||bytes==null||bytes.isEmpty||sha256.convert(bytes).toString()!=digest)return null;
     final temp = File('${file.path}.partial');
     try {
       await temp.writeAsBytes(bytes, flush: true);
       await temp.rename(file.path);
-      _verifiedThisSession.add(digest);
+      _remember(digest,await file.stat());
       // At most once an hour. Unused older artwork goes first; no network
       // validation requests are made for images whose digest is unchanged.
       final last=_lastPrune;
@@ -116,7 +140,7 @@ class StudioArtworkStore {
     }
   }
 
-  void dispose()=>_http.close();
+  void dispose(){if(_disposed)return;_disposed=true;_verifiedThisSession.clear();_http.close();}
 }
 
 class FileStatEntry {
