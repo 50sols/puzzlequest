@@ -72,3 +72,18 @@ class PuzzleClockActions {
     return next;
   }
 }
+
+/// Use a monotonic local clock and reject high-uncertainty server samples.
+/// This is a bounded estimate, not proof of simultaneous physical displays.
+class LiveStartSample {
+  const LiveStartSample(this.targetMs,this.receivedMs);
+  final int targetMs,receivedMs;
+  static LiveStartSample? estimate({required int sentMs,required int receivedMs,
+      required int epochMs,required int serverMs}){
+    final rtt=receivedMs-sentMs;
+    if(rtt<0||rtt>1000||epochMs<=0||serverMs<=0)return null;
+    return LiveStartSample(receivedMs+epochMs-serverMs-rtt~/2,receivedMs);
+  }
+  bool mayRelease(int nowMs)=>nowMs>=targetMs&&nowMs-targetMs<=500&&
+    nowMs>=receivedMs&&nowMs-receivedMs<=2200;
+}

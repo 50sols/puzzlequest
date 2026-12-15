@@ -14,6 +14,16 @@ void main() {
     gate.complete();await failure;await resume;
     expect(sequence,['pause','resume']);
   });
+  test('live release requires a fresh bounded RTT sample and exact epoch window',(){
+    expect(LiveStartSample.estimate(sentMs:0,receivedMs:1001,epochMs:9000,serverMs:8000),isNull);
+    final sample=LiveStartSample.estimate(sentMs:100,receivedMs:300,epochMs:9000,serverMs:8000)!;
+    expect(sample.targetMs,1200);
+    expect(sample.mayRelease(1199),isFalse);
+    expect(sample.mayRelease(1200),isTrue);
+    expect(sample.mayRelease(1701),isFalse);
+    final stale=LiveStartSample.estimate(sentMs:100,receivedMs:300,epochMs:12000,serverMs:8000)!;
+    expect(stale.mayRelease(stale.targetMs),isFalse);
+  });
   test('active live re-entry requires exact prior entry or server placement',(){
     expect(canResumeLiveEpoch(epoch:1000,serverNow:5000,confirmed:true,
       enteredEpoch:null,hasServerPlacement:false),isFalse);

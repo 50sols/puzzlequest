@@ -674,7 +674,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       if(!mounted||_exiting)return;
       setState(()=>_loadProgress=1);
       int? proposal;
-      while(mounted&&!_exiting&&!_finished&&_waitingLiveStart){
+      while(mounted&&!_exiting&&!_finished&&_waitingLiveStart&&_sameAttemptAccount){
         if(!_gameForeground){
           await Future<void>.delayed(const Duration(milliseconds:500));continue;
         }
@@ -685,7 +685,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
               if(proposal!=null)'ack_start_at_ms':proposal,
             },false);
           final received=_syncClock.elapsedMilliseconds;
-          if(!mounted||_exiting)return;
+          if(!mounted||_exiting||!_sameAttemptAccount)return;
           setState(()=>_liveStatus=reply);
           if(reply['state']!='accepted'){_liveEnding=true;widget.onExit();return;}
           final start=number(reply['start_at_ms']);
@@ -693,7 +693,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           if(reply['start_confirmed']==true&&proposal!=null){
             final serverMs=number(reply['server_time_ms']);
             if(serverMs<=0)throw const FormatException('Missing server clock');
-            final target=received+proposal-serverMs-((received-sent)~/2);
+            final initialSample=LiveStartSample.estimate(sentMs:sent,receivedMs:received,
+              epochMs:proposal,serverMs:serverMs);
+            // A slow first reply cannot establish a trustworthy countdown.
+            if(initialSample==null){await Future<void>.delayed(const Duration(milliseconds:900));continue;}
+            var sample=initialSample;
+            var target=sample.targetMs;
             // Process restart after the shared epoch: never replay the
             // countdown or manufacture a fresh clock. Require evidence of
             // previous entry and a fresh, server-authorized playing attempt.
@@ -720,9 +725,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             }
             // Never silently release a board after a missed countdown.
             // Keep a fresh server confirmation until close to the shared epoch.
-            var lastConfirmed=received;
             var lastCheck=received;
-            while(mounted&&!_exiting&&_syncClock.elapsedMilliseconds<target){
+            while(mounted&&!_exiting&&_sameAttemptAccount&&_syncClock.elapsedMilliseconds<target){
               if(!_gameForeground){
                 _exiting=true;unawaited(_forfeitIfLive());widget.onExit();return;
               }
@@ -735,19 +739,26 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
                   final fresh=await widget.session.api.post(
                     'social/challenges/${widget.challengeId}/ready',{'ack_start_at_ms':proposal},false)
                     .timeout(Duration(milliseconds:math.min(850,math.max(100,target-now-100))));
-                  if(!mounted||_exiting)return;
+                  if(!mounted||_exiting||!_sameAttemptAccount)return;
                   if(fresh['state']!='accepted'||fresh['start_confirmed']!=true||number(fresh['start_at_ms'])!=proposal){
                     _liveEnding=true;_exiting=true;widget.onExit();return;
                   }
-                  lastConfirmed=_syncClock.elapsedMilliseconds;
+                  final refreshed=LiveStartSample.estimate(sentMs:now,
+                    receivedMs:_syncClock.elapsedMilliseconds,epochMs:proposal,
+                    serverMs:number(fresh['server_time_ms']));
+                  if(refreshed!=null){
+                    // Rebase the countdown from a fresh bounded sample, not
+                    // the network latency of the original ready response.
+                    sample=refreshed;target=sample.targetMs;
+                  }
                   setState(()=>_liveStatus=fresh);
                 }catch(_){/* A stale confirmation cannot release the board. */}
               }
               await Future<void>.delayed(const Duration(milliseconds:45));
             }
-            if(!mounted||_exiting)return;
+            if(!mounted||_exiting||!_sameAttemptAccount)return;
             final release=_syncClock.elapsedMilliseconds;
-            if(!_gameForeground||release-target>500||release-lastConfirmed>2200){
+            if(!_gameForeground||!sample.mayRelease(release)){
               _exiting=true;
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(widget.session.tr(
                 'تعذر تأكيد بداية متزامنة. لم يتم فتح اللوحة.','Synchronized start could not be verified. Board was not released.'))));
@@ -774,8 +785,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           }
         }catch(_){
           try{
+            if(!_sameAttemptAccount||!_gameForeground||_exiting)return;
             final detail=await widget.session.api.get('social/challenges/${widget.challengeId}');
-            if(!mounted||_exiting)return;
+            if(!mounted||_exiting||!_sameAttemptAccount)return;
             if(detail['state']!='accepted'){_liveEnding=true;widget.onExit();return;}
             setState(()=>_liveStatus=detail);
           }catch(_){}
