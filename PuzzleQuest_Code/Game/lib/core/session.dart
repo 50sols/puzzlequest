@@ -128,11 +128,13 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   void enterGameplay({Object? owner,String? challengeId,Future<bool> Function()? prepareExit}){
     _mountedGameplayScreens++;_gameplayOwner=owner;
     activeGameplayChallenge=challengeId;_prepareGameplayExit=prepareExit;
+    WidgetsBinding.instance.addPostFrameCallback((_){notifyListeners();});
   }
   void leaveGameplay({Object? owner}){
     if(_mountedGameplayScreens>0)_mountedGameplayScreens--;
     if(identical(owner,_gameplayOwner)){
       _gameplayOwner=null;activeGameplayChallenge=null;_prepareGameplayExit=null;
+      WidgetsBinding.instance.addPostFrameCallback((_){notifyListeners();});
     }
   }
   Future<bool> prepareForLiveChallenge() async {
@@ -375,7 +377,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
           _startupStep(.92);
           await _flushPendingAvatar();
         }on ApiException catch(error){
-          offline=true;status=error.message;_useBundledLevels();
+          if(error.status==401||error.status==403){
+            await logoutLocalAfterRevocation();
+            reauthenticationRequired=true;status=error.message;
+          }else{offline=true;status=error.message;_useBundledLevels();}
         }catch(error){
           offline=true;status='$error';_useBundledLevels();
         }
@@ -441,6 +446,14 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     final next = response['access_token'];
     if (next is! String || next.isEmpty) throw const FormatException('Missing session token');
     if (guest && api.token != null) previousGuestToken = api.token;
+    if(player['id']!=obj(response['player'])['id']){
+      _cache.clear();_staleResponses.clear();catalogData={};worlds=[];levels=_bundledLevels;
+      _catalogProjectionDirty=false;_artPrefetchCatalogKey=null;_shopWarmAt=null;
+      final prefs=await SharedPreferences.getInstance();await prefs.remove('puzzlequest.catalog');
+      for(final key in const ['missions','collections','village','shop','rewards/daily','leaderboard/weekly']){
+        await _secure.delete(key:'puzzlequest.cache.$key');
+      }
+    }
     api.token = next;
     await _secure.write(key: tokenKey, value: next);
     player = obj(response['player']);
@@ -508,7 +521,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     try { await api.post('auth/logout',{}); } catch (_) {}
     try {await _pushService?.disable();}catch(_){}
     api.token = null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;
-    levels=await LocalCatalog.load();worlds=[];_cache.clear();_staleResponses.clear();
+    levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
     final prefs=await SharedPreferences.getInstance();
     await _secure.delete(key:'puzzlequest.confirmed_player');
     await prefs.remove('puzzlequest.offline_guest');
@@ -529,7 +542,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     // The deletion endpoint revoked the server session. Never call auth/logout
     // or refreshPlayer with a token which has just been invalidated.
     api.token=null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;
-    levels=await LocalCatalog.load();worlds=[];_cache.clear();_staleResponses.clear();
+    levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
     final prefs=await SharedPreferences.getInstance();
     await _secure.delete(key:'puzzlequest.confirmed_player');
     await prefs.remove('puzzlequest.offline_guest');
