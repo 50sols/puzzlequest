@@ -370,7 +370,8 @@ elseif($action==='prepare'){
         app(\App\Services\Backups::class)->decrypt(Storage::disk('local')->path($backup['path']),$output);
         chmod($output,0600);
         unlink($signal);
-        echo json_encode(['isolated_required'=>true,'phase'=>$gate,'version'=>$updates->version(),'recorded'=>$recorded]);exit;
+        echo json_encode(['isolated_required'=>true,'phase'=>$gate,'version'=>$updates->version(),'recorded'=>$recorded,
+            'release_id'=>$id,'archive_sha256'=>$row->sha256,'plaintext_sha256'=>hash_file('sha256',$output)]);exit;
     }elseif($gate==='complete'){
         ensure(app()->isDownForMaintenance()&&$row->state==='installed'&&$updates->version()===$row->version,'Complete crash lost installed checkpoint');
         ensure(($updates->recoveryOptions()[$id]??null)==='finish','Finish-only recovery unavailable');
@@ -385,6 +386,40 @@ elseif($action==='prepare'){
     ensure(DB::table('ci_completed_migration')->where('id',1)->value('marker')==='once','Prior completed migration lost');
     ensure(!app()->isDownForMaintenance()&&app(\App\Services\Updates::class)->version()==='1.0.42','Restored instance not healthy');
     $out=snapshot((int)$argv[3]);
+}elseif($action==='reconcile_restored_preapply'){
+    // Only the disposable recovery copy, NEVER the interrupted source.
+    // A complete pre-apply DB snapshot preserves the backing_up row as
+    // evidence. The fixture must reconcile that row before a second test.
+    ensure(DB::getDatabaseName()==='pq_recovery'&&str_starts_with(basename(dirname($base)),'recovered-migration_'),'Not an isolated migration recovery copy');
+    [$id,$digest,$fixture]=array_slice($argv,3,3);
+    ensure(\Illuminate\Support\Str::isUuid($id)&&preg_match('/^[a-f0-9]{64}$/D',$digest),'Invalid incident identity');
+    $updates=app(\App\Services\Updates::class);
+    ensure($updates->version()==='1.0.42'&&!app()->isDownForMaintenance()&&$updates->operationBusy()===false,'Recovery copy is not healthy');
+    ensure(!\Illuminate\Support\Facades\Schema::hasTable('ci_migration_interruption'),'Partial DDL still present');
+    ensure(!DB::table('migrations')->where('migration','2099_01_01_000002_ci_migration_interruption')->exists(),'Partial ledger still present');
+    ensure(DB::table('migrations')->where('migration','2099_01_01_000001_ci_completed_migration')->count()===1,'Earlier migration lost');
+    ensure(DB::table('ci_completed_migration')->where('id',1)->value('marker')==='once','Earlier data lost');
+    ensure(!glob(storage_path('framework/pq-update-*.json')),'Unexpected active recovery journal');
+    $pending=DB::table('system_releases')->whereIn('state',['queued','backing_up','installing','recovery_required'])->get();
+    ensure($pending->count()===1,'Unexpected number of pending releases');
+    $row=$pending->first();
+    ensure($row->id===$id&&$row->sha256===$digest&&$row->version==='1.0.43'&&$row->state==='backing_up'&&$row->backup_path===null,'Restored incident row is not the authenticated pre-apply snapshot');
+    // Verify the genuine installer refuses a second update with the
+    // unreconciled incident. Do not weaken the production guard.
+    $candidate=$updates->verify($fixture);
+    ensure($candidate['id']!==$id,'Fixture verification reused the interrupted release');
+    $blocked=false;
+    try{$updates->install($candidate['id']);}
+    catch(\RuntimeException $e){$blocked=$e->getPrevious()?->getMessage()==='Another update is pending or requires recovery';}
+    ensure($blocked&&!app()->isDownForMaintenance()&&$updates->version()==='1.0.42','Pending incident did not block retry');
+    ensure(DB::table('system_releases')->where('id',$id)->value('state')==='backing_up','Incident state changed during blocked retry');
+    // Explicit reconciliation by the isolated restore operator, after
+    // verification. Preserve history and do not touch migration records.
+    ensure(DB::table('system_releases')->where('id',$id)->where('sha256',$digest)->where('state','backing_up')->whereNull('backup_path')->update([
+        'state'=>'failed','error'=>'Authenticated pre-apply snapshot restored in isolated recovery; prior incident closed by recovery operator.','updated_at'=>now()
+    ])===1,'Incident reconciliation failed');
+    ensure(!DB::table('system_releases')->whereIn('state',['queued','backing_up','installing','recovery_required'])->exists(),'Unexpected remaining pending operation');
+    $out=['reconciled'=>true,'blocked_before_reconciliation'=>true,'candidate_id'=>$candidate['id']];
 }elseif($action==='fail_upgrade'){
     $updates=app(\App\Services\Updates::class);
     $verified=$updates->verify($argv[3]);

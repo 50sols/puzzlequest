@@ -289,13 +289,14 @@ return new class extends Migration {
         for k,v in payload.items():z.writestr('payload/'+k,v)
     return fixture
 
-def restore_migration_snapshot(root, setup, source, target_name, expected):
+def restore_migration_snapshot(root, setup, source, target_name, expected, incident):
     recovered=root/target_name
     recovered.mkdir()
     with zipfile.ZipFile(setup) as z:z.extractall(recovered)
     app=recovered/'puzzlequest_app'
     web=recovered/'public_html/puzzlequest.50sols.com'
     archive=source/'migration-recovery.zip'
+    check(sha(archive)==incident['plaintext_sha256'],'Restored archive does not match authenticated recovery export')
     with zipfile.ZipFile(archive) as z:
         check(z.testzip() is None,'Migration recovery archive damaged')
         check(json.loads(z.read('backup.json'))['version']=='1.0.42','Wrong pre-migration backup version')
@@ -338,14 +339,19 @@ def exercise_migration_interruptions(root, setup, fresh, expected):
     check(result['recovered'] and result['version']=='1.0.42','Completed migration did not resume safely')
     bad=migration_fixture(root,'1.0.42','1.0.43','2099_01_01_000002_ci_migration_interruption','ci_migration_interruption',signer)
     current=fresh
+    next_verified=None
     for gate in ('migration_ddl','migration_recorded'):
         app=current/'puzzlequest_app'
         env=sha(app/'.env')
-        verified=call_probe(current,'kill_prepare',bad)
+        verified=next_verified or call_probe(current,'kill_prepare',bad)
         result=force_kill_at(current,verified['id'],gate)
         check(result['isolated_required'] and result['version']=='1.0.42','Uncertain migration incorrectly completed')
         check(sha(app/'.env')==env,'Interrupted migration changed environment')
-        current=restore_migration_snapshot(root,setup,current,'recovered-'+gate,expected)
+        current=restore_migration_snapshot(root,setup,current,'recovered-'+gate,expected,result)
+        reconciliation=call_probe(current,'reconcile_restored_preapply',result['release_id'],result['archive_sha256'],bad)
+        check(reconciliation['reconciled'] and reconciliation['blocked_before_reconciliation'],'Unsafe or incomplete isolated incident reconciliation')
+        next_verified={'id':reconciliation['candidate_id']}
+    print('PASS: authenticated pre-apply snapshot retained incident; real installer refused retry until isolated operator reconciled the exact restored row.')
     print('PASS: actual SIGKILL during non-transactional MariaDB DDL, after migration ledger insert before durable completion, and after durable migration completion; unsafe recovery refused, isolated DB/files restored twice, completed migration not rerun.')
 
 def main():
