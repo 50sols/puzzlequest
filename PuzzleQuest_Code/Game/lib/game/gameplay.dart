@@ -87,6 +87,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     ?'pq.challenge_attempt.${widget.challengeId}'
     :widget.practice?'pq.practice_attempt.${widget.level.id}':
       'pq.active_attempt.${widget.level.id}';
+  final ValueNotifier<int> _hudRemaining=ValueNotifier<int>(0);
   Timer? _ticker;
   Timer? _liveTimer;
   Timer? _lobbyDeadlineTimer;
@@ -226,7 +227,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();_liveTimer?.cancel();_boardFlashTimer?.cancel();_lobbyDeadlineTimer?.cancel();
-    _stopwatch.stop();_content.dispose();_trayScroll.dispose();
+    _stopwatch.stop();_hudRemaining.dispose();_content.dispose();_trayScroll.dispose();
     super.dispose();
   }
   int get _activeMs=>_elapsed+_stopwatch.elapsedMilliseconds;
@@ -383,8 +384,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       // PNGs. Cap concurrency to avoid overwhelming cPanel on 100-piece levels.
       // Legacy bundled levels without SVGs stay playable, without false lines.
       final masked=manifest.pieces.where((p)=>p.maskPath.isNotEmpty).toList();
-      for(var start=0;start<masked.length;start+=8){
-        final batch=masked.skip(start).take(8);
+      for(var start=0;start<masked.length;start+=4){
+        if(!mounted||_exiting)return;
+        final batch=masked.skip(start).take(4);
         await Future.wait(batch.map((piece) async {
           try {
             final mask=await _content.bytes(_playLevel,piece.maskPath,
@@ -399,6 +401,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           }
         }));
       }
+      if(_isLive&&guideContours.length!=manifest.pieces.length)throw const FormatException('Live puzzle requires verified cut contours');
       _reportLoading(0.82, 'Loading completed image');
       final master=await _content.master(_playLevel);
       _reportLoading(0.90, 'Restoring your puzzle');
@@ -523,6 +526,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }catch(e){if(mounted)setState((){_loading=false;_error='$e';});}
   }
   void _startMatchTicker(){
+    _hudRemaining.value=_remaining;
     _ticker?.cancel();
     _ticker=Timer.periodic(const Duration(milliseconds:300),(_){
       if(!mounted||_finished||_paused||_waitingLiveStart)return;
@@ -534,7 +538,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       }
       if(_remaining==0){unawaited(_resolveClockExpiry());}
       else{
-        setState((){});
+        _hudRemaining.value=_remaining;
         if(_pendingSave&&!_submitting&&!_placing&&!widget.session.offline&&
             DateTime.now().difference(_lastSaveRetry)>=const Duration(seconds:3)){
           _lastSaveRetry=DateTime.now();unawaited(_retryPendingSave());
@@ -1037,7 +1041,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         : Offset(piece.anchor[0] + cell / 2, piece.anchor[1] + cell / 2);
     if ((candidate - expected).distance > manifest.threshold) {
       if(widget.session.hapticsEnabled)unawaited(HapticFeedback.selectionClick());
-      _flashBoard(Colors.redAccent);
+      if(!widget.session.reduceMotion&&!_challenge)_flashBoard(Colors.redAccent);
       return;
     }
     setState(()=>_placing=true);
@@ -1045,7 +1049,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _journal!.elapsedMs = _activeMs;
       await _journal!.add(piece);
       await _board!.place(piece);
-      _flashBoard(Colors.greenAccent);
+      if(!widget.session.reduceMotion&&!_challenge)_flashBoard(Colors.greenAccent);
       if(_hintPieceId==piece.id)_hintPieceId=null;
       if(widget.session.hapticsEnabled)unawaited(HapticFeedback.lightImpact());
       if(widget.session.gameSoundEnabled)unawaited(SystemSound.play(SystemSoundType.click));
@@ -1379,8 +1383,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       constraints:const BoxConstraints(maxWidth:340),
       child:Padding(padding:const EdgeInsets.symmetric(horizontal:24),child:Column(
         mainAxisSize:MainAxisSize.min,children:[
-          FlyingPuzzleLoader(
-            reduceMotion:s.reduceMotion),
+          if(_isLive)FlyingPuzzleLoader(reduceMotion:s.reduceMotion)
+          else Image.asset('assets/branding/logo.png',width:120,height:100,fit:BoxFit.contain),
 
           const SizedBox(height:20),
           Text(_isLive?s.tr('جاري تحميل حلبة اللعب…','Loading live arena…'):s.tr('بنجهّز البازل ليك…','Preparing your puzzle…'),
@@ -1415,6 +1419,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       ]),
     ));}
     final manifest=_manifest!;final board=_board!;
+    final remainingPieces=_remainingPieces;
     return PopScope(canPop:false,onPopInvokedWithResult:(didPop,result){
       if(!didPop && !_watchingAd)_pause();
     },child:Stack(children:[
@@ -1446,18 +1451,19 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           tooltip:s.tr('شاهد إعلانًا لإضافة 30 ثانية','Watch ad for 30 seconds'),
           onPressed:_rewardActionBusy||_watchingAd||_finished?null:_watchExtraTime,
           icon:const Icon(Icons.add_alarm_rounded,color:Color(0xFF70EC8A),size:23)),
-        PQHUDTimer(remaining: Duration(milliseconds: _remaining),
+        ValueListenableBuilder<int>(valueListenable:_hudRemaining,builder:(_,remaining,__)=>PQHUDTimer(
+          remaining:Duration(milliseconds:_paused?_remaining:remaining),
           state: _remaining == 0 ? PQTimerState.expired
             : _lifecyclePaused ? PQTimerState.background
             : _paused ? PQTimerState.paused : PQTimerState.running,
-          label: s.tr('الوقت المتبقي', 'Time remaining')),
+          label:s.tr('الوقت المتبقي','Time remaining'))),
       ])),
       Expanded(child:LayoutBuilder(builder:(ctx,constraints){
         final width = math.max(1.0, math.min(constraints.maxWidth - 8, constraints.maxHeight - 4));
         return Center(child:SizedBox(width:width,height:width,child:LayoutBuilder(builder:(boardContext,box){
           return DragTarget<String>(
             key: _boardDropKey,
-            onWillAcceptWithDetails:(details)=>!_paused&&!_terminal,
+            onWillAcceptWithDetails:(details)=>!_paused&&!_terminal&&!_placing&&!_waitingLiveStart&&!(_journal?.placed.contains(details.data)??true),
             onAcceptWithDetails:(details){
               final render = _boardDropKey.currentContext?.findRenderObject() as RenderBox?;
               if(render==null)return;
@@ -1543,15 +1549,15 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount:2,mainAxisSpacing:4,crossAxisSpacing:4,
             childAspectRatio:1.0),
-        itemCount:_remainingPieces.length,itemBuilder:(ctx,index){
-          final piece=_remainingPieces[index];
+        itemCount:remainingPieces.length,itemBuilder:(ctx,index){
+          final piece=remainingPieces[index];
           final image=_pieceImages[piece.id]!;
           final sourceSize = Size(piece.target[2], piece.target[3]);
           double imageScale() {
             final render = _boardDropKey.currentContext?.findRenderObject() as RenderBox?;
             return render == null ? 82 / sourceSize.longestSide : render.size.width / manifest.boardSize;
           }
-          return Padding(padding:const EdgeInsets.symmetric(horizontal:5),child:Draggable<String>(
+          return Padding(key:ValueKey(piece.id),padding:const EdgeInsets.symmetric(horizontal:5),child:Draggable<String>(
             data: piece.id,
             affinity: Axis.vertical,
             maxSimultaneousDrags: _paused || _terminal || _placing || _waitingLiveStart ? 0 : 1,
@@ -1584,7 +1590,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         label:widget.session.tr('إعادة محاولة حفظ القطع','Retry Piece Sync'),onPressed:_retryPendingSave)),
       if(_syncPending)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
         label:widget.session.tr('إعادة محاولة مزامنة النتيجة','Retry Result Sync'),onPressed:retryCompletion)),
-      Padding(padding:const EdgeInsets.fromLTRB(8,4,8,5),child:Row(children:[
+      if(!_challenge)Padding(padding:const EdgeInsets.fromLTRB(8,4,8,5),child:Row(children:[
         Expanded(child:_gameTool(label:s.tr('تلميح','Hint'),
           key:const ValueKey('game-tool-hint'),
           asset:'assets/design/art/rewards/hint_bulb.png',
