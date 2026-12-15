@@ -6,9 +6,10 @@ use Illuminate\Support\Str;
 final class Backups {
     public function create(): array {
         Storage::disk('local')->makeDirectory('backups');$id=now()->format('Ymd-His').'-'.Str::uuid();$temporary=Storage::disk('local')->path('backups/'.$id.'.zip.part');$zip=new \ZipArchive();if($zip->open($temporary,\ZipArchive::CREATE|\ZipArchive::OVERWRITE)!==true)throw new \RuntimeException('Backup storage unavailable');
+        $dumpFiles=[];
         try{$schema=[];foreach(Schema::getTables()as$table){$name=$table['name'];if(!preg_match('/^[A-Za-z0-9_]+$/D',$name))throw new \RuntimeException('Unsafe database identifier');
                 if(DB::getDriverName()==='mysql')$schema[$name]=((array)DB::selectOne('SHOW CREATE TABLE `'.$name.'`'))['Create Table'];else $schema[$name]=DB::table('sqlite_master')->where('type','table')->where('name',$name)->value('sql');
-                $rows=fopen('php://temp/maxmemory:2097152','w+');foreach(DB::table($name)->cursor()as$row)fwrite($rows,Json::encode((array)$row)."\n");rewind($rows);$data=stream_get_contents($rows);fclose($rows);$zip->addFromString('database/'.$name.'.jsonl',$data);
+                $dump=$temporary.'.'.$name.'.jsonl';$dumpFiles[]=$dump;$rows=fopen($dump,'xb');if(!$rows)throw new \RuntimeException('Backup dump unavailable');chmod($dump,0600);try{foreach(DB::table($name)->cursor()as$row){$line=Json::encode((array)$row)."\n";if(fwrite($rows,$line)!==strlen($line))throw new \RuntimeException('Backup dump write failed');}}finally{fclose($rows);}if(!$zip->addFile($dump,'database/'.$name.'.jsonl'))throw new \RuntimeException('Cannot archive database dump');
             }$zip->addFromString('database/schema.json',Json::encode(['driver'=>DB::getDriverName(),'tables'=>$schema]));
             // In the fixed cPanel layout the true public files are NOT under base_path('public').
             // Restore tools expect live web-root content in files/public/.
@@ -17,7 +18,7 @@ final class Backups {
                     if(!$file->isFile()||$file->isLink())continue;
                     $relative=str_replace('\\','/',substr($file->getPathname(),strlen(base_path())+1));
                     if(str_starts_with($relative,'bootstrap/cache/'))continue;
-                    $zip->addFile($file->getPathname(),'files/'.$relative);
+                    $this->addFile($zip,$file->getPathname(),'files/'.$relative);
                 }
             $roots = [['path'=>public_path(), 'archive'=>'files/public/']];
             // Preserve pre-fix files as a distinct legacy tree until recovery is verified.
@@ -30,16 +31,23 @@ final class Backups {
                     if(!$file->isFile()||$file->isLink())continue;
                     $relative=str_replace('\\','/',substr($file->getPathname(),strlen($root['path'])+1));
                     if(str_contains($relative,'../') || str_contains($relative,'\\'))continue;
-                    $zip->addFile($file->getPathname(),$root['archive'].$relative);
+                    $this->addFile($zip,$file->getPathname(),$root['archive'].$relative);
                 }
             }
             foreach(['artisan','composer.json','composer.lock']as$file)$zip->addFile(base_path($file),'files/'.$file);$zip->addFromString('backup.json',Json::encode(['version'=>config('puzzlequest.version'),'created_at'=>now()->toIso8601String(),'requires_same_app_key'=>true,'contains_env'=>false]));
-        }finally{$zip->close();}
-        $relative='backups/'.$id.'.pqb';$this->encrypt($temporary,Storage::disk('local')->path($relative));unlink($temporary);chmod(Storage::disk('local')->path($relative),0600);return ['path'=>$relative,'sha256'=>hash_file('sha256',Storage::disk('local')->path($relative)),'created_at'=>now()->toIso8601String()];
+        }catch(\Throwable $e){try{$zip->close();}finally{foreach($dumpFiles as $dump)@unlink($dump);@unlink($temporary);}throw $e;}
+        try{if(!$zip->close())throw new \RuntimeException('Backup archive close failed');}finally{foreach($dumpFiles as $dump)@unlink($dump);}
+        $relative='backups/'.$id.'.pqb';$target=Storage::disk('local')->path($relative);$partial=$target.'.part';try{$this->encrypt($temporary,$partial);chmod($partial,0600);if(!rename($partial,$target))throw new \RuntimeException('Cannot publish backup');}finally{@unlink($temporary);@unlink($partial);}return ['path'=>$relative,'sha256'=>hash_file('sha256',Storage::disk('local')->path($relative)),'created_at'=>now()->toIso8601String()];
+    }
+    private function addFile(\ZipArchive $zip,string $source,string $name): void {
+        if(!$zip->addFile($source,$name))throw new \RuntimeException('Cannot archive backup file');
+        if(preg_match('/\\.(png|jpe?g|webp|zip|gz|mp3|ogg|mp4|pdf|woff2)$/i',$name)){
+            if(!$zip->setCompressionName($name,\ZipArchive::CM_STORE))throw new \RuntimeException('Cannot set backup compression');
+        }
     }
     public function encrypt(string $input,string $output): void {
         $in=fopen($input,'rb');$out=fopen($output,'xb');if(!$in||!$out)throw new \RuntimeException('Backup stream unavailable');
-        try{[$state,$header]=sodium_crypto_secretstream_xchacha20poly1305_init_push(hash('sha256',config('app.key'),true));fwrite($out,'PQB1'.$header);while(true){$chunk=fread($in,1048576);if($chunk===false)throw new \RuntimeException('Backup read failed');$last=feof($in);$cipher=sodium_crypto_secretstream_xchacha20poly1305_push($state,$chunk,'',$last?SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL:0);fwrite($out,pack('N',strlen($cipher)).$cipher);if($last)break;}}
+        try{[$state,$header]=sodium_crypto_secretstream_xchacha20poly1305_init_push(hash('sha256',config('app.key'),true));$prefix='PQB1'.$header;if(fwrite($out,$prefix)!==strlen($prefix))throw new \RuntimeException('Backup header write failed');while(true){$chunk=fread($in,1048576);if($chunk===false)throw new \RuntimeException('Backup read failed');$last=feof($in);$cipher=sodium_crypto_secretstream_xchacha20poly1305_push($state,$chunk,'',$last?SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL:0);$frame=pack('N',strlen($cipher)).$cipher;if(fwrite($out,$frame)!==strlen($frame))throw new \RuntimeException('Backup frame write failed');if($last)break;}}
         finally{fclose($in);fclose($out);}
     }
     public function decrypt(string $input,string $output): void {

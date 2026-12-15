@@ -22,11 +22,12 @@ final class PerformanceCenterController extends Controller {
             $baseline=$settings->get('capacity_test_baseline',[]);
             $capacity=self::capacity(is_array($baseline)?$baseline:[], $liveRows,$active,self::version(),PerformancePolicy::current(),PerformancePolicy::client()['mode'],time());
         }
+        $versions=[];foreach($rows as $row)foreach($row['versions']??[] as $v=>$n){if(!isset($versions[$v])&&count($versions)>=32)$v='other';$versions[$v]=($versions[$v]??0)+$n;}arsort($versions);
         $queue=null;
         try{$queue=DB::table('jobs')->count();}catch(\Throwable $e){}
         return response()->view('admin.performance-center',[
             'rows'=>$rows,'minutes'=>$minutes,'policy'=>PerformancePolicy::current(),
-            'capacityView'=>$capacityView,'capacity'=>$capacity,
+            'capacityView'=>$capacityView,'capacity'=>$capacity,'versions'=>$versions,
             'client'=>PerformancePolicy::client(),'autoState'=>config('puzzlequest.performance_auto',[]),'queue'=>$queue,'ar'=>($d['lang']??'ar')==='ar',
             'opcache'=>function_exists('opcache_get_status')?(bool)(@opcache_get_status(false)['opcache_enabled']??false):null,
             'sampleEvery'=>PerformanceMetrics::SAMPLE_EVERY,
@@ -37,9 +38,9 @@ final class PerformanceCenterController extends Controller {
     /** Conservative tested envelope, not a promise or CPU extrapolation.
      * The baseline is explicitly operator-entered, not automatically verified. */
     public static function capacity(array $baseline,array $rows,?int $active,string $version,array $policy,string $effective,int $now): array {
-        $rpm=0.0;$samples=0;$errors=0;$throttled=0;$worstP95=null;
+        $rpm=0.0;$authSamples=0;$samples=0;$errors=0;$throttled=0;$worstP95=null;
         foreach($rows as $row){
-            $rpm+=(float)($row['rpm']??0);$samples+=(int)($row['n']??0);
+            $rpm+=(float)($row['rpm']??0);$authSamples+=(int)($row['auth_n']??0);$samples+=(int)($row['n']??0);
             $errors+=(int)($row['errors']??0);$throttled+=(int)($row['throttled']??0);
             if(($row['n']??0)>=20&&isset($row['p95'])){
                 $value=is_numeric($row['p95'])?(int)$row['p95']:30001;
@@ -59,6 +60,7 @@ final class PerformanceCenterController extends Controller {
         $status=!$baseline?'unmeasured':(!$valid?'stale':(!$passed?'failed':($samples<30?'insufficient_samples':
             (($load>=100||$throttled>0||($worstP95??0)>500||$errors/$samples>0.01)?'pressure':'within_tested_envelope'))));
         return ['baseline'=>$baseline,'status'=>$status,'active'=>$active,'rpm'=>$samples?round($rpm,1):null,
+            'auth_rpm_per_active'=>$active>0&&$authSamples>0?round($authSamples*PerformanceMetrics::SAMPLE_EVERY/5/$active,1):null,
             'samples'=>$samples,'errors_pct'=>$samples?round(100*$errors/$samples,2):null,'throttled'=>$throttled,
             'worst_p95'=>$worstP95,'safe_players'=>$safe,'safe_rpm'=>$budget,'load_pct'=>$load,
             'headroom_players'=>$safe!==null&&$active!==null?max(0,$safe-$active):null];

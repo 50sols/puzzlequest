@@ -10,7 +10,7 @@ final class PerformanceMetrics {
     public const BUCKETS=[10,25,50,100,250,500,1000,2500,5000,10000,30000];
     private function directory(): string {return storage_path('app/private/pq-performance');}
     private function slot(int $minute): string {return $this->directory().'/'.($minute%self::MINUTES).'.json';}
-    public function record(string $route,int $status,float $ms,?array $sql=null,bool $sampled=false): void {
+    public function record(string $route,int $status,float $ms,?array $sql=null,bool $sampled=false,bool $authenticated=false,?string $version=null,?bool $cacheHit=null): void {
         if(!preg_match('~^api/v1/[A-Za-z0-9_/{}/.-]{1,120}$~D',$route))return;
         if(!$sampled&&random_int(1,self::SAMPLE_EVERY)!==1)return;
         $dir=$this->directory();
@@ -32,6 +32,12 @@ final class PerformanceMetrics {
                 $row['sql_ms']=($row['sql_ms']??0)+max(0,(float)($sql['ms']??0));
                 $row['sql_slow']=($row['sql_slow']??0)+max(0,(int)($sql['slow']??0));
             }
+            $row['auth_n']=($row['auth_n']??0)+(int)$authenticated;
+            if($cacheHit!==null){$row['cache_n']=($row['cache_n']??0)+1;$row['cache_hits']=($row['cache_hits']??0)+(int)$cacheHit;}
+            $version=is_string($version)&&preg_match('/^[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}\\+[0-9]{1,10}$/D',$version)?$version:'unknown';
+            $row['versions']=$row['versions']??[];
+            if(!isset($row['versions'][$version])&&count($row['versions'])>=8)$version='other';
+            $row['versions'][$version]=($row['versions'][$version]??0)+1;
             $i=0;while($i<count(self::BUCKETS)&&$ms>self::BUCKETS[$i])$i++;
             $row['hist'][$i]++;$data['routes'][$route]=$row;
             $encoded=json_encode($data,JSON_THROW_ON_ERROR);
@@ -51,6 +57,8 @@ final class PerformanceMetrics {
                     $r=$rows[$name]??['n'=>0,'errors'=>0,'throttled'=>0,'hist'=>array_fill(0,count(self::BUCKETS)+1,0)];
                     foreach(['n','errors','throttled'] as $k)$r[$k]+=$row[$k];
                     foreach(['sql_n','sql_count','sql_ms','sql_slow'] as $k)$r[$k]=($r[$k]??0)+($row[$k]??0);
+                    foreach(['auth_n','cache_n','cache_hits'] as $k)$r[$k]=($r[$k]??0)+($row[$k]??0);
+                    foreach($row['versions']??[] as $v=>$n){if(!isset($r['versions'][$v])&&count($r['versions']??[])>=16)$v='other';$r['versions'][$v]=($r['versions'][$v]??0)+$n;}
                     foreach($row['hist'] as $i=>$n)$r['hist'][$i]+=$n;
                     $rows[$name]=$r;
                 }

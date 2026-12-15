@@ -50,6 +50,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     try{
       final platform=Theme.of(context).platform==TargetPlatform.iOS?'ios':'android';
       final info=await PackageInfo.fromPlatform();
+      widget.session.api.clientVersion='${info.version}+${info.buildNumber}';
       final build=int.tryParse(info.buildNumber);
       if(build==null)throw const FormatException('Invalid installed version code');
       final prefs=await SharedPreferences.getInstance();

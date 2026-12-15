@@ -19,7 +19,7 @@ final class SecurityHeaders {
         $r->headers->set('X-Request-ID',$requestId);
         $elapsed=(hrtime(true)-$started)/1000000;
         if($sampled){
-            try{app(\App\Services\PerformanceMetrics::class)->record($request->route()?->uri()??'', $r->getStatusCode(),$elapsed,is_array($sql)?$sql:null,true);}
+            try{app(\App\Services\PerformanceMetrics::class)->record($request->route()?->uri()??'', $r->getStatusCode(),$elapsed,is_array($sql)?$sql:null,true,$request->attributes->has('player'),$request->header('X-PQ-App-Version'),$request->attributes->get('pq_cache_hit'));}
             catch(\Throwable $e){/* Optional telemetry must never fail a request. */}
         }
         if($request->is('api/*')&&(($sampled&&$elapsed>=500)||$r->getStatusCode()>=500)){

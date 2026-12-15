@@ -24,6 +24,7 @@ class ApiClient {
         endpoint = endpoint ?? Uri.parse('https://puzzlequest.50sols.com/api/v1/');
   final http.Client _http;
   final Uri endpoint;
+  String? clientVersion;
   String? _token;
   String? get token => _token;
   set token(String? value) {
@@ -145,6 +146,7 @@ class ApiClient {
     final headers = <String, String>{
       'Accept': 'application/json',
       'X-PQ-Read-Coordinator': '1',
+      if(clientVersion!=null) 'X-PQ-App-Version':clientVersion!,
       if(background && method=='GET') 'X-PQ-Background-Read':'1',
       'Content-Type': 'application/json',
       if (token != null) 'Authorization': 'Bearer $token',
