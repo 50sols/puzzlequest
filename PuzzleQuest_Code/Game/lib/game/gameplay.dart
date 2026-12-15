@@ -1520,7 +1520,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             onWillAcceptWithDetails:(details)=>!_paused&&!_terminal&&!_placing&&!_waitingLiveStart&&!(_journal?.placed.contains(details.data)??true),
             onAcceptWithDetails:(details){
               final render = _boardDropKey.currentContext?.findRenderObject() as RenderBox?;
-              if(render==null)return;
+              if(render==null||!render.hasSize||render.size.width<=0)return;
               final local=render.globalToLocal(details.offset);
               final matches=manifest.pieces.where((p)=>p.id==details.data);
               if(matches.isNotEmpty)_acceptPiece(matches.first, local, render.size.width, isDrag: true);
@@ -1603,13 +1603,18 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount:2,mainAxisSpacing:4,crossAxisSpacing:4,
             childAspectRatio:1.0),
+        findChildIndexCallback:(key){
+          if(key is! ValueKey<String>)return null;
+          final index=remainingPieces.indexWhere((piece)=>piece.id==key.value);
+          return index<0?null:index;
+        },
         itemCount:remainingPieces.length,itemBuilder:(ctx,index){
           final piece=remainingPieces[index];
           final image=_pieceImages[piece.id]!;
           final sourceSize = Size(piece.target[2], piece.target[3]);
           double imageScale() {
             final render = _boardDropKey.currentContext?.findRenderObject() as RenderBox?;
-            return render == null ? 82 / sourceSize.longestSide : render.size.width / manifest.boardSize;
+            return render == null||!render.hasSize ? 82 / math.max(1.0,sourceSize.longestSide) : render.size.width / manifest.boardSize;
           }
           return Padding(key:ValueKey(piece.id),padding:const EdgeInsets.symmetric(horizontal:5),child:Draggable<String>(
             data: piece.id,
@@ -1618,8 +1623,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             onDragStarted:(){if(mounted)setState(()=>_draggingPiece=piece.id);developer.Timeline.instantSync('pq.drag.start');},
             onDragEnd:(_){if(mounted&&_draggingPiece==piece.id)setState(()=>_draggingPiece=null);developer.Timeline.instantSync('pq.drag.end');},
             dragAnchorStrategy: (draggable, context, globalPosition) {
-              final tray = context.findRenderObject()! as RenderBox;
+              final tray = context.findRenderObject();
+              if(tray is! RenderBox||!tray.hasSize||tray.size.isEmpty||sourceSize.isEmpty)return Offset.zero;
               final fitted = applyBoxFit(BoxFit.contain, sourceSize, tray.size).destination;
+              if(fitted.isEmpty)return Offset.zero;
               final origin = Alignment.center.inscribe(fitted, Offset.zero & tray.size).topLeft;
               final grab = tray.globalToLocal(globalPosition) - origin;
               final scale = imageScale();

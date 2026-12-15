@@ -449,9 +449,10 @@ final class FriendsArena {
         $payload=Json::read($revision?->payload?:'{}');
         $totalPieces=(int)($payload['piece_count']??0);
         $players=[];
+        $attemptIds=$runs->pluck('attempt_id')->filter()->values();
+        $attempts=$attemptIds->isEmpty()?collect():DB::table('attempts')->whereIn('id',$attemptIds)->get(['id','placed'])->keyBy('id');
         foreach($runs as $run){
-            $attempt=$run->attempt_id?DB::table('attempts')->where('id',$run->attempt_id)
-                ->first(['placed']):null;
+            $attempt=$run->attempt_id?$attempts->get($run->attempt_id):null;
             $general=$row->mode==='general'&&$row->state==='accepted'?$this->generalScore($row,(int)$run->user_id):null;
             $players[]=[
             'player'=>$this->summary((int)$run->user_id),

@@ -140,3 +140,7 @@ Corrected intermediate source assembly for the catalog validator (literal regex 
 ## Terminal challenge integrity batch
 
 A07/A10/B06: close unfinished linked attempts and runs under the challenge lock on terminal transitions, preserve completed results, freeze clocks, revoke voice consent and remove obsolete signals. Bounded scheduler repairs historical terminal rows; no wallet or journal deletion. Skip-ad completion explicitly refuses challenge attempts. Local voice failure releases microphone before compensating network leave; stale mute failures cannot affect newer tracks. Added assertions for expiry/forfeit cleanup. MySQL concurrency and device audio acceptance still pending; no new payload path.
+
+## Hot-path projections and tray stability
+
+AP08/C04/C10/D10/E02: weekly ranking selects only public identity/ranking columns, no attempt snapshots or private user fields; attempt view batches granted reward counts into one SQL group query, preserving time/bonus rules; challenge detail batches participant placed-state lookup. Stable GridView child-index mapping after piece removal and defensive render/size checks for drag anchors. Incomplete pack shows bilingual repair label and explains existing server permit requirements; no local entitlement bypass. Physical drag precision, memory profiling and repair acceptance remain open. No new deployable path.

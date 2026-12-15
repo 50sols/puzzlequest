@@ -164,17 +164,17 @@ final class Game {
         $a=$this->owned($uid,$id);$v=Json::read($a->snapshot);$elapsed=$this->elapsed($a);
         $coins=0;$bonusClaimed=false;
         $arenaRun=DB::table('friend_challenge_runs')->where('attempt_id',$id)->first();
-        $extensionAds=DB::table('reward_requests')->where('attempt_id',$id)
-            ->where('type','extra_time')->where('state','granted')->count();
-        $skipAds=DB::table('reward_requests')->where('attempt_id',$id)
-            ->where('type','skip_level')->where('state','granted')->count();
-        $shuffleAds=DB::table('reward_requests')->where('attempt_id',$id)
-            ->where('type','shuffle')->where('state','granted')->count();
-        $limitMs=$this->effectiveLimitMs($a,$v);
+        $granted=DB::table('reward_requests')->where('attempt_id',$id)
+            ->where('state','granted')->whereIn('type',['extra_time','skip_level','shuffle','bonus_coins'])
+            ->selectRaw('type, COUNT(*) as total')->groupBy('type')->pluck('total','type');
+        $extensionAds=(int)($granted['extra_time']??0);
+        $skipAds=(int)($granted['skip_level']??0);
+        $shuffleAds=(int)($granted['shuffle']??0);
+        $limitMs=self::standardTimeLimit((int)$v['piece_count'])*1000+30000*$extensionAds;
         if($a->state==='completed'){
             $first=DB::table('ledger')->where('user_id',$uid)->where('reference','first:'.$a->level_id)->first();
             $coins=$first&&(Json::read($first->metadata)['attempt_id']??null)===$id?500:0;
-            $bonusClaimed=DB::table('reward_requests')->where('attempt_id',$id)->where('type','bonus_coins')->where('state','granted')->exists();
+            $bonusClaimed=(int)($granted['bonus_coins']??0)>0;
         }
         return ['id'=>$a->id,'level_id'=>$a->level_id,'revision_id'=>$a->revision_id,'state'=>($a->state==='playing'&&$elapsed>=$limitMs)?'timed_out':$a->state,'offline'=>(bool)$a->offline,'placed_piece_ids'=>Json::read($a->placed),'elapsed_ms'=>$elapsed,'remaining_ms'=>max(0,$limitMs-$elapsed),'time_limit_ms'=>$limitMs,'extra_time_ads'=>$extensionAds,'skip_ads_verified'=>$skipAds,'skip_ads_required'=>self::skipAdTarget((int)$v['piece_count']),'shuffle_ads_verified'=>$shuffleAds,'shuffle_free_available'=>(int)$a->shuffles_used===0,'shuffle_ads_available'=>(int)$a->shuffles_used===0?0:max(0,$shuffleAds-(int)$a->shuffles_used+1),'hints_used'=>$a->hints_used,'shuffles_used'=>$a->shuffles_used,'full_image_uses'=>$a->full_images_used,'rating'=>$a->rating,'score'=>$a->score,'coins_awarded'=>$coins,'bonus_coins_claimed'=>$bonusClaimed,'rank_verified'=>(bool)$a->rank_verified,'ticket_expires_at'=>$a->ticket_expires_at,'wallet'=>$this->wallet->balance($uid),
             'challenge_id'=>$arenaRun?->challenge_id,'challenge_mode'=>$arenaRun
@@ -298,9 +298,9 @@ final class Game {
         foreach(['first_steps'=>$n>0,'green_valley_explorer'=>$all,'perfect_solver'=>$threes>0,'star_collector'=>$stars>=10,'puzzle_master'=>$threes>=3]as$id=>$eligible)if($eligible)DB::table('claims')->insertOrIgnore(['user_id'=>$uid,'type'=>'achievement','reference'=>$id,'created_at'=>now()]);
     }
     public function leaderboard(int $uid): array {
-        $start=now()->startOfWeek(\Carbon\CarbonInterface::MONDAY);$users=DB::table('users')->where('is_guest',false)->whereNotNull('email_verified_at')->where('visibility','public')->where('status','active')->get()->keyBy('id');$groups=DB::table('attempts')->where('state','completed')->where('rank_verified',true)->where('completed_at','>=',$start)->whereIn('user_id',$users->keys())
+        $start=now()->startOfWeek(\Carbon\CarbonInterface::MONDAY);$users=DB::table('users')->where('is_guest',false)->whereNotNull('email_verified_at')->where('visibility','public')->where('status','active')->get(['id','name','avatar'])->keyBy('id');$groups=DB::table('attempts')->where('state','completed')->where('rank_verified',true)->where('completed_at','>=',$start)->whereIn('user_id',$users->keys())
             ->whereNotIn('id',DB::table('friend_challenge_runs')->whereNotNull('attempt_id')->select('attempt_id'))
-            ->get()->groupBy('user_id');$rows=[];
+            ->get(['user_id','level_id','score','rating','elapsed_ms','completed_at'])->groupBy('user_id');$rows=[];
         foreach($groups as$playerId=>$attempts){$best=$attempts->groupBy('level_id')->map(fn($a)=>$a->sort(function($a,$b){return ($b->score<=>$a->score)?:($b->rating<=>$a->rating)?:($a->elapsed_ms<=>$b->elapsed_ms)?:strcmp($a->completed_at,$b->completed_at);})->first());$u=$users[$playerId];$rows[]=['player_id'=>$playerId,'name'=>$u->name,'avatar'=>$u->avatar,'score'=>$best->sum('score'),'stars'=>$best->sum('rating'),'elapsed_ms'=>$best->sum('elapsed_ms'),'reached_at'=>$best->max('completed_at')];}
         usort($rows,fn($a,$b)=>($b['score']<=>$a['score'])?:($b['stars']<=>$a['stars'])?:($a['elapsed_ms']<=>$b['elapsed_ms'])?:strcmp($a['reached_at'],$b['reached_at'])?:($a['player_id']<=>$b['player_id']));foreach($rows as$i=>&$row)$row['rank']=$i+1;unset($row);
         return ['period'=>'weekly_global','starts_at'=>$start->toIso8601String(),'ends_at'=>$start->copy()->addWeek()->toIso8601String(),'rows'=>array_slice($rows,0,100),'me'=>collect($rows)->firstWhere('player_id',$uid)];

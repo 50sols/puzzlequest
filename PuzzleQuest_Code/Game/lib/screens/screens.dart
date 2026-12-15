@@ -832,6 +832,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         ?s.tr('جارٍ تجهيز الإعلان','Preparing ad')
         :state.running?s.tr('جارٍ التحميل','Downloading')
         :complete?s.tr('جاهز أوفلاين','Available offline')
+        :state.error=='pack_incomplete'?s.tr('إصلاح ملفات العالم','Repair world files')
         :s.tr('العبها أوفلاين','Play offline');
       return HomeOfflineButton(
         tapKey:ValueKey('download-world-$id'),
@@ -846,7 +847,14 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         downloadPercent:state.percent,
         onPressed:interactive?(){
           if(s.authenticated&&!s.offline){
-            unawaited(_watchWorldDownload(id));
+            if(state.error=='pack_incomplete'){
+              unawaited(()async{
+                await showPuzzleMessage(context,s.tr(
+                  'بعض ملفات العالم المحفوظة ناقصة أو تالفة. سيتم استخدام الملفات السليمة الموجودة، وتطبق شروط التحميل الحالية من السيرفر.',
+                  'Some saved world files are missing or damaged. Valid files are reused; current server download requirements still apply.'));
+                if(mounted)await _watchWorldDownload(id);
+              }());
+            }else{unawaited(_watchWorldDownload(id));}
           }else{
             unawaited(showPuzzleMessage(context,s.tr(
               'سجّل الدخول واتصل بالإنترنت لمشاهدة إعلانات المكافأة وفتح اللعب أوفلاين.',
