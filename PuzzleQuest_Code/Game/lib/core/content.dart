@@ -21,7 +21,7 @@ class ContentStore {
     if (entry.isEmpty) {
       if (bundledPath == null) throw const FormatException('Missing content asset');
       final data = await rootBundle.load(bundledPath);
-      return data.buffer.asUint8List();
+      return data.buffer.asUint8List(data.offsetInBytes,data.lengthInBytes);
     }
     final rawUrl = '${entry['url'] ?? ''}';
     final digest = '${entry['sha256'] ?? ''}'.toLowerCase();
@@ -44,9 +44,16 @@ class ContentStore {
         !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(level.revision)) {
       throw const FormatException('Untrusted content identity');
     }
-    final dir=Directory('${root.path}/puzzlequest_content/${level.id}/${level.revision}');
+    final dir=Directory('${root.path}/puzzlequest_content_blobs');
     await dir.create(recursive:true);
     final file=File('${dir.path}/$digest');
+    final legacy=File('${root.path}/puzzlequest_content/${level.id}/${level.revision}/$digest');
+    // Preserve previously installed offline packs: migrate lazily without a
+    // network request. Only exact authorized digest bytes are reused.
+    if(!await file.exists()&&await legacy.exists()){
+      final old=await legacy.readAsBytes();
+      if(sha256.convert(old).toString()==digest)return old;
+    }
     if(cacheOnly){
       if(await file.exists()){
         final bytes=await file.readAsBytes();
