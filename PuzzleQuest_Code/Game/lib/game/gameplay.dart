@@ -27,7 +27,8 @@ import '../core/reward_error_messages.dart';
 
 class PuzzleGameplay extends StatefulWidget {
   const PuzzleGameplay({super.key, required this.level, required this.session,
-    required this.onCompleted, required this.onExit, this.onLocalCompleted, this.offlineTicket=false, this.practice=false, this.challengeId,this.challengeMode});
+    required this.onCompleted, required this.onExit, this.onLocalCompleted, this.offlineTicket=false, this.practice=false, this.challengeId,this.challengeMode,this.setupRemainingMs});
+  final int? setupRemainingMs;
   final bool offlineTicket;
   final String? challengeId;
   final String? challengeMode;
@@ -85,6 +86,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       'pq.active_attempt.${widget.level.id}';
   Timer? _ticker;
   Timer? _liveTimer;
+  Timer? _lobbyDeadlineTimer;
   Map<String,dynamic> _liveStatus={};
   bool _liveRefreshing=false,_liveEnding=false,_liveForfeited=false;
   bool _liveMode=false,_waitingLiveStart=false,_gameForeground=true;
@@ -190,6 +192,16 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     widget.session.addListener(_onRecoveredSession);
     WidgetsBinding.instance.addObserver(this);
+    if(_isLive){
+      final budget=(widget.setupRemainingMs??60000).clamp(0,60000).toInt();
+      _lobbyDeadlineTimer=Timer(Duration(milliseconds:budget),(){
+        if(!mounted||_exiting||_finished||(!_loading&&!_waitingLiveStart))return;
+        _exiting=true;
+        unawaited(_forfeitIfLive());
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(widget.session.tr('انتهت مهلة تجهيز التحدي','Challenge setup timed out'))));
+        widget.onExit();
+      });
+    }
     _initialize();
     if(_challenge){
       _liveTimer=Timer.periodic(const Duration(seconds:3),(_){
@@ -211,7 +223,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     widget.session.leaveGameplay(owner:this);
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     WidgetsBinding.instance.removeObserver(this);
-    _ticker?.cancel();_liveTimer?.cancel();_boardFlashTimer?.cancel();
+    _ticker?.cancel();_liveTimer?.cancel();_boardFlashTimer?.cancel();_lobbyDeadlineTimer?.cancel();
     _stopwatch.stop();_content.dispose();_trayScroll.dispose();
     super.dispose();
   }
@@ -448,7 +460,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _reportLoading(0.97, 'Preparing game board');
       final game=PuzzleBoardGame(manifest,images,restoredPieces:
         manifest.pieces.where((p)=>journal.placed.contains(p.id)).toList());
-      if(!mounted)return;
+      if(!mounted||_exiting)return;
       setState((){
         _manifest=manifest;_pieceImages=images;_guideContours=guideContours;_master=master;
         _attemptId=id;_journal=journal;_board=game;
@@ -548,6 +560,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
               await Future<void>.delayed(const Duration(milliseconds:250));
             }
             if(!mounted||_exiting)return;
+            _lobbyDeadlineTimer?.cancel();
             _stopwatch.reset();
             _elapsed=math.max(0,_syncClock.elapsedMilliseconds-target);
             setState((){
