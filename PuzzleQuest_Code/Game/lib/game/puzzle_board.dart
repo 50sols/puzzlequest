@@ -10,7 +10,10 @@ import '../core/models.dart';
 /// pieces; input and board-coordinate conversion are owned by Flutter's board
 /// DragTarget. No rotation is performed: snap anchors remain in 960px space.
 class PuzzleBoardGame extends FlameGame {
-  PuzzleBoardGame(this.manifest, this.pieceImages, {this.restoredPieces = const []});
+  PuzzleBoardGame(this.manifest, this.pieceImages, {this.restoredPieces = const [],this.predecode=false});
+  final bool predecode;
+  final Map<String,ui.Image> _textures={};
+  final Map<String,Future<ui.Image>> _decoding={};
   final Completer<void> _readyForChallenge=Completer<void>();
   Future<void> get readyForChallenge=>_readyForChallenge.future;
   final List<PuzzlePieceSpec> restoredPieces;
@@ -24,10 +27,17 @@ class PuzzleBoardGame extends FlameGame {
   @override
   Future<void> onLoad() async {
     await super.onLoad();
-    for (final piece in restoredPieces) {
-      await place(piece);
+    try {
+      if(predecode){
+        for(var offset=0;offset<manifest.pieces.length;offset+=4){
+          await Future.wait(manifest.pieces.skip(offset).take(4).map(_texture));
+        }
+      }
+      for(final piece in restoredPieces){await place(piece);}
+      if(!_readyForChallenge.isCompleted)_readyForChallenge.complete();
+    }catch(error,stack){
+      if(predecode&&!_readyForChallenge.isCompleted){_readyForChallenge.completeError(error,stack);}else{rethrow;}
     }
-    if(!_readyForChallenge.isCompleted)_readyForChallenge.complete();
   }
 
   @override
@@ -41,8 +51,13 @@ class PuzzleBoardGame extends FlameGame {
     }
   }
 
-  Future<void> place(PuzzlePieceSpec piece) async {
-    if (_components.containsKey(piece.id)) return;
+  Future<ui.Image> _texture(PuzzlePieceSpec piece) async {
+    final cached=_textures[piece.id];if(cached!=null)return cached;
+    final pending=_decoding[piece.id];if(pending!=null)return pending;
+    final future=_decode(piece);_decoding[piece.id]=future;
+    try{return await future;}finally{_decoding.remove(piece.id);}
+  }
+  Future<ui.Image> _decode(PuzzlePieceSpec piece) async {
     final bytes = pieceImages[piece.id];
     if (bytes == null) throw StateError('Missing piece image ${piece.id}');
     // dart:ui.decodeImageFromList takes a callback and returns void in Flutter
@@ -54,6 +69,12 @@ class PuzzleBoardGame extends FlameGame {
     } finally {
       codec.dispose();
     }
+    _textures[piece.id]=image;return image;
+  }
+  Future<void> place(PuzzlePieceSpec piece) async {
+    if(_components.containsKey(piece.id))return;
+    final image=await _texture(piece);
+    if(_components.containsKey(piece.id))return;
     final scale = size.x > 0 ? size.x / manifest.boardSize : 1.0;
     final sprite = SpriteComponent(sprite:Sprite(image),
       position:Vector2(piece.target[0]*scale,piece.target[1]*scale),
