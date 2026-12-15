@@ -187,15 +187,15 @@ final class Game {
         DB::table('attempts')->where('id',$id)->update(['state'=>$state,'elapsed_ms'=>$elapsed,'active_since'=>$active,'updated_at'=>now()]);return $this->view($uid,$id);
     }
     public function eventBatch(int $uid,string $id,array $events): array {
-        $a=$this->owned($uid,$id);if($a->offline||$a->state!=='playing')Json::fail('attempt_not_playing',409);
-        $challengeId=DB::table('friend_challenge_runs')->where('attempt_id',$id)->value('challenge_id');
+        $challengeId=DB::table('friend_challenge_runs')->where('attempt_id',$id)->where('user_id',$uid)->value('challenge_id');
         if($challengeId){
-            $challenge=DB::table('friend_challenges')->where('id',$challengeId)->first();
+            $challenge=DB::table('friend_challenges')->where('id',$challengeId)->lockForUpdate()->first();
             if(!$challenge||$challenge->state!=='accepted'||now()->gte($challenge->expires_at))Json::fail('challenge_already_finished',409);
             if($challenge->mode==='live'&&(!$challenge->start_confirmed ||
                 FriendsArena::nowMs()<(int)$challenge->start_at_ms))
                 Json::fail('challenge_waiting_for_both_players',409);
         }
+        $a=$this->owned($uid,$id);if($a->offline||$a->state!=='playing')Json::fail('attempt_not_playing',409);
         $snapshot=Json::read($a->snapshot);$elapsed=$this->elapsed($a);
         if($elapsed>=$this->effectiveLimitMs($a,$snapshot)){
             // Freeze the attempt at its limit so the player can purchase extra

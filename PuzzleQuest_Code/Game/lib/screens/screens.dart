@@ -212,12 +212,14 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   int get id=>widget.id;
   int _seenRecoveryEpoch=0;
   int _seenCatalogEpoch=0;
+  String? _seenBearer;
   @override void didUpdateWidget(covariant ScreenPage oldWidget){
     super.didUpdateWidget(oldWidget);
     if(!identical(oldWidget.session,widget.session)){
       oldWidget.session.removeListener(_onRecoveredSession);
       _seenRecoveryEpoch=widget.session.recoveryEpoch;
       _seenCatalogEpoch=widget.session.catalogEpoch;
+      _seenBearer=widget.session.api.token;
       widget.session.addListener(_onRecoveredSession);
       _queries.clear();
       _visibleRefreshAt=null;
@@ -229,9 +231,18 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
   void _onRecoveredSession(){
     if(!mounted)return;
+    final bearerChanged=_seenBearer!=widget.session.api.token;
+    if(bearerChanged){
+      _seenBearer=widget.session.api.token;
+      _visibleRefreshAt=null;
+      _recentPublicAttempt=null;
+      _recentPublicVerified=null;
+      _recentPublicEvent={};
+      _offlineTasks.clear();
+    }
     final recovered=widget.session.recoveryEpoch!=_seenRecoveryEpoch;
     final catalogUpdated=widget.session.catalogEpoch!=_seenCatalogEpoch;
-    if(!recovered&&!catalogUpdated)return;
+    if(!recovered&&!catalogUpdated&&!bearerChanged)return;
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     _seenCatalogEpoch=widget.session.catalogEpoch;
     if(catalogUpdated){
@@ -248,7 +259,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     // Already visible worlds and village imagery react to newly published
     // server revisions. Only recovery invalidates personal-data queries.
     setState((){
-      if(recovered)_queries.clear();
+      if(recovered||bearerChanged)_queries.clear();
     });
   }
   Future<void> _navigate(int target,[Map<String,dynamic> extra=const {}]) async {
@@ -2808,6 +2819,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     }
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     _seenCatalogEpoch=widget.session.catalogEpoch;
+    _seenBearer=widget.session.api.token;
     widget.session.addListener(_onRecoveredSession);
     final available=_homeWorldIds();
     final initial=math.max(0,available.indexOf(widget.session.selectedWorldId));

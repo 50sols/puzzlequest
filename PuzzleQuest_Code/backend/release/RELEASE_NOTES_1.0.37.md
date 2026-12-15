@@ -9,6 +9,9 @@ Supported installed version: **1.0.36 only**. The existing admin ZIP updater ver
 - Client fixes to caching, placement queue, audio routing, activity ticker and offline recovery.
 - Reduce existing-client mission query overhead with aggregate progress and batched claim lookup; short shared candidate cache for public activity with live privacy checks and no cached personal response.
 
+- System Settings → Performance Center: sampled route timings, estimated traffic, queue backlog, runtime OPcache, manual Normal/High/Critical modes and staged optional-read limits (observe by default). No CPU, SQL or cache-hit claim without measurement.
+- Reduce per-request settings reads and optional activity writes; do not change live match heartbeat or economic write budgets.
+
 The migration is forward-only and changes challenge level/revision columns to nullable for general challenges. Back up the database and files before installing, retain APP_KEY and original trusted release key. Do not attempt automatic down migration. If the updater reports recovery_required, keep maintenance active and restore from a verified backup using the documented recovery procedure.
 
 Production provider tests: Firebase opt-in delivery, TURN relay and actual Android audio/synchronization across two devices must be verified by the operator. No measured frame rate or network improvement is claimed without device evidence. Do not enable forced mobile update until the new build is actually available to users in Google Play and the dashboard is verified.

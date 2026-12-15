@@ -32,6 +32,7 @@ class ApiClient {
     _sessionGeneration++;
     _reads.clear();
     _readBackoff.clear();
+    _transportCooldown.clear();
     _readFailures.clear();
     _activity = null;
     _activityAt = null;
@@ -49,6 +50,7 @@ class ApiClient {
 
   final Map<String,Future<Map<String,dynamic>>> _reads={};
   final Map<String,DateTime> _readBackoff={};
+  final Set<String> _transportCooldown={};
   final Map<String,int> _readFailures={};
   static const _optionalReads = {
     'missions','activity/recent','collections','village','shop','catalog','me','status',
@@ -60,12 +62,14 @@ class ApiClient {
     final existing = _reads[key];
     if(existing != null) return existing;
     final until = _readBackoff[key];
-    if(until != null && DateTime.now().isBefore(until)){
+    if(until != null && DateTime.now().isBefore(until) &&
+        (background||!_transportCooldown.contains(key))){
       return Future.error(ApiException(429,'Read throttled; retry shortly',{
         'retry_after': until.difference(DateTime.now()).inSeconds + 1,
       }));
     }
     _readBackoff.remove(key);
+    _transportCooldown.remove(key);
     // Public activity is presentation-only; never cache live, reward,
     // authorization, update policy or other server-authoritative responses.
     if(path == 'activity/recent' && _activity != null && _activityAt != null &&
@@ -88,7 +92,9 @@ class ApiClient {
           (error.status == 429 || (_optionalReads.contains(path) &&
            (const {502,503,504}.contains(error.status)||(background&&error.status==0))))){
         if(_readBackoff.length >= 256){
-          _readBackoff.remove(_readBackoff.keys.first);
+          final oldest=_readBackoff.keys.first;
+          _readBackoff.remove(oldest);
+          _transportCooldown.remove(oldest);
         }
         if(_readFailures.length >= 256 && !_readFailures.containsKey(key)){
           _readFailures.remove(_readFailures.keys.first);
@@ -103,6 +109,7 @@ class ApiClient {
         }
         final seconds = max(fallback + _random.nextInt(4), retryAfter ?? 0);
         _readBackoff[key] = DateTime.now().add(Duration(seconds:seconds.clamp(1,86400).toInt()));
+        if(error.status==0){_transportCooldown.add(key);}else{_transportCooldown.remove(key);}
       }
       throw error;
     }).whenComplete((){

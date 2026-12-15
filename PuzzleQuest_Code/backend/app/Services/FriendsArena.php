@@ -199,16 +199,21 @@ final class FriendsArena {
     }
     public function liveHeartbeat(object $u,string $id): array {
         $uid=$this->requirePlayer($u);
-        $row=$this->challenge($uid,$id);
-        if($row->state!=='accepted'||$row->mode!=='live')
-            Json::fail('challenge_not_active',409);
-        $run=DB::table('friend_challenge_runs')
-            ->where('challenge_id',$id)->where('user_id',$uid)->first();
-        if(!$run||!$run->attempt_id||$run->state!=='playing')
-            Json::fail('challenge_not_started',409);
-        DB::table('friend_challenge_runs')->where('id',$run->id)
-            ->update(['last_seen_at'=>now(),'updated_at'=>now()]);
-        return $this->detail($u,$id)+['alive'=>true];
+        // Serialize heartbeat with expiry/forfeit/finish.
+        $alive=DB::transaction(function()use($uid,$id){
+            $row=$this->challenge($uid,$id,true);
+            if($row->state!=='accepted'||$row->mode!=='live')return false;
+            $run=DB::table('friend_challenge_runs')->where('challenge_id',$id)
+                ->where('user_id',$uid)->lockForUpdate()->first();
+            if(!$run||!$run->attempt_id||$run->state!=='playing')return false;
+            DB::table('friend_challenge_runs')->where('id',$run->id)
+                ->update(['last_seen_at'=>now(),'updated_at'=>now()]);
+            return true;
+        },3);
+        $snapshot=$this->detail($u,$id);
+        if(!$alive&&$snapshot['state']==='accepted')Json::fail('challenge_not_started',409);
+        if($snapshot['mode']!=='live')Json::fail('challenge_not_active',409);
+        return $snapshot+['alive'=>$alive&&$snapshot['state']==='accepted'];
     }
     public function forfeit(object $u,string $id): array {
         $uid=$this->requirePlayer($u);
@@ -252,6 +257,8 @@ final class FriendsArena {
         $id=(string)Str::uuid();
         DB::transaction(function()use($id,$uid,$other,$level,$rev,$mode){
             DB::table('users')->whereIn('id',[$uid,$other])->orderBy('id')->lockForUpdate()->get();
+            if(!$this->friendship($uid,$other))Json::fail('friendship_required',403);
+            if(DB::table('friend_challenges')->where('creator_id',$uid)->whereIn('state',['pending','accepted'])->where('expires_at','>',now())->count()>=15)Json::fail('too_many_open_challenges',429);
             if(DB::table('friend_challenges')->where(fn($q)=>$q->where(fn($p)=>$p->where('creator_id',$uid)->where('opponent_id',$other))->orWhere(fn($p)=>$p->where('creator_id',$other)->where('opponent_id',$uid)))->whereIn('state',['pending','accepted'])->where('expires_at','>',now())->exists())Json::fail('challenge_already_open',409);
             DB::table('friend_challenges')->insert([
                 'id'=>$id,'creator_id'=>$uid,'opponent_id'=>$other,
@@ -356,7 +363,8 @@ final class FriendsArena {
             $completed=$row->state==='accepted'
                 ?DB::table('friend_challenge_runs')->where('challenge_id',$id)
                     ->where('state','completed')->get() : collect();
-            $winner=$completed->count()===1?(int)$completed->first()->user_id:null;
+            $prestart=$row->mode==='live'&&!$row->start_confirmed;
+            $winner=!$prestart&&$completed->count()===1?(int)$completed->first()->user_id:null;
             $state=$winner!==null?'completed':'expired';
             DB::table('friend_challenges')->where('id',$id)
                 ->whereIn('state',['pending','accepted'])

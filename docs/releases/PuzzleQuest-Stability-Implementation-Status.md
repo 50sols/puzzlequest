@@ -100,3 +100,7 @@ AP05/AP09/AP13/AP14: owner-only Performance Center under System Settings; sample
 ## Automatic CI regression corrections
 
 Run 49488449538 reported 148 Flutter tests passed / 9 failed; Laravel failed its hard-coded 13-file manifest gate after expanding the payload. Source corrections: transport outage backoff only for background callers (429 and server Retry-After retained); await independent connectivity probe before reporting stale data; authenticated success restores online state; dispose/account guards. Updated two obsolete expectations to assert cross-stage digest reuse (2 identical assets, not 4 transfers) and branded linear progress indicator, preserving the actual input-blocking assertion. Updated CI independent exact allowlist to current payload, retains signature and every payload hash check, additional PHP lint. No test suppression or manual final dispatch. Latest head must be rechecked.
+
+## Race/compatibility source batch
+
+A06/A07/A10/D01/E05/AP03/AP14: serialize live heartbeat/terminal transitions, lock challenge before processing its attempt events, recheck friendship/open challenge limit inside serialized creation and enforce neutral prestart expiry even if an inconsistent legacy run exists. Explicit connectivity retry bypasses only local transport cooldown, not server Retry-After; screen clears query/offline task snapshots on account switch. Release workflow verifies expanded manifest exact equality rather than obsolete count. Actual MySQL contention/terminal snapshot and old-client compatibility still require acceptance.

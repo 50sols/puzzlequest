@@ -699,7 +699,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     final bearer=api.token;
     try {
       final data=await api.get(endpoint,background:background);
-      if(api.token!=bearer)throw const ApiException(401,'Session changed');
+      if(_disposed||api.token!=bearer)throw const ApiException(401,'Session changed');
       final changed=jsonEncode(_cache[key])!=jsonEncode(data);
       if(safeCache.contains(key)&&changed){
         _cache[key]=data;
@@ -709,9 +709,12 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       final wasOffline=offline;
       // An authenticated success proves this API is reachable again; retain
       // catalog recovery as a separate concern.
-      if(offline){offline=false;status=null;}
+      if(offline&&bearer!=null){offline=false;status=null;}
       final wasStale=_staleResponses.remove(key);
       if(changed||wasStale||wasOffline)notifyListeners();
+      if(wasOffline&&bearer!=null&&_catalogProjectionDirty&&!_recovering){
+        unawaited(recoverOnline());
+      }
       return data;
     }on ApiException catch(e){
       if(api.token!=bearer)throw const ApiException(401,'Session changed');
