@@ -371,8 +371,9 @@ final class FriendsArena {
         $runs=DB::table('friend_challenge_runs')->where('challenge_id',$id)->get();
         $level=DB::table('levels')->where('id',$row->level_id)->first();
         $world=$level?DB::table('worlds')->where('id',$level->world_id)->first():null;
-        $totalPieces=(int)(Json::read(DB::table('content_revisions')
-            ->where('id',$row->revision_id)->value('payload')?:'{}')['piece_count']??0);
+        $revision=$row->revision_id?DB::table('content_revisions')->where('id',$row->revision_id)->where('level_id',$row->level_id)->where('state','published')->first():null;
+        $payload=Json::read($revision?->payload?:'{}');
+        $totalPieces=(int)($payload['piece_count']??0);
         $players=[];
         foreach($runs as $run){
             $attempt=$run->attempt_id?DB::table('attempts')->where('id',$run->attempt_id)
@@ -397,7 +398,7 @@ final class FriendsArena {
             'display_code'=>$level?->display_code,
             'level_number'=>$level?->position,
             'finish_reason'=>$row->finish_reason,
-            'revision_id'=>$row->revision_id,'mode'=>$row->mode,
+            'revision_id'=>$row->revision_id,'revision'=>$revision?->revision,'mode'=>$row->mode,
             'state'=>$row->state,'creator_id'=>$row->creator_id,
             'opponent_id'=>$row->opponent_id,'winner_id'=>$row->winner_id,
             'expires_at'=>$row->expires_at,'accepted_at'=>$row->accepted_at,
@@ -468,8 +469,11 @@ final class FriendsArena {
             if($row->mode==='general')Json::fail('general_challenge_uses_normal_gameplay',409);
             if(!$this->friendship((int)$row->creator_id,(int)$row->opponent_id))
                 Json::fail('friendship_required',403);
-            $current=DB::table('levels')->where('id',$row->level_id)->value('active_revision_id');
-            if($current!==$row->revision_id)Json::fail('challenge_revision_superseded',409);
+            $level=DB::table('levels')->where('id',$row->level_id)->first();
+            $revision=DB::table('content_revisions')->where('id',$row->revision_id)->where('level_id',$row->level_id)->where('state','published')->first();
+            if(!$level||!$revision||!$level->published||!DB::table('worlds')->where('id',$level->world_id)->where('published',true)->exists())Json::fail('challenge_revision_unavailable',409);
+            $payload=Json::read($revision->payload);$files=[];
+            foreach($payload['hashes'] as $file=>$hash)$files[$file]=['url'=>secure_url('api/v1/content/'.$level->id.'/'.$revision->revision.'/'.$file),'sha256'=>$hash];
             $run=DB::table('friend_challenge_runs')->where('challenge_id',$id)
                 ->where('user_id',$uid)->lockForUpdate()->first();
             if(!$run)Json::fail('challenge_participant_not_found',404);
@@ -486,6 +490,7 @@ final class FriendsArena {
             }else $attemptId=$run->attempt_id;
             return array_merge(app(Game::class)->view($uid,$attemptId),[
                 'challenge_id'=>$id,'challenge_mode'=>$row->mode,
+                'level_spec'=>['id'=>$level->id,'display_code'=>$level->display_code,'world_id'=>$level->world_id,'title'=>Json::read($level->title),'revision'=>$revision->revision,'revision_id'=>$revision->id,'piece_count'=>$payload['piece_count'],'three_star_seconds'=>$payload['three_star_seconds'],'two_star_seconds'=>$payload['two_star_seconds'],'assets'=>$files,'manifest'=>$payload['manifest'],'unlocked'=>true],
                 'start_at_ms'=>$row->start_at_ms===null?null:(int)$row->start_at_ms,
                 'start_confirmed'=>(bool)$row->start_confirmed,'server_time_ms'=>self::nowMs()
             ]);
