@@ -242,7 +242,17 @@ final class AdminController extends Controller {
             default:throw new \RuntimeException('Unknown settings group');
         }
     }
-    public function updateStatus(Request $r){$this->allow($r,11);$updates=app(Updates::class);$records=DB::table('system_releases')->orderByDesc('created_at')->limit(10)->get(['id','version','state','backup_path','updated_at','error']);return response()->view('admin.update-status',['records'=>$records,'version'=>$updates->version(),'busy'=>$updates->operationBusy(),'scheduler'=>Updates::schedulerReady(),'maintenance'=>app()->isDownForMaintenance(),'recovery_options'=>$updates->recoveryOptions()])->header('Cache-Control','private, no-store');}
+    public function updateStatus(Request $r){$this->allow($r,11);$updates=app(Updates::class);$records=DB::table('system_releases')->orderByDesc('created_at')->limit(10)->get(['id','version','state','backup_path','sha256','updated_at','error']);$evidence=[];if(app()->isDownForMaintenance())foreach($records as$row){$e=$updates->recoveryEvidence($row);if($e)$evidence[$row->id]=$e;}return response()->view('admin.update-status',['records'=>$records,'version'=>$updates->version(),'busy'=>$updates->operationBusy(),'scheduler'=>Updates::schedulerReady(),'maintenance'=>app()->isDownForMaintenance(),'recovery_options'=>$updates->recoveryOptions(),'recovery_evidence'=>$evidence])->header('Cache-Control','private, no-store');}
+    public function downloadRecoveryBackup(Request $r,string $id){
+        $this->allow($r,11,true);$admin=$r->attributes->get('admin');
+        $d=$r->validate(['password'=>'required|string|max:256','confirm'=>'required|accepted']);
+        if(!Hash::check($d['password'],$admin->password))return redirect('/admin/system-update-status')->withErrors(['recovery'=>'كلمة المرور غير صحيحة']);
+        try{
+            $backup=app(Updates::class)->recoveryBackup($id);
+            $this->settings->audit($admin->id,'update.recovery_backup_download',$id,['sha256'=>$backup['sha256']]);
+            return Storage::disk('local')->download($backup['path'],basename($backup['path']),['Cache-Control'=>'private, no-store']);
+        }catch(\Throwable $e){return redirect('/admin/system-update-status')->withErrors(['recovery'=>'تعذر التحقق من النسخة المرتبطة بالتحديث. لا تستخدم نسخة غير موثقة.']);}
+    }
     public function recoverUpdate(Request $r){
         $this->allow($r,11,true);$admin=$r->attributes->get('admin');
         $d=$r->validate(['id'=>'required|uuid','action'=>'required|in:cancel_pre_apply,finish,resume,resume_browser,cancel_unstarted','password'=>'required|string|max:256','confirm'=>'required|accepted']);

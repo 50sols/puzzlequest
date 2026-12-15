@@ -270,6 +270,34 @@ final class Updates {
             &&($j['phase']??null)==='pre_apply'&&($j['archive_sha256']??null)===$row->sha256
             &&($j['target']??null)===$row->version&&($j['from']??null)===$this->version();
     }
+    /** Bounded metadata only; status GET never hashes or decrypts large backups. */
+    public function recoveryEvidence(object $row): ?array {
+        $j=$this->readCheckpoint($row->id);
+        if(!$j||!$this->ownsMaintenance($j)||($j['target']??null)!==$row->version||($j['archive_sha256']??null)!==$row->sha256)return null;
+        $phase=$j['phase']??null;
+        if(!in_array($phase,['pre_apply','backup_complete','files','migrating','migrated','complete'],true))return null;
+        $backup=$j['backup_path']??null;$sha=$j['backup_sha256']??null;
+        $download=false;
+        if(($j['protocol']??null)===2&&is_string($backup)&&preg_match('~^backups/[0-9]{8}-[0-9]{6}-[a-f0-9-]{36}\.pqb$~D',$backup)
+            &&is_string($sha)&&preg_match('/^[a-f0-9]{64}$/D',$sha)&&($row->backup_path===null||$row->backup_path===$backup)){
+            $path=Storage::disk('local')->path($backup);
+            $download=!is_link($path)&&is_file($path);
+        }
+        return ['phase'=>$phase,'isolated_required'=>$phase==='migrating','backup'=>$download?basename($backup):null,'sha256'=>$download?$sha:null];
+    }
+    /** Never export an arbitrary file or an unverified backup. */
+    public function recoveryBackup(string $id): array {
+        $lock=fopen(storage_path('framework/update-operation.lock'),'c+');
+        if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);throw new \RuntimeException('Update busy');}
+        try{
+            if(!app()->isDownForMaintenance())throw new \RuntimeException('Recovery is not active');
+            $row=DB::table('system_releases')->where('id',$id)->first();
+            $e=$row?$this->recoveryEvidence($row):null;
+            if(!$e||!$e['backup'])throw new \RuntimeException('No trusted backup reference');
+            $j=$this->readCheckpoint($id);$this->validateRecoveryBackup($j);
+            return ['path'=>$j['backup_path'],'sha256'=>$j['backup_sha256']];
+        }finally{flock($lock,LOCK_UN);fclose($lock);}
+    }
     /** A legacy row without a durable checkpoint is never assumed safe. */
     public function recoveryOptions(): array {
         if($this->operationBusy()!==false)return [];
