@@ -58,6 +58,21 @@ final class AdministrationTest extends TestCase {
     }
 
     public function test_all_thirteen_admin_modules_and_eight_setting_views_render(): void {$id=$this->admin();$this->withSession(['admin_id'=>$id,'admin_reauth_at'=>time()]);for($module=1;$module<=13;$module++)$this->get('/admin/module/'.$module)->assertOk()->assertSee('PuzzleQuest');foreach(['general','android','ios','push','security','privacy','hosting','google']as$tab)$this->get('/admin/module/13?tab='.$tab)->assertOk();}
+    public function test_player_admin_cursor_pagination_preserves_search_and_access(): void {
+        for($i=0;$i<=50;$i++){
+            $uid=$this->player()['player']['id'];
+            DB::table('users')->where('id',$uid)->update(['name'=>sprintf('PageMarker-%03d',$i)]);
+        }
+        $this->withSession(['admin_id'=>$this->admin(),'admin_reauth_at'=>time()]);
+        $page=$this->get('/admin/module/6?q=PageMarker&lang=en')->assertOk()
+            ->assertSee('PageMarker-050')->assertDontSee('PageMarker-000')->assertSee('Next');
+        $data=$page->viewData('data');
+        $this->assertCount(50,$data['records']);
+        $next=$data['records']->nextPageUrl();
+        $this->assertNotNull($next);
+        $this->get($next)->assertOk()->assertSee('PageMarker-000')->assertDontSee('PageMarker-050')->assertSee('Previous');
+        $this->withSession(['admin_id'=>$this->admin('content')])->get($next)->assertForbidden();
+    }
     public function test_admin_login_and_unauthorized_roles_are_enforced(): void {$id=$this->admin('content');$this->get('/admin')->assertRedirect('/admin/login');$this->post('/admin/login',['email'=>DB::table('admins')->where('id',$id)->value('email'),'password'=>'Strong-owner-password-9182'])->assertRedirect('/admin');$this->get('/admin/module/3')->assertOk();$this->get('/admin/module/11')->assertForbidden();$this->post('/admin/module/4',['action'=>'offer_price','id'=>'hint_pack','price'=>1])->assertForbidden();}
     public function test_expired_admin_reauthentication_prevents_sensitive_mutation(): void {$id=$this->admin();$this->withSession(['admin_id'=>$id,'admin_reauth_at'=>time()-700])->post('/admin/module/9',['action'=>'ad_units','units'=>'123'])->assertSessionHasErrors('reauth');$this->assertDatabaseMissing('settings',['key'=>'ad_units']);}
     public function test_secret_settings_are_encrypted_and_never_rendered(): void {$secret='never-render-this-real-looking-test-secret';app(Settings::class)->set('smtp',['host'=>'mail.example.com','password'=>$secret],true);$stored=DB::table('settings')->where('key','smtp')->value('value');$this->assertStringNotContainsString($secret,$stored);$this->assertSame($secret,app(Settings::class)->get('smtp')['password']);$this->withSession(['admin_id'=>$this->admin(),'admin_reauth_at'=>time()])->get('/admin/module/13')->assertOk()->assertDontSee($secret);}
