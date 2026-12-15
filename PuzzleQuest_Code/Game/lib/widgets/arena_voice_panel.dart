@@ -15,6 +15,9 @@ bool isTerminalVoiceError(ApiException error) {
   return !const {'voice_peer_not_ready','voice_signal_already_sent'}.contains(error.message);
 }
 
+/// Local audio must not survive an extended loss of authenticated room state.
+bool voiceConsentExpired(int elapsedMs,int lastVerifiedMs)=>elapsedMs-lastVerifiedMs>=25000;
+
 /// Optional, private two-player audio. Microphone access is requested only by
 /// the Join tap, starts muted, and is released on background/exit.
 class ArenaVoicePanel extends StatefulWidget {
@@ -32,7 +35,21 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
   bool _joined=false,_muted=true,_peerJoined=false,_peerMuted=true;
   bool _busy=false,_polling=false,_connected=false,_remoteDescription=false;
   bool _closing=false,_failed=false;
-  int _generation=-1,_cursor=0,_epoch=0;
+  int _generation=-1,_cursor=0,_epoch=0,_muteRevision=0;
+  final Stopwatch _consentClock=Stopwatch()..start();
+  int _lastRoomVerified=0;
+  void _onSessionChanged(){
+    if(_voiceBearer!=null&&(s.api.token!=_voiceBearer||s.reauthenticationRequired)){
+      unawaited(_leave(inform:false));
+    }
+  }
+  void _tickVoice(){
+    if(!_joined||_closing)return;
+    if(voiceConsentExpired(_consentClock.elapsedMilliseconds,_lastRoomVerified)){
+      _failed=true;_failureReason='signaling';unawaited(_leave());return;
+    }
+    unawaited(_poll());
+  }
   String? _voiceBearer;
   String? _failureReason;
   bool _stillCurrent(int epoch,String? bearer)=>mounted&&epoch==_epoch&&
@@ -47,6 +64,7 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
   @override void initState(){
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    s.addListener(_onSessionChanged);
   }
   Future<void> _closePeer() async {
     final pc=_pc;_pc=null;
@@ -61,7 +79,7 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
   Future<void> _leave({bool inform=true,bool repaint=true}) async {
     if(_closing)return;
     _closing=true;
-    _epoch++;
+    _epoch++;_muteRevision++;
     final wasJoined=_joined;
     final bearer=_voiceBearer;
     _voiceBearer=null;
@@ -135,8 +153,8 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
         if(s.api.token==bearer){try{await s.api.post(_endpoint,{'action':'leave'});}catch(_){}}
         return;
       }
-      _joined=true;_muted=true;
-      _timer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(_poll()));
+      _joined=true;_muted=true;_lastRoomVerified=_consentClock.elapsedMilliseconds;
+      _timer=Timer.periodic(const Duration(seconds:2),(_)=>_tickVoice());
       unawaited(_poll());
     }catch(error){
       if(mounted&&epoch==_epoch){
@@ -237,6 +255,7 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
     final epoch=_epoch;
     if(bearer==null||s.api.token!=bearer||!s.foreground){await _leave(inform:false);return;}
     _polling=true;
+    final muteRevision=_muteRevision;
     try{
       final state=await s.api.get('$_endpoint?after=$_cursor');
       if(!_stillCurrent(epoch,bearer)||!_joined)return;
@@ -244,8 +263,9 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
         _failed=true;_failureReason='closed';
         await _leave(inform:false);return;
       }
+      _lastRoomVerified=_consentClock.elapsedMilliseconds;
       final gen=number(state['generation']);
-      if(gen==_generation&&state['local_muted']==true&&!_muted){
+      if(muteRevision==_muteRevision&&!_busy&&state['local_muted']==true&&!_muted){
         for(final t in _local?.getAudioTracks()??<MediaStreamTrack>[]){try{t.enabled=false;}catch(_){}}
         if(mounted)setState(()=>_muted=true);
       }
@@ -311,6 +331,7 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
     final epoch=_epoch;
     final bearer=_voiceBearer;
     final next=!_muted;
+    _muteRevision++;
     // Mute locally before any network call; never fake a remote mute status.
     if(next){for(final t in _local?.getAudioTracks()??<MediaStreamTrack>[]){t.enabled=false;}}
     setState(()=>_busy=true);
@@ -328,12 +349,13 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
     }finally{if(mounted)setState(()=>_busy=false);}
   }
   @override void didChangeAppLifecycleState(AppLifecycleState state){
-    if(state==AppLifecycleState.hidden||state==AppLifecycleState.paused||state==AppLifecycleState.detached){
+    if((state==AppLifecycleState.inactive&&_joined)||state==AppLifecycleState.hidden||state==AppLifecycleState.paused||state==AppLifecycleState.detached){
       unawaited(_leave());
     }
   }
   @override void dispose(){
     WidgetsBinding.instance.removeObserver(this);
+    s.removeListener(_onSessionChanged);
     _timer?.cancel();
     unawaited(_leave(repaint:false));
     super.dispose();
