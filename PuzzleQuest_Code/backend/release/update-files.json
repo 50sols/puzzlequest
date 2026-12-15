@@ -1,30 +1,40 @@
 {
-  "from_version": "1.0.35",
-  "version": "1.0.36",
+  "from_version": "1.0.37",
+  "version": "1.0.38",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
   "files": [
-    "app/Http/Controllers/FriendsArenaController.php",
-    "app/Http/Controllers/WorldCategoryController.php",
-    "app/Services/ArenaVoice.php",
-    "app/Services/Fcm.php",
-    "app/Services/FriendsArena.php",
+    "app/Http/Controllers/AdminController.php",
+    "app/Http/Controllers/GameController.php",
+    "app/Http/Controllers/OfflineDownloadController.php",
+    "app/Http/Controllers/PerformanceCenterController.php",
+    "app/Http/Middleware/Idempotent.php",
+    "app/Http/Middleware/PlayerAuth.php",
+    "app/Http/Middleware/SecurityHeaders.php",
+    "app/Providers/AppServiceProvider.php",
+    "app/Services/Backups.php",
     "app/Services/Game.php",
-    "app/Services/Notifications.php",
+    "app/Services/Identity.php",
+    "app/Services/PerformanceMetrics.php",
+    "app/Services/Rewards.php",
+    "app/Services/Updates.php",
+    "bootstrap/app.php",
+    "config/admin_forms.php",
     "config/puzzlequest.php",
-    "database/migrations/2026_12_14_000003_synchronized_live_arena.php",
-    "resources/views/admin/world-categories.blade.php",
-    "routes/api.php",
+    "database/migrations/2026_12_15_000002_attempt_mission_window_index.php",
+    "resources/views/admin/module.blade.php",
+    "resources/views/admin/performance-center.blade.php",
+    "resources/views/admin/update-status.blade.php",
     "routes/console.php",
     "routes/web.php"
   ],
-  "notes": "Synchronized two-player ready barrier, targeted opt-in FCM invitations, private optional WebRTC audio with mute and TURN settings, and foreground live APIs. Preserve player data and settings; legacy in-progress live matches are cancelled without a winner during protocol migration.",
+  "notes": "Production incident follow-up: bounded mission read cache, privacy-revalidated activity candidate, sampled client versions/cache metrics, streamed backup and update state. Measured mission time-window index with bounded online DDL.",
   "supported_from_versions": [
-    "1.0.35"
+    "1.0.37"
   ],
   "migrations": [
-    "2026_12_14_000003_synchronized_live_arena"
+    "2026_12_15_000002_attempt_mission_window_index.php"
   ],
   "include_production_vendor": false
 }

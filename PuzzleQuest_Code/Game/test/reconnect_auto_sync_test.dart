@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -104,6 +105,36 @@ void main() {
     }finally{session.dispose();}
   });
 
+  test('arena navigation reservation is exclusive and owner-bound',(){
+    final session=PuzzleSession();
+    final auto=Object(),manual=Object();
+    try{
+      expect(session.claimArenaNavigation(auto),isTrue);
+      expect(session.claimArenaNavigation(manual),isFalse);
+      session.releaseArenaNavigation(manual);
+      expect(session.claimArenaNavigation(manual),isFalse);
+      session.releaseArenaNavigation(auto);
+      expect(session.claimArenaNavigation(manual),isTrue);
+    }finally{session.dispose();}
+  });
+
+  test('reconnect does not inspect another account scoped attempt', () async {
+    final prefs=await SharedPreferences.getInstance();
+    final foreignKey=AttemptStorage.scoped('pq.active_attempt.level_001','9');
+    await prefs.setString(foreignKey,'foreign-attempt');
+    final calls=<String>[];
+    final api=ApiClient(client:MockClient((request) async {
+      calls.add(request.url.path);
+      return http.Response(request.url.path.endsWith('/me')?'{"id":5}':'{}',200);
+    }))..token='review-token';
+    final session=PuzzleSession(client:api)..offline=true;
+    try{
+      await session.recoverOnline();
+      expect(calls.where((path)=>path.contains('/attempts/')),isEmpty);
+      expect(prefs.getString(foreignKey),'foreign-attempt');
+    }finally{session.dispose();}
+  });
+
   test('offline practice never posts fictitious progress on reconnect', () async {
     final prefs=await SharedPreferences.getInstance();
     await prefs.setString('pq.practice_attempt.level_001','practice_level_001');
@@ -153,4 +184,70 @@ void main() {
     }
   });
 
+
+  test('conditional catalog keeps projection and skips persistence until changed',()async{
+    final revision=List.filled(64,'a').join();
+    final nextRevision=List.filled(64,'b').join();
+    var changed=false;final validators=<String?>[];
+    final api=ApiClient(client:MockClient((request)async{
+      if(!request.url.path.endsWith('/catalog'))return http.Response('{}',200);
+      final known=request.url.queryParameters['known_revision'];validators.add(known);
+      if(known==revision&&!changed)return http.Response(jsonEncode({
+        'catalog_sync':1,'unchanged':true,'catalog_revision':revision}),200);
+      return http.Response(jsonEncode({'catalog_sync':1,'catalog_revision':changed?nextRevision:revision,
+        'catalog':{'schema_version':1,'worlds':[],'levels':[],
+          'studio_content':[],'studio_assets':{},'generated_at':changed?'second':'first',
+          'categories':changed?[{'id':'new'}]:[]}}),200);
+    }))..token='owner-a';
+    final session=PuzzleSession(client:api);
+    try{
+      await session.refreshCatalog();
+      final epoch=session.catalogEpoch;
+      final prefs=await SharedPreferences.getInstance();
+      final snapshot=prefs.getString('puzzlequest.catalog');
+      await session.refreshCatalog();
+      expect(validators,[null,revision]);
+      expect(session.catalogEpoch,epoch);
+      expect(prefs.getString('puzzlequest.catalog'),snapshot);
+      changed=true;
+      await session.refreshCatalog();
+      expect(session.catalogEpoch,epoch+1);
+      expect(validators.last,revision);
+      api.token='owner-b';
+      await session.refreshCatalog();
+      expect(validators.last,isNull);
+    }finally{session.dispose();}
+  });
+
+  test('versioned delta applies only to its base; bad checksum requests full resync',()async{
+    final a=List.filled(64,'a').join(),b=List.filled(64,'b').join(),c=List.filled(64,'c').join();
+    var requestCount=0;
+    final api=ApiClient(client:MockClient((request)async{
+      if(!request.url.path.endsWith('/catalog'))return http.Response('{}',200);
+      final known=request.url.queryParameters['known_revision'];
+      requestCount++;
+      Map<String,dynamic> full(String revision)=>{'catalog_sync':1,'catalog_revision':revision,
+        'catalog':{'schema_version':1,'worlds':[],'levels':[],'categories':[],
+          'studio_content':[],'studio_assets':{},'generated_at':'full'}};
+      if(known==null)return http.Response(jsonEncode(full(requestCount==1?a:c)),200);
+      final delta={'base_revision':known,'catalog_revision':known==a?b:c,'schema_version':1,
+        'generated_at':'delta','level_upserts':[],'level_removed':[],'level_order':[],
+        'replace':{'categories':[{'id':'new'}]}};
+      final bytes=utf8.encode(jsonEncode(delta));
+      return http.Response(jsonEncode({'catalog_sync':2,'catalog_revision':delta['catalog_revision'],
+        'delta':delta,'canonical_base64':base64Encode(bytes),
+        'sha256':known==a?sha256.convert(bytes).toString():'wrong'}),200);
+    }))..token='delta-account';
+    final session=PuzzleSession(client:api);
+    try{
+      await session.refreshCatalog();
+      await session.refreshCatalog();
+      expect(arr(session.catalogData['categories']).single['id'],'new');
+      final prefs=await SharedPreferences.getInstance();
+      expect(obj(jsonDecode(prefs.getString('puzzlequest.catalog')!))['projection_from_delta'],true);
+      await session.refreshCatalog();
+      expect(requestCount,4);
+      expect(arr(session.catalogData['categories']),isEmpty);
+    }finally{session.dispose();}
+  });
 }

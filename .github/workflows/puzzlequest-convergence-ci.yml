@@ -40,6 +40,10 @@ jobs:
           assert p.read_bytes().startswith(bytes.fromhex('89504e470d0a1a0a'))
           PY
 
+      - name: Verify isolated performance harness accounting (no traffic)
+        working-directory: .
+        run: python3 .github/scripts/puzzlequest-load.py --self-test
+
       - name: Setup production-compatible PHP
         uses: shivammathur/setup-php@v2
         with:
@@ -78,18 +82,28 @@ jobs:
           php -l app/Services/ArenaVoice.php
           php -l app/Services/Notifications.php
           php -l database/migrations/2026_12_14_000003_synchronized_live_arena.php
+          php -l app/Http/Controllers/CatalogVisibilityController.php
+          php -l database/migrations/2026_12_15_000001_general_challenges.php
+          php -l database/migrations/2026_12_15_000002_attempt_mission_window_index.php
+          php -l app/Services/PerformancePolicy.php
+          php -l app/Services/PerformanceMetrics.php
+          php -l app/Http/Controllers/PerformanceCenterController.php
+          php -l app/Http/Middleware/PlayerAuth.php
+          php -l app/Services/Rewards.php
+          php -l app/Services/Settings.php
+          php -l app/Providers/AppServiceProvider.php
           php -l routes/api.php
           php -l routes/web.php
           php artisan test
 
-      - name: Confirm v1.0.36 live arena and signed update contract
+      - name: Confirm v1.0.38 live arena and signed update contract
         run: |
           python3 - <<'PY'
           import json
           from pathlib import Path
           spec=json.loads(Path('release/update-files.json').read_text())
-          assert spec['from_version']=='1.0.35'
-          assert spec['version']=='1.0.36'
+          assert spec['from_version']=='1.0.37'
+          assert spec['version']=='1.0.38'
           assert not spec['include_bundled_art']
           assert not spec['include_production_vendor']
           lock=json.loads(Path('composer.lock').read_text())
@@ -99,25 +113,14 @@ jobs:
           assert installed['guzzlehttp/psr7']=='3.6.1'
           policy=json.loads(Path('composer.json').read_text())['config']['policy']['advisories']['ignore-id']
           assert set(policy)=={'PKSA-4hy6-m98j-dz9f','PKSA-8qx3-n5y5-vvnd'}
-          assert set(spec['files'])=={
-            'app/Http/Controllers/FriendsArenaController.php',
-            'app/Http/Controllers/WorldCategoryController.php',
-            'app/Services/ArenaVoice.php',
-            'app/Services/Fcm.php',
-            'app/Services/FriendsArena.php',
-            'app/Services/Game.php',
-            'app/Services/Notifications.php',
-            'config/puzzlequest.php',
-            'database/migrations/2026_12_14_000003_synchronized_live_arena.php',
-            'resources/views/admin/world-categories.blade.php',
-            'routes/api.php',
-            'routes/console.php',
-            'routes/web.php',
-          }
-          assert spec['migrations']==['2026_12_14_000003_synchronized_live_arena']
+          expected=["app/Http/Controllers/AdminController.php","app/Http/Controllers/GameController.php","app/Http/Controllers/OfflineDownloadController.php","app/Http/Controllers/PerformanceCenterController.php","app/Http/Middleware/Idempotent.php","app/Http/Middleware/PlayerAuth.php","app/Http/Middleware/SecurityHeaders.php","app/Providers/AppServiceProvider.php","app/Services/Backups.php","app/Services/Game.php","app/Services/Identity.php","app/Services/PerformanceMetrics.php","app/Services/Rewards.php","app/Services/Updates.php","bootstrap/app.php","config/admin_forms.php","config/puzzlequest.php","database/migrations/2026_12_15_000002_attempt_mission_window_index.php","resources/views/admin/module.blade.php","resources/views/admin/performance-center.blade.php","resources/views/admin/update-status.blade.php","routes/console.php","routes/web.php"]
+          assert len(spec['files'])==len(set(spec['files']))
+          assert set(spec['files'])==set(expected)
+          assert all(Path(f).is_file() and not Path(f).is_symlink() and '..' not in Path(f).parts for f in spec['files'])
+          assert spec['migrations']==['2026_12_15_000002_attempt_mission_window_index.php']
           assert not any(f.startswith(('storage/','.env')) for f in spec['files'])
-          assert Path('VERSION').read_text().strip()=='1.0.36'
-          assert "'version' => '1.0.36'" in Path('config/puzzlequest.php').read_text()
+          assert Path('VERSION').read_text().strip()=='1.0.38'
+          assert "'version' => '1.0.38'" in Path('config/puzzlequest.php').read_text()
           PY
 
       - name: Validate signed Update ZIP format using ephemeral key
@@ -128,21 +131,21 @@ jobs:
           import base64,hashlib,json,os,pathlib,subprocess,sys,tempfile,zipfile
           from nacl.signing import SigningKey
           key=SigningKey.generate()
-          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.36-ci-') as d:
+          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.38-ci-') as d:
               env=os.environ.copy()
               env['PUZZLEQUEST_UPDATE_SIGNING_KEY_B64']=base64.b64encode(bytes(key)).decode()
               env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']=base64.b64encode(bytes(key.verify_key)).decode()
               subprocess.run([sys.executable,'tools_build_cpanel_update.py','--out',d],check=True,env=env)
-              p=pathlib.Path(d)/'PuzzleQuest-Update-v1.0.36.zip'
-              spec_migrations=['2026_12_14_000003_synchronized_live_arena']
+              p=pathlib.Path(d)/'PuzzleQuest-Update-v1.0.38.zip'
+              spec_migrations=['2026_12_15_000002_attempt_mission_window_index.php']
               with zipfile.ZipFile(p) as z:
                   assert z.testzip() is None
                   payload=z.read('release.json')
                   key.verify_key.verify(payload,base64.b64decode(z.read('release.sig').strip(),validate=True))
                   m=json.loads(payload)
-                  assert m['from_version']=='1.0.35' and m['version']=='1.0.36'
+                  assert m['from_version']=='1.0.37' and m['version']=='1.0.38'
                   assert m['git_sha']==env['GITHUB_SHA']
-                  assert len(m['files'])==13 and m['migrations']==spec_migrations
+                  assert m['migrations']==spec_migrations
                   assert m['dependencies']['composer']=='unchanged'
                   assert set(m['files'])==set(json.loads(pathlib.Path('release/update-files.json').read_text())['files'])
                   for f,digest in m['files'].items():
@@ -224,3 +227,90 @@ jobs:
           flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
           flutter test --dart-define=ADS_TEST_MODE=false --dart-define=ADMOB_CONFIGURED=true test/ad_production_policy_test.dart
           flutter test test/banner_config_test.dart
+
+  package-acceptance:
+    name: MariaDB real Setup and Update ZIP acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: pq_ci_root_only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    defaults:
+      run:
+        working-directory: PuzzleQuest_Code/backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Hydrate required original artwork
+        working-directory: .
+        run: git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/backend/public/content/**" --exclude=""
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          coverage: none
+          extensions: mbstring, curl, dom, fileinfo, openssl, pdo_mysql, sodium, gd, zip
+      - name: Install production dependencies
+        run: composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
+      - name: Prepare disposable MariaDB databases and exact 1.0.37 base setup
+        working-directory: .
+        env:
+          MYSQL_PWD: pq_ci_root_only
+        run: |
+          mysql -h 127.0.0.1 -u root -e "CREATE DATABASE pq_fresh; CREATE DATABASE pq_upgrade; CREATE DATABASE pq_failed; CREATE DATABASE pq_recovery; CREATE USER 'pq_ci'@'%' IDENTIFIED BY 'pq_ci_test_only'; GRANT ALL ON pq_fresh.* TO 'pq_ci'@'%'; GRANT ALL ON pq_upgrade.* TO 'pq_ci'@'%'; GRANT ALL ON pq_failed.* TO 'pq_ci'@'%'; GRANT ALL ON pq_recovery.* TO 'pq_ci'@'%';"
+          git fetch --no-tags origin aca7436fd85acbd0f47b14cef45f7732b89f19d5
+          git worktree add --detach "$RUNNER_TEMP/pq-base" aca7436fd85acbd0f47b14cef45f7732b89f19d5
+          (cd "$RUNNER_TEMP/pq-base" && git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/backend/public/content/**" --exclude="")
+          BASE="$RUNNER_TEMP/pq-base/PuzzleQuest_Code/backend"
+          cmp "$BASE/composer.lock" PuzzleQuest_Code/backend/composer.lock
+          cp -a PuzzleQuest_Code/backend/vendor "$BASE/vendor"
+          (cd "$BASE" && PUZZLEQUEST_GIT_SHA=aca7436fd85acbd0f47b14cef45f7732b89f19d5 python3 tools_build_cpanel_setup.py --output "$RUNNER_TEMP/base-setup.zip")
+      - name: Run isolated MariaDB performance query and lock contracts
+        working-directory: .
+        env:
+          MYSQL_PWD: pq_ci_root_only
+          APP_ENV: testing
+          APP_KEY: 'base64:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI='
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '3306'
+          DB_DATABASE: pq_perf_contract
+          DB_USERNAME: pq_perf_ci
+          DB_PASSWORD: pq_perf_ci_test_only
+          DB_URL: ''
+          CACHE_STORE: array
+          QUEUE_CONNECTION: sync
+          MAIL_MAILER: array
+        run: |
+          mysql -h 127.0.0.1 -u root -e "CREATE DATABASE pq_perf_contract; CREATE USER 'pq_perf_ci'@'%' IDENTIFIED BY 'pq_perf_ci_test_only'; GRANT ALL ON pq_perf_contract.* TO 'pq_perf_ci'@'%';"
+          php .github/scripts/puzzlequest-performance-db-probe.php
+          CACHE_STORE=file python3 .github/scripts/puzzlequest-load-ci.py
+      - name: Build ephemeral-key exact-source packages
+        run: |
+          python3 -m pip install --disable-pip-version-check pynacl==1.5.0
+          python3 - <<'PY'
+          import base64,os,subprocess
+          from nacl.signing import SigningKey
+          key=SigningKey.generate()
+          env=os.environ.copy()
+          env['PUZZLEQUEST_UPDATE_SIGNING_KEY_B64']=base64.b64encode(bytes(key)).decode()
+          env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']=base64.b64encode(bytes(key.verify_key)).decode()
+          subprocess.run(['python3','tools_build_cpanel_update.py','--out','dist'],env=env,check=True)
+          subprocess.run(['python3','tools_build_cpanel_setup.py','--output','dist/PuzzleQuest-Setup-v1.0.38.zip'],check=True)
+          with open(os.environ['GITHUB_ENV'],'a') as f:f.write('PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64='+env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']+'\n')
+          PY
+      - name: Exercise exact ZIPs using browser installer and installed updater on MariaDB
+        working-directory: .
+        env:
+          PQ_DB_PORT: '3306'
+        run: |
+          python3 .github/scripts/puzzlequest-package-acceptance.py PuzzleQuest_Code/backend/dist/PuzzleQuest-Setup-v1.0.38.zip PuzzleQuest_Code/backend/dist/PuzzleQuest-Update-v1.0.38.zip "$RUNNER_TEMP/base-setup.zip"

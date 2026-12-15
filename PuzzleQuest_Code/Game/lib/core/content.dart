@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data' show BytesBuilder;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -11,15 +12,20 @@ import 'models.dart';
 /// Byte-verified content cache. Files are immutable per revision and never
 /// loaded from arbitrary URLs: the catalog must supply an HTTPS URL and digest.
 class ContentStore {
-  ContentStore({http.Client? client,Directory? cacheRoot}): _client = client ?? http.Client(),_cacheRoot=cacheRoot;
+  ContentStore({http.Client? client,Directory? cacheRoot,this.cacheOnly=false}): _client = client ?? http.Client(),_cacheRoot=cacheRoot;
+  final bool cacheOnly;
+  static final Map<String,Future<Uint8List>> _pending={};
   final http.Client _client;
+  bool _disposed=false;
+  static const _maxAssetBytes=20*1024*1024;
   final Directory? _cacheRoot;
   Future<Uint8List> bytes(LevelSpec level, String relativePath, {String? bundledPath}) async {
+    if(_disposed)throw StateError('Content store closed');
     final entry = obj(level.assets[relativePath]);
     if (entry.isEmpty) {
       if (bundledPath == null) throw const FormatException('Missing content asset');
       final data = await rootBundle.load(bundledPath);
-      return data.buffer.asUint8List();
+      return data.buffer.asUint8List(data.offsetInBytes,data.lengthInBytes);
     }
     final rawUrl = '${entry['url'] ?? ''}';
     final digest = '${entry['sha256'] ?? ''}'.toLowerCase();
@@ -38,14 +44,79 @@ class ContentStore {
       throw const FormatException('Untrusted content manifest');
     }
     final root = _cacheRoot ?? await getApplicationSupportDirectory();
-    final dir = Directory('${root.path}/puzzlequest_content/${level.id}/${level.revision}');
-    await dir.create(recursive: true);
-    // Hash-based names avoid traversal and preserve revision immutability.
-    final file = File('${dir.path}/$digest');
-    if (await file.exists()) {
-      final b = await file.readAsBytes();
-      if (sha256.convert(b).toString() == digest) return b;
+    if(!RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(level.id)||
+        !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(level.revision)) {
+      throw const FormatException('Untrusted content identity');
+    }
+    final dir=Directory('${root.path}/puzzlequest_content_blobs');
+    await dir.create(recursive:true);
+    final file=File('${dir.path}/$digest');
+    final legacy=File('${root.path}/puzzlequest_content/${level.id}/${level.revision}/$digest');
+    // Offline reads cannot wait on an in-flight network download.
+    if(cacheOnly){
+      for(final candidate in [file,legacy]){
+        if(await candidate.exists()){
+          final bytes=await candidate.readAsBytes();
+          if(sha256.convert(bytes).toString()==digest)return bytes;
+        }
+      }
+      throw StateError('Puzzle files are not fully downloaded for offline play');
+    }
+    final key=file.path;
+    final pending=_pending[key];
+    if(pending!=null)return pending;
+    final future=_fetchVerified(level,relativePath,uri,digest,file,legacy);
+    _pending[key]=future;
+    try{return await future;}finally{if(identical(_pending[key],future))_pending.remove(key);}
+  }
+  Future<http.Response> _fetchAsset(Uri uri) async {
+    if(_disposed)throw StateError('Content store closed');
+    final abort=Completer<void>();
+    final request=http.AbortableRequest('GET',uri,abortTrigger:abort.future)
+      ..followRedirects=false;
+    Future<http.Response> read()async{
+      final stream=await _client.send(request);
+      if(stream.statusCode!=200){
+        await stream.stream.listen((_){ }).cancel();
+        return http.Response('',stream.statusCode,headers:stream.headers);
+      }
+      if((stream.contentLength??0)>_maxAssetBytes){
+        await stream.stream.listen((_){ }).cancel();
+        throw const FormatException('Puzzle asset exceeds size limit');
+      }
+      final bytes=BytesBuilder(copy:false);
+      await for(final chunk in stream.stream){
+        if(_disposed||bytes.length+chunk.length>_maxAssetBytes){
+          throw const FormatException('Puzzle asset unavailable or exceeds size limit');
+        }
+        bytes.add(chunk);
+      }
+      return http.Response.bytes(bytes.takeBytes(),200,headers:stream.headers);
+    }
+    return read().timeout(const Duration(seconds:25),onTimeout:(){
+      if(!abort.isCompleted)abort.complete();
+      throw TimeoutException('Content download timed out');
+    });
+  }
+
+  Future<void> _publishVerified(File file,List<int> bytes)async{
+    final partial=File('${file.path}.partial');
+    try{await partial.writeAsBytes(bytes,flush:true);await partial.rename(file.path);}
+    finally{if(await partial.exists())await partial.delete();}
+  }
+
+  Future<Uint8List> _fetchVerified(LevelSpec level,String relativePath,Uri uri,String digest,File file,File legacy) async {
+    if(await file.exists()){
+      final bytes=await file.readAsBytes();
+      if(sha256.convert(bytes).toString()==digest)return bytes;
       await file.delete();
+    }
+    if(await legacy.exists()){
+      final old=await legacy.readAsBytes();
+      if(sha256.convert(old).toString()==digest){
+        await _publishVerified(file,old);
+        return old;
+      }
     }
     // Retry transient socket resets/timeouts without changing the pinned revision.
     // A failed response never reaches the verified on-disk cache.
@@ -55,20 +126,29 @@ class ContentStore {
         '/api/v1/content/${level.id}/${level.revision}/$relativePath') : null;
     Object? lastFailure;
     for (var attempt=0; attempt<4; attempt++) {
+      if(_disposed)throw StateError('Content store closed');
+      var retryDelay=400*math.pow(2,attempt).toInt();
       final target = attempt == 0 || gateway == null || gateway == uri ? uri : gateway;
       try {
-        final response = await _client.get(target).timeout(const Duration(seconds:25));
+        final response = await _fetchAsset(target);
         if (response.statusCode == 200) {
           final b = response.bodyBytes;
           if (sha256.convert(b).toString() != digest) {
             throw const FormatException('Content integrity check failed');
           }
-          final temporary = File('${file.path}.partial');
-          await temporary.writeAsBytes(b,flush:true);
-          await temporary.rename(file.path);
+          await _publishVerified(file,b);
           return b;
         }
         lastFailure = HttpException('Content download failed: $relativePath (HTTP ${response.statusCode})');
+        if(response.statusCode==429||response.statusCode==503){
+          final header=response.headers['retry-after'];
+          int? seconds=int.tryParse(header??'');
+          if(seconds==null&&header!=null){try{seconds=HttpDate.parse(header).difference(DateTime.now().toUtc()).inSeconds+1;}catch(_){}}
+          // Respect explicit server throttling; a long wait is surfaced to
+          // the caller instead of holding an asset worker or hammering cPanel.
+          if(seconds!=null&&seconds>5)break;
+          if(seconds!=null&&seconds>0)retryDelay=math.max(retryDelay,seconds*1000);
+        }
         if (response.statusCode != 408 && response.statusCode != 429 &&
             response.statusCode < 500 && (gateway == null || target == gateway)) break;
       } on FormatException {
@@ -76,7 +156,7 @@ class ContentStore {
       } on SocketException catch (e) { lastFailure=e;
       } on http.ClientException catch (e) { lastFailure=e;
       } on TimeoutException catch (e) { lastFailure=e; }
-      if (attempt<3) await Future<void>.delayed(Duration(milliseconds:400*math.pow(2,attempt).toInt()));
+      if (attempt<3&&!_disposed) await Future<void>.delayed(Duration(milliseconds:retryDelay));
     }
     throw StateError('Content download failed: $relativePath ($lastFailure)');
   }
@@ -114,5 +194,22 @@ class ContentStore {
     }
     return manifest;
   }
-  void dispose()=>_client.close();
+  /// Check a saved pack without any HTTP request, even if an online download
+  /// is currently in flight. Check actual playable geometry and every used
+  /// master/piece/mask digest; bundled content does not need disk cache.
+  Future<bool> verifyDownloadedLevel(LevelSpec level) async {
+    if(!level.downloadable)return true;
+    final local=ContentStore(cacheRoot:_cacheRoot,cacheOnly:true);
+    try{
+      final geometry=await local.manifest(level);
+      await local.master(level);
+      for(final piece in geometry.pieces){
+        await local.bytes(level,piece.imagePath);
+        if(piece.maskPath.isNotEmpty)await local.bytes(level,piece.maskPath);
+      }
+      return true;
+    }catch(_){return false;}
+    finally{local.dispose();}
+  }
+  void dispose(){if(_disposed)return;_disposed=true;_client.close();}
 }

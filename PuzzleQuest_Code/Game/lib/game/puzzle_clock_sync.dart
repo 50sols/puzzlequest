@@ -52,3 +52,38 @@ class PuzzleClockSnapshot {
     );
   }
 }
+
+/// Re-entry into an already running match is distinct from a late first start.
+/// A server-owned placement or a recorded exact epoch is evidence of prior
+/// entry; neither can start a match or award a result.
+bool canResumeLiveEpoch({required int epoch,required int serverNow,
+  required bool confirmed,required int? enteredEpoch,required bool hasServerPlacement}){
+  return confirmed&&epoch>0&&serverNow>=epoch&&
+      (enteredEpoch==epoch||hasServerPlacement);
+}
+
+/// Serialize pause/resume writes, including rapid background/foreground changes.
+/// A failed action must never poison the next queued action.
+class PuzzleClockActions {
+  Future<void> _tail=Future<void>.value();
+  Future<void> run(Future<void> Function() action){
+    final next=_tail.then((_)=>action());
+    _tail=next.catchError((Object _){});
+    return next;
+  }
+}
+
+/// Use a monotonic local clock and reject high-uncertainty server samples.
+/// This is a bounded estimate, not proof of simultaneous physical displays.
+class LiveStartSample {
+  const LiveStartSample(this.targetMs,this.receivedMs);
+  final int targetMs,receivedMs;
+  static LiveStartSample? estimate({required int sentMs,required int receivedMs,
+      required int epochMs,required int serverMs}){
+    final rtt=receivedMs-sentMs;
+    if(rtt<0||rtt>1000||epochMs<=0||serverMs<=0)return null;
+    return LiveStartSample(receivedMs+epochMs-serverMs-rtt~/2,receivedMs);
+  }
+  bool mayRelease(int nowMs)=>nowMs>=targetMs&&nowMs-targetMs<=500&&
+    nowMs>=receivedMs&&nowMs-receivedMs<=2200;
+}

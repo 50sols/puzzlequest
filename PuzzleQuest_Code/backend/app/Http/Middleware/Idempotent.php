@@ -19,6 +19,15 @@ final class Idempotent {
             }
             $request->attributes->set('operation_key',$key);
             $response=$next($request);
+            // Laravel's routing pipeline may render exceptions into HTTP
+            // responses before they reach this transaction boundary. Rethrow
+            // the original concurrency exception so Laravel can retry the
+            // entire operation; never commit partial writes on error.
+            if($response->getStatusCode()>=400){
+                $cause=$response->exception??null;
+                if($cause instanceof \Throwable)throw $cause;
+                throw new \Illuminate\Http\Exceptions\HttpResponseException($response);
+            }
             if($response->getStatusCode()>=200 && $response->getStatusCode()<300) DB::table('operations')->insert(['user_id'=>$uid,'operation_key'=>$key,'request_hash'=>$hash,'response'=>$response->getContent(),'status'=>$response->getStatusCode(),'created_at'=>now()]);
             return $response;
         }, 3);

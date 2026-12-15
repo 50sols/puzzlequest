@@ -192,6 +192,7 @@ final class FriendsArenaTest extends TestCase {
         $this->getJson("/api/v1/social/challenges/$id",$this->h($b))
             ->assertJsonPath('participants.0.pieces_placed',0)
             ->assertJsonPath('participants.0.pieces_total',16);
+        $this->assertSame(2,DB::table('attempts')->whereIn('id',DB::table('friend_challenge_runs')->where('challenge_id',$id)->pluck('attempt_id'))->where('state','cancelled')->whereNull('active_since')->count());
         $this->assertDatabaseCount('ledger',2); // only starting grants
     }
 
@@ -236,6 +237,44 @@ final class FriendsArenaTest extends TestCase {
         $this->postJson('/api/v1/attempts/'.$one['id'].'/events',$events,$this->h($a))->assertOk();
     }
 
+    public function test_general_challenge_uses_normal_verified_best_per_stage_without_extra_rewards(): void {
+        $a=$this->player('Alpha');$b=$this->player('Beta');
+        $this->makeFriends($a,$b);
+        $id=$this->postJson('/api/v1/social/challenges',[
+            'friend_user_id'=>$b['player']['id'],'mode'=>'general'
+        ],$this->h($a))->assertOk()->assertJsonPath('level_id',null)->json('id');
+        $this->postJson("/api/v1/social/challenges/$id/accept",[],$this->h($b))->assertOk();
+        $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($a))->assertStatus(409);
+        $this->travel(2)->seconds();
+        foreach([1,2] as $repeat){
+            $attempt=$this->postJson('/api/v1/attempts',['level_id'=>'green_valley_house_001'],$this->h($a))->assertCreated()->json();
+            $snapshot=Json::read(DB::table('attempts')->where('id',$attempt['id'])->value('snapshot'));
+            $events=array_map(static fn($p)=>['event_id'=>(string)Str::uuid(),'piece_id'=>$p['id'],'anchor'=>$p['snap_anchor_px']],$snapshot['manifest']['pieces']);
+            $complete=$this->postJson('/api/v1/attempts/'.$attempt['id'].'/events',['events'=>$events],$this->h($a))->assertOk()->assertJsonPath('state','completed')->json();
+        }
+        $detail=$this->getJson("/api/v1/social/challenges/$id",$this->h($a))->assertOk()->json();
+        $mine=collect($detail['participants'])->first(fn($p)=>(int)$p['player']['player_id']===(int)$a['player']['id']);
+        $this->assertSame(1,$mine['stages_completed']);
+        $this->assertGreaterThan(0,$mine['score']);
+        $this->assertLessThanOrEqual(1500,$mine['score']);
+        $this->travel(49)->hours();
+        app(\App\Services\FriendsArena::class)->expireGeneralChallenges();
+        $this->getJson("/api/v1/social/challenges/$id",$this->h($b))->assertOk()->assertJsonPath('state','completed')->assertJsonPath('winner_id',$a['player']['id']);
+        $this->assertSame(1,DB::table('ledger')->where('reference','like','first:%')->count());
+    }
+
+    public function test_live_lobby_expires_at_original_invitation_deadline_without_winner(): void {
+        [$a,$b,$id]=$this->livePair();
+        $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($a))->assertOk();
+        $this->travel(61)->seconds();
+        $this->getJson("/api/v1/social/challenges/$id",$this->h($a))
+            ->assertOk()->assertJsonPath('state','expired')
+            ->assertJsonPath('finish_reason','setup_timeout')->assertJsonPath('winner_id',null);
+        $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($b))->assertStatus(409);
+        $this->assertSame(1,DB::table('attempts')->whereIn('id',DB::table('friend_challenge_runs')->where('challenge_id',$id)->pluck('attempt_id'))->where('state','cancelled')->whereNull('active_since')->count());
+        $this->assertDatabaseCount('ledger',2);
+    }
+
     public function test_live_lobby_exit_cancels_without_awarding_a_win(): void {
         [$a,$b,$id]=$this->livePair();
         $this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($a))->assertOk();
@@ -263,5 +302,17 @@ final class FriendsArenaTest extends TestCase {
         $this->getJson($url,$this->h($b))->assertOk()->assertJsonPath('peer_joined',false)
             ->assertJsonCount(0,'signals');
         $this->assertDatabaseCount('friend_challenge_voice_signals',0);
+    }
+
+    public function test_unverified_start_abort_is_neutral_inside_bounded_window(): void {
+        [$a,$b,$id]=$this->livePair();
+        foreach([$a,$b] as $p)$this->postJson("/api/v1/social/challenges/$id/start",[],$this->h($p))->assertOk();
+        $this->postJson("/api/v1/social/challenges/$id/ready",[],$this->h($a))->assertOk();
+        $epoch=$this->postJson("/api/v1/social/challenges/$id/ready",[],$this->h($b))->assertOk()->json('start_at_ms');
+        foreach([$a,$b] as $p)$this->postJson("/api/v1/social/challenges/$id/ready",['ack_start_at_ms'=>$epoch],$this->h($p))->assertOk();
+        $this->travelTo(\Carbon\CarbonImmutable::createFromTimestampMs($epoch,'UTC')->addSecond());
+        $this->postJson("/api/v1/social/challenges/$id/forfeit",['setup_abort'=>true],$this->h($a))
+            ->assertOk()->assertJsonPath('state','cancelled')->assertJsonPath('finish_reason','start_unverified')->assertJsonPath('winner_id',null);
+        $this->assertDatabaseCount('ledger',2);
     }
 }

@@ -29,7 +29,7 @@ final class FriendsArenaController extends Controller {
         return $this->noStore(app(\App\Services\ArenaVoice::class)->state($this->u($r),$id,(int)($d['after']??0)));
     }
     public function voiceAction(Request $r,string $id) {
-        $d=$r->validate(['action'=>'required|in:join,leave,mute,signal',
+        $d=$r->validate(['action'=>'required|in:join,leave,mute,signal,restart',
             'muted'=>'sometimes|boolean','generation'=>'sometimes|integer|min:0',
             'kind'=>'sometimes|in:offer,answer,ice','payload'=>'sometimes|array','after'=>'sometimes|integer|min:0']);
         return $this->noStore(app(\App\Services\ArenaVoice::class)->action($this->u($r),$id,$d));
@@ -44,10 +44,10 @@ final class FriendsArenaController extends Controller {
     public function create(Request $r) {
         $d=$r->validate([
             'friend_user_id'=>'required|integer|min:1',
-            'level_id'=>'required|string|max:100',
-            'mode'=>'required|in:live,async'
+            'level_id'=>'required_unless:mode,general|nullable|string|max:100',
+            'mode'=>'required|in:live,async,general'
         ]);
-        return $this->noStore($this->arena->createChallenge($this->u($r),$d['friend_user_id'],$d['level_id'],$d['mode']));
+        return $this->noStore($this->arena->createChallenge($this->u($r),$d['friend_user_id'],$d['level_id']??null,$d['mode']));
     }
     public function challengeAccept(Request $r,string $id) {return $this->noStore($this->arena->decision($this->u($r),$id,'accept'));}
     public function challengeDecline(Request $r,string $id) {return $this->noStore($this->arena->decision($this->u($r),$id,'decline'));}
@@ -57,6 +57,7 @@ final class FriendsArenaController extends Controller {
         return $this->noStore($this->arena->liveHeartbeat($this->u($r),$id));
     }
     public function forfeit(Request $r,string $id) {
-        return $this->noStore($this->arena->forfeit($this->u($r),$id));
+        $d=$r->validate(['setup_abort'=>'sometimes|boolean']);
+        return $this->noStore($this->arena->forfeit($this->u($r),$id,(bool)($d['setup_abort']??false)));
     }
 }

@@ -4,9 +4,10 @@ import 'package:flutter/material.dart';
 /// The permanent banner lives outside this route and is not disturbed.
 class PuzzleActionBlocker extends StatelessWidget {
   const PuzzleActionBlocker({super.key,required this.busy,
-    required this.label,required this.child});
+    required this.label,required this.child,this.progress});
   final bool busy;
   final String label;
+  final double? progress;
   final Widget child;
 
   @override Widget build(BuildContext context)=>PopScope(
@@ -22,8 +23,11 @@ class PuzzleActionBlocker extends StatelessWidget {
             child:Padding(
               padding:const EdgeInsets.symmetric(horizontal:28,vertical:24),
               child:Column(mainAxisSize:MainAxisSize.min,children:[
-                const CircularProgressIndicator(),
-                const SizedBox(height:16),
+                Image.asset('assets/branding/logo.png',width:112,height:92,fit:BoxFit.contain,excludeFromSemantics:true),
+                const SizedBox(height:12),
+                SizedBox(width:160,child:LinearProgressIndicator(value:progress?.clamp(0.0,1.0).toDouble())),
+                if(progress!=null)Text('${(progress!.clamp(0.0,1.0)*100).round()}%'),
+                const SizedBox(height:12),
                 Text(label,textAlign:TextAlign.center,
                   style:const TextStyle(color:Colors.white,
                     fontWeight:FontWeight.w700,fontSize:15)),

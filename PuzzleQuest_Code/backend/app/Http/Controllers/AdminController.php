@@ -9,24 +9,24 @@ final class AdminController extends Controller {
     public const MODULES=[1=>'نظرة عامة',2=>'العوالم والمراحل',3=>'نشر أصول المراحل',4=>'المتجر والاقتصاد',5=>'المكافآت اليومية',6=>'اللاعبون والتقدم',7=>'مباني القرية',8=>'المهام والمجموعات',9=>'الإعلانات والتحقق',10=>'الخصوصية والدعم',11=>'تحديثات النظام والنسخ',12=>'الإشعارات والجدولة',13=>'إعدادات النظام',14=>'ساحة تحدي الأصدقاء'];
     public function __construct(private Settings $settings){}
     public function login(){return view('admin.login');}
-    public function authenticate(Request $r){$d=$r->validate(['email'=>'required|email:rfc','password'=>'required|string|max:256']);$a=DB::table('admins')->where('email',strtolower($d['email']))->where('active',true)->first();if(!$a||!Hash::check($d['password'],$a->password))return back()->withErrors(['login'=>'بيانات الدخول غير صحيحة'])->onlyInput('email');$r->session()->regenerate();$r->session()->put(['admin_id'=>$a->id,'admin_reauth_at'=>time()]);$this->settings->audit($a->id,'admin.login');return redirect('/admin');}
+    public function authenticate(Request $r){$d=$r->validate(['email'=>'required|email:rfc','password'=>'required|string|max:256']);$a=DB::table('admins')->where('email',strtolower($d['email']))->where('active',true)->first();if(!$a||!Hash::check($d['password'],$a->password)||(app()->isDownForMaintenance()&&$a->role!=='owner'))return back()->withErrors(['login'=>'بيانات الدخول غير صحيحة'])->onlyInput('email');$r->session()->regenerate();$r->session()->put(['admin_id'=>$a->id,'admin_reauth_at'=>time()]);$this->settings->audit($a->id,'admin.login');return redirect(app()->isDownForMaintenance()?'/admin/system-update-status':'/admin');}
     public function logout(Request $r){$r->session()->invalidate();$r->session()->regenerateToken();return redirect('/admin/login');}
     public function reauth(Request $r){$r->validate(['password'=>'required|string|max:256']);if(!Hash::check($r->input('password'),$r->attributes->get('admin')->password))return back()->withErrors(['reauth'=>'كلمة المرور غير صحيحة']);$r->session()->put('admin_reauth_at',time());return back()->with('success','تم تأكيد هويتك لمدة عشر دقائق.');}
     private function allow(Request $r,int $module,bool $write=false): void {abort_unless(isset(self::MODULES[$module]),404);$role=$r->attributes->get('admin')->role;if($role==='owner')return;$allowed=match($role){'content'=>[1,2,3,8,12],'support'=>[1,6,10],'analyst'=>[1,4,5,7,8,9],default=>[]};abort_unless(in_array($module,$allowed,true),403);if($write)abort_unless(($role==='content'&&in_array($module,[2,3,8,12],true))||($role==='support'&&$module===10),403);}
-    public function page(Request $r,int $module=1){$this->allow($r,$module);$data=[];$selected=$r->query('id');$q=$r->query('q','');
+    public function page(Request $r,int $module=1){$this->allow($r,$module);$data=[];$selected=$r->query('id');$q=$r->query('q','');$q=is_string($q)?mb_substr(trim($q),0,100):'';
         switch($module){
             case 1:$data['metrics']=['players'=>DB::table('users')->where('is_guest',false)->count(),'guests'=>DB::table('users')->where('is_guest',true)->where('status','active')->count(),'completed_attempts'=>DB::table('attempts')->where('state','completed')->count(),'published_levels'=>DB::table('levels')->where('published',true)->count(),'queued_jobs'=>DB::table('jobs')->count(),'failed_jobs'=>DB::table('failed_jobs')->count()];$data['records']=DB::table('audits')->orderByDesc('id')->limit(15)->get(['action','subject','created_at']);break;
-            case 2:$data['records']=DB::table('levels')->orderBy('world_id')->orderBy('position')->get(['id','display_code','world_id','position','published','active_revision_id']);$data['worlds']=DB::table('worlds')->orderBy('position')->get();break;
-            case 3:$data['studio_counts']=['published_studio_documents'=>DB::table('studio_documents')->where('state','published')->count(),'drafts'=>DB::table('studio_documents')->where('state','draft')->count(),'artwork_files'=>DB::table('studio_media')->count()];$data['records']=DB::table('content_revisions')->orderByDesc('created_at')->limit(100)->get(['id','level_id','revision','state','published_at']);break;
-            case 4:$data['offers']=config('puzzlequest.rules.store.offers');$data['records']=DB::table('ledger')->orderByDesc('created_at')->limit(30)->get(['user_id','reference','delta','created_at']);break;
+            case 2:$data['records']=DB::table('levels')->orderBy('world_id')->orderBy('position')->orderBy('id')->cursorPaginate(50,['id','display_code','world_id','position','published','active_revision_id'])->withQueryString();$data['worlds']=DB::table('worlds')->orderBy('position')->get();break;
+            case 3:$data['studio_counts']=['published_studio_documents'=>DB::table('studio_documents')->where('state','published')->count(),'drafts'=>DB::table('studio_documents')->where('state','draft')->count(),'artwork_files'=>DB::table('studio_media')->count()];$data['records']=DB::table('content_revisions')->orderByDesc('created_at')->orderByDesc('id')->simplePaginate(50,['id','level_id','revision','state','published_at'])->withQueryString();break;
+            case 4:$data['offers']=config('puzzlequest.rules.store.offers');$data['records']=DB::table('ledger')->orderByDesc('created_at')->orderByDesc('id')->simplePaginate(50,['user_id','reference','delta','created_at'])->withQueryString();break;
             case 5:$data['records']=collect(config('puzzlequest.rules.daily_reward.days'))->map(fn($x)=>(object)$x);break;
-            case 6:$users=DB::table('users')->select('id','name','email','is_guest','status','visibility','email_verified_at','created_at');if($q)$users->where(fn($w)=>$w->where('email','like','%'.$q.'%')->orWhere('name','like','%'.$q.'%'));$data['records']=$users->orderByDesc('id')->limit(100)->get();if($selected)$data['ledger']=DB::table('ledger')->where('user_id',$selected)->orderByDesc('created_at')->limit(50)->get();break;
-            case 7:$data['buildings']=config('puzzlequest.rules.village.buildings');$data['records']=DB::table('player_buildings')->orderByDesc('updated_at')->limit(50)->get();break;
-            case 8:$data['missions']=config('puzzlequest.rules.missions');$data['badges']=config('puzzlequest.rules.achievements.entries');$data['records']=DB::table('claims')->where('type','achievement')->orderByDesc('id')->limit(30)->get(['user_id','reference','created_at']);break;
-            case 9:$data['banner_config']=$this->settings->get('banner_ads',[]);$data['policy']=config('puzzlequest.rules.advertising');$data['ad_configuration']=app(AdConfiguration::class)->get();$data['ad_android_app_id']=AdConfiguration::ANDROID_APP_ID;$data['app_ads_txt']=app(AppAdsTxt::class)->content();$data['records']=DB::table('reward_requests')->orderByDesc('created_at')->limit(50)->get(['id','user_id','type','state','created_at','updated_at']);break;
-            case 10:$data['records']=DB::table('support_tickets')->orderByDesc('updated_at')->limit(100)->get(['id','user_id','category','title','state','created_at']);if($selected){$data['ticket']=DB::table('support_tickets')->where('id',$selected)->first();$data['replies']=DB::table('support_replies')->where('ticket_id',$selected)->orderBy('id')->get();}break;
-            case 11:$data['records']=DB::table('system_releases')->orderByDesc('created_at')->limit(30)->get(['id','version','state','backup_path','created_at']);$data['version']=app(Updates::class)->version();$data['backups']=collect(Storage::disk('local')->files('backups'))->filter(fn($x)=>str_ends_with($x,'.pqb'))->values();break;
-            case 12:$data['records']=DB::table('push_campaigns')->orderByDesc('created_at')->limit(100)->get(['id','category','state','local_wall_time','expires_at','created_at']);$data['deliveries']=DB::table('push_deliveries')->orderByDesc('updated_at')->limit(40)->get(['campaign_id','user_id','timezone','original_due_at','due_at','state','reason']);
+            case 6:$users=DB::table('users')->select('id','name','email','is_guest','status','visibility','email_verified_at','created_at');if($q)$users->where(fn($w)=>$w->where('email','like','%'.$q.'%')->orWhere('name','like','%'.$q.'%'));$data['records']=$users->orderByDesc('id')->cursorPaginate(50)->withQueryString();if($selected)$data['ledger']=DB::table('ledger')->where('user_id',$selected)->orderByDesc('created_at')->limit(50)->get();break;
+            case 7:$data['buildings']=config('puzzlequest.rules.village.buildings');$data['records']=DB::table('player_buildings')->orderByDesc('updated_at')->orderBy('user_id')->orderBy('building_id')->simplePaginate(50)->withQueryString();break;
+            case 8:$data['missions']=config('puzzlequest.rules.missions');$data['badges']=config('puzzlequest.rules.achievements.entries');$data['records']=DB::table('claims')->where('type','achievement')->orderByDesc('id')->simplePaginate(50,['user_id','reference','created_at'])->withQueryString();break;
+            case 9:$data['banner_config']=$this->settings->get('banner_ads',[]);$data['policy']=config('puzzlequest.rules.advertising');$data['ad_configuration']=app(AdConfiguration::class)->get();$data['ad_android_app_id']=AdConfiguration::ANDROID_APP_ID;$data['app_ads_txt']=app(AppAdsTxt::class)->content();$data['records']=DB::table('reward_requests')->orderByDesc('created_at')->orderByDesc('id')->simplePaginate(50,['id','user_id','type','state','created_at','updated_at'])->withQueryString();break;
+            case 10:$data['records']=DB::table('support_tickets')->orderByDesc('updated_at')->orderByDesc('id')->simplePaginate(50,['id','user_id','category','title','state','created_at'])->withQueryString();if($selected){$data['ticket']=DB::table('support_tickets')->where('id',$selected)->first();$data['replies']=DB::table('support_replies')->where('ticket_id',$selected)->orderBy('id')->simplePaginate(50,['*'],'reply_page')->withQueryString();}break;
+            case 11:$data['records']=DB::table('system_releases')->orderByDesc('created_at')->limit(30)->get(['id','version','state','backup_path','created_at']);$data['version']=app(Updates::class)->version();$data['backup_inventory']=app(Backups::class)->retentionInventory();$data['backups']=collect($data['backup_inventory']['entries'])->pluck('path')->take(30)->values();break;
+            case 12:$data['records']=DB::table('push_campaigns')->orderByDesc('created_at')->orderByDesc('id')->simplePaginate(50,['id','category','state','local_wall_time','expires_at','created_at'])->withQueryString();$data['deliveries']=DB::table('push_deliveries')->orderByDesc('updated_at')->limit(40)->get(['campaign_id','user_id','timezone','original_due_at','due_at','state','reason']);
                 if($r->attributes->get('admin')->role==='owner'){
                     $search=mb_substr(trim((string)$r->query('user_q','')),0,100);
                     // Discovery lists ALL active players; delivery requires explicit opt-in and an active device.
@@ -77,8 +77,8 @@ final class AdminController extends Controller {
                 ];
                 $data['arena_enabled']=$this->settings->get('friends_arena_enabled',true);
                 $data['records']=DB::table('friend_challenges')
-                    ->orderByDesc('created_at')->limit(80)
-                    ->get(['id','creator_id','opponent_id','level_id','mode','state','winner_id','created_at']);
+                    ->orderByDesc('created_at')->orderByDesc('id')
+                    ->simplePaginate(50,['id','creator_id','opponent_id','level_id','mode','state','winner_id','created_at'])->withQueryString();
                 break;
             case 13:$data['tab']=$r->query('tab','general');$data['settings']=DB::table('settings')->get(['key','secret','updated_at']);$data['legal']=DB::table('legal_documents')->get();$data['admins']=DB::table('admins')->get(['id','name','email','role','active']);$data['runtime']=['version'=>app(Updates::class)->version(),'PHP'=>PHP_VERSION,'Laravel'=>app()->version(),'domain'=>config('app.url'),'Firebase'=>config('puzzlequest.firebase_project'),'Google Audience'=>config('puzzlequest.google_client_id')];break;
         }
@@ -96,7 +96,7 @@ final class AdminController extends Controller {
                 }unset($field);
             }unset($form);
         }
-        if($module===2&&!empty($forms[0]['fields'][0]))$forms[0]['fields'][0]['options']=DB::table('worlds')->orderBy('position')->pluck('id')->all();
+        if($module===2&&!empty($forms[0]['fields'][0]))$forms[0]['fields'][0]['options']=$data['worlds']->pluck('id')->all();
         return view('admin.module',['module'=>$module,'title'=>self::MODULES[$module],'modules'=>self::MODULES,'admin'=>$r->attributes->get('admin'),'data'=>$data,'forms'=>$forms]);
     }
     public function action(Request $r,int $module){$this->allow($r,$module,true);$admin=$r->attributes->get('admin');$action=$r->string('action')->toString();if(in_array($module,[4,5,6,7,9,11,13,14],true)&&time()-(int)$r->session()->get('admin_reauth_at',0)>600)return back()->withErrors(['reauth'=>'أكد كلمة المرور أولًا؛ انتهت صلاحية التأكيد.']);
@@ -168,8 +168,11 @@ final class AdminController extends Controller {
                 throw new \RuntimeException('استخدم إعدادات وحدات AdMob الجديدة أدناه؛ لا يُقبل تنسيق الأرقام القديم.');
             case 'support_reply':abort_unless($module===10,403);$d=$r->validate(['id'=>'required|uuid|exists:support_tickets,id','body'=>'required|string|min:1|max:10000','state'=>'required|in:open,in_progress,waiting_for_player,resolved,closed']);DB::transaction(function()use($d,$admin){$t=DB::table('support_tickets')->where('id',$d['id'])->lockForUpdate()->first();DB::table('support_replies')->insert(['ticket_id'=>$t->id,'admin_id'=>$admin->id,'body'=>$d['body'],'created_at'=>now()]);DB::table('support_tickets')->where('id',$t->id)->update(['state'=>$d['state'],'updated_at'=>now()]);app(Notifications::class)->inbox($t->user_id,'support:'.Str::uuid(),'support',['ar'=>'رد على طلب الدعم','en'=>'Support reply'],['ar'=>'يوجد رد جديد على طلب المساعدة.','en'=>'There is a new reply to your support request.'],['screen'=>'help_support','ticket_id'=>$t->id]);});$subject=$d['id'];break;
             case 'backup':abort_unless($module===11,403);$result=app(Backups::class)->create();break;
+            case 'backup_incremental':abort_unless($module===11,403);$d=$r->validate(['base'=>'required|string|max:100','confirm'=>'required|accepted']);$result=app(Backups::class)->createIncremental($d['base']);$subject=$result['path'];break;
+            case 'backup_prune_partial':abort_unless($module===11,403);$d=$r->validate(['name'=>'required|string|max:200','confirm'=>'required|accepted']);$result=app(Backups::class)->prunePartialReviewed($d['name']);$subject=$result['path'];break;
+            case 'backup_prune':abort_unless($module===11,403);$d=$r->validate(['name'=>'required|string|max:100','confirm'=>'required|accepted']);$result=app(Backups::class)->pruneReviewed($d['name']);$subject=$result['path'];break;
             case 'update_verify':abort_unless($module===11,403);$r->validate(['archive'=>'required|file|max:524288']);$result=app(Updates::class)->verify($r->file('archive')->getRealPath());$subject=$result['id'];break;
-            case 'update_install':abort_unless($module===11,403);$d=$r->validate(['id'=>'required|uuid','confirm'=>'required|accepted']);$result=app(Updates::class)->install($d['id']);$subject=$d['id'];break;
+            case 'update_install':abort_unless($module===11,403);$d=$r->validate(['id'=>'required|uuid','confirm'=>'required|accepted','browser_fallback'=>'sometimes|boolean']);$result=$r->boolean('browser_fallback')?app(Updates::class)->install($d['id']):app(Updates::class)->enqueue($d['id']);$subject=$d['id'];if(($result['state']??null)==='queued'){$this->settings->audit($admin->id,'update.queued',$subject,['version'=>$result['version']]);return redirect('/admin/system-update-status');}break;
             case 'campaign':
                 abort_unless($module===12,403);
                 $d=$r->validate([
@@ -238,6 +241,43 @@ final class AdminController extends Controller {
             case 'legal_gate':$r->validate(['reviewed'=>'required|accepted']);if(DB::table('legal_documents')->where('approved',true)->whereNotNull('published_at')->count()!==8)throw new \RuntimeException('اعتمد وانشر الصفحات الأربع باللغتين أولًا.');$this->settings->set('legal_approved',true);$this->settings->set('delete_enabled',$r->boolean('delete_enabled'));return ['legal_approved'=>true];
             default:throw new \RuntimeException('Unknown settings group');
         }
+    }
+    public function updateStatus(Request $r){$this->allow($r,11);$updates=app(Updates::class);$records=DB::table('system_releases')->orderByDesc('created_at')->limit(10)->get(['id','version','state','backup_path','sha256','updated_at','error']);$evidence=[];if(app()->isDownForMaintenance())foreach($records as$row){$e=$updates->recoveryEvidence($row);if($e)$evidence[$row->id]=$e;}return response()->view('admin.update-status',['records'=>$records,'version'=>$updates->version(),'busy'=>$updates->operationBusy(),'scheduler'=>Updates::schedulerReady(),'maintenance'=>app()->isDownForMaintenance(),'recovery_options'=>$updates->recoveryOptions(),'recovery_evidence'=>$evidence])->header('Cache-Control','private, no-store');}
+    public function downloadRecoveryBackup(Request $r,string $id){
+        $this->allow($r,11,true);$admin=$r->attributes->get('admin');
+        $d=$r->validate(['password'=>'required|string|max:256','confirm'=>'required|accepted']);
+        if(!Hash::check($d['password'],$admin->password))return redirect('/admin/system-update-status')->withErrors(['recovery'=>'كلمة المرور غير صحيحة']);
+        $stage='verify';
+        try{
+            $backup=app(Updates::class)->recoveryBackup($id);
+            // Local encrypted archive, not user-supplied MIME or a remote disk.
+            // BinaryFileResponse avoids a second MIME probe on opaque PQB bytes.
+            $stage='response';
+            $path=Storage::disk('local')->path($backup['path']);
+            $response=response()->download($path,basename($backup['path']),[
+                'Content-Type'=>'application/octet-stream',
+                'Cache-Control'=>'private, no-store',
+            ]);
+            $stage='audit';
+            $this->settings->audit($admin->id,'update.recovery_backup_download',$id,['sha256'=>$backup['sha256']]);
+            return $response;
+        }catch(\Throwable $e){
+            // Log only the fixed operation stage and exception class, not the
+            // private filesystem path, password, archive or exception message.
+            \Illuminate\Support\Facades\Log::warning('pq.recovery.backup_download_refused',['stage'=>$stage,'exception'=>get_class($e)]);
+            return redirect('/admin/system-update-status')->withErrors(['recovery'=>'تعذر تنزيل النسخة الموثقة ('.$stage.'). لا تستخدم نسخة غير موثقة.']);
+        }
+    }
+    public function recoverUpdate(Request $r){
+        $this->allow($r,11,true);$admin=$r->attributes->get('admin');
+        $d=$r->validate(['id'=>'required|uuid','action'=>'required|in:cancel_pre_apply,finish,resume,resume_browser,cancel_unstarted','password'=>'required|string|max:256','confirm'=>'required|accepted']);
+        if(!Hash::check($d['password'],$admin->password))return redirect('/admin/system-update-status')->withErrors(['recovery'=>'كلمة المرور غير صحيحة']);
+        try{
+            $this->settings->audit($admin->id,'update.recovery_requested',$d['id'],['action'=>$d['action']]);
+            $result=app(Updates::class)->recoverInterrupted($d['id'],$d['action']);
+            $this->settings->audit($admin->id,'update.recovery_completed',$d['id'],$result);
+            return redirect('/admin/system-update-status')->with('success',($result['queued']??false)?'تم تأكيد الاستئناف؛ ينتظر المجدول.':'تم إنهاء مرحلة الاسترجاع بأمان.');
+        }catch(\Throwable $e){return redirect('/admin/system-update-status')->withErrors(['recovery'=>'لم يتم إنهاء الاسترجاع؛ راجع الحالة. لا تعِد تطبيق التحديث.']);}
     }
     public function downloadBackup(Request $r,string $name){abort_unless($r->attributes->get('admin')->role==='owner',403);abort_unless(preg_match('/^[A-Za-z0-9-]+\.pqb$/D',$name)&&Storage::disk('local')->exists('backups/'.$name),404);return Storage::disk('local')->download('backups/'.$name);}
     public function supportImage(Request $r,string $id){$this->allow($r,10);$t=DB::table('support_tickets')->where('id',$id)->first();abort_unless($t&&$t->image_path&&Storage::disk('local')->exists($t->image_path),404);return response()->file(Storage::disk('local')->path($t->image_path),['Cache-Control'=>'no-store']);}

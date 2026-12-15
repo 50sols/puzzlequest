@@ -65,6 +65,13 @@ final class ArenaVoice {
                 return;
             }
             if(!$mine->voice_joined)Json::fail('voice_consent_required',409);
+            if($action==='restart'){
+                if((int)($d['generation']??-1)!==(int)$c->voice_generation)return;
+                // One generation reset wins concurrent reconnect requests.
+                DB::table('friend_challenges')->where('id',$id)->increment('voice_generation');
+                DB::table('friend_challenge_voice_signals')->where('challenge_id',$id)->delete();
+                return;
+            }
             if($action==='mute'){
                 DB::table('friend_challenge_runs')->where('id',$mine->id)->update([
                     'voice_muted'=>(bool)($d['muted']??true),'updated_at'=>now()]);
@@ -87,10 +94,16 @@ final class ArenaVoice {
                 if(!is_string($sdp)||strlen($sdp)>24000||!str_starts_with($sdp,'v=0')||
                     preg_match('/^m=video\s/im',$sdp))Json::fail('voice_audio_only',422);
                 $payload=['sdp'=>$sdp];
-                if(DB::table('friend_challenge_voice_signals')->where('challenge_id',$id)
-                    ->where('generation',$c->voice_generation)->where('kind',$kind)->exists())
+                $prior=DB::table('friend_challenge_voice_signals')->where('challenge_id',$id)
+                    ->where('generation',$c->voice_generation)->where('kind',$kind)->first();
+                if($prior){
+                    if((int)$prior->sender_id===$uid&&Json::read($prior->payload)===$payload)return;
                     Json::fail('voice_signal_already_sent',409);
+                }
             }
+            if($kind==='ice'&&DB::table('friend_challenge_voice_signals')->where('challenge_id',$id)
+                ->where('generation',$c->voice_generation)->where('sender_id',$uid)->where('kind','ice')->get(['payload'])
+                ->contains(fn($signal)=>Json::read($signal->payload)===$payload))return;
             if(DB::table('friend_challenge_voice_signals')->where('challenge_id',$id)
                 ->where('generation',$c->voice_generation)->count()>=160)
                 Json::fail('voice_signal_limit',429);

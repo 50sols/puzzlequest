@@ -102,21 +102,26 @@ class RewardedAdsService {
   /// No interstitial is shown on opening the app, during puzzle play or exit.
   static Future<void> showBetweenLevels(PuzzleSession session,String attemptId) async {
     final policy=PuzzleAdPolicy.instance;
-    if(!policy.interstitialEnabled || !policy.canServe ||
+    final bearer=session.api.token;
+    bool current()=>session.foreground&&bearer!=null&&session.api.token==bearer&&!session.offline;
+    if(!current()||!policy.interstitialEnabled || !policy.canServe ||
        !session.authenticated || session.offline)return;
     final unit=policy.unit('interstitial');
     if(unit==null)return;
     try {
       final decision=await session.api.post('ads/interstitial/authorize',
           {'attempt_id':attemptId});
-      if(decision['eligible']!=true)return;
+      if(!current()||decision['eligible']!=true)return;
       final loaded=Completer<InterstitialAd?>();
+      var abandoned=false;
       await MobileAds.instance.initialize();
+      if(!current())return;
       await InterstitialAd.load(adUnitId:unit,request:const AdRequest(),
         adLoadCallback:InterstitialAdLoadCallback(
           onAdLoaded:(ad){
-            if(loaded.isCompleted){unawaited(ad.dispose());}
-            else loaded.complete(ad);
+            if(abandoned||loaded.isCompleted||!current()){
+              unawaited(ad.dispose());if(!loaded.isCompleted)loaded.complete(null);
+            }else loaded.complete(ad);
           },
           onAdFailedToLoad:(_){
             if(!loaded.isCompleted)loaded.complete(null);
@@ -124,8 +129,9 @@ class RewardedAdsService {
         ),
       );
       final ad=await loaded.future.timeout(const Duration(seconds:6),
-        onTimeout:()=>null);
+        onTimeout:(){abandoned=true;return null;});
       if(ad==null)return;
+      if(!current()||!policy.interstitialEnabled||!policy.canServe){await ad.dispose();return;}
       final done=Completer<void>();
       ad.fullScreenContentCallback=FullScreenContentCallback<InterstitialAd>(
         onAdDismissedFullScreenContent:(_){
@@ -157,11 +163,19 @@ class RewardedAdsService {
   }
 
   Future<Map<String,dynamic>> _showRewarded({required String attemptId,required String kind}) async {
+    final bearer=session.api.token;
+    final originalPlayer=session.player['id'];
+    bool sameAccount()=>session.api.token==bearer&&session.player['id']==originalPlayer;
+    bool active()=>sameAccount()&&session.foreground&&!session.offline;
+    void ensureActive(){if(!active())throw const RewardedAdException('unavailable');}
+    ensureActive();
     // Re-check publisher settings and privacy consent on an explicit ad tap.
     // Never bypass the live-gate, Google UMP or server-authoritative reward.
     if(!testAds && session.authenticated && !session.offline){
       await PuzzleAdPolicy.instance.ensurePrivacyConsent();
+      ensureActive();
       await PuzzleAdPolicy.instance.refresh(session.api);
+      ensureActive();
     }
     if(!PuzzleAdPolicy.instance.rewardedEnabled)throw const RewardedAdException('not_ready');
     if (testAds) {
@@ -172,14 +186,16 @@ class RewardedAdsService {
       throw const RewardedAdException('not_ready');
     // Persist only a genuinely earned impression while Google SSV is pending.
     // This survives navigation and process death without issuing another ad.
-    final playerId=session.player['id'];
+    final playerId=originalPlayer;
     final pendingKey=playerId==null?null:'pq.rewarded.pending.$playerId.$attemptId.$kind';
     final SharedPreferences? pendingPrefs=pendingKey==null
         ? null : await SharedPreferences.getInstance();
+    ensureActive();
     final saved=pendingKey==null?null:pendingPrefs?.getString(pendingKey);
     if(saved!=null && saved.isNotEmpty){
       try{
-        final outcome=await _checkReward(saved);
+        final outcome=await _checkReward(saved,expectedBearer:bearer);
+        ensureActive();
         if(outcome['ad_not_completed']==true ||
             (outcome['confirmed']==true && (kind!='full_image' ||
             !arr(outcome['entitlements']).any((e)=>
@@ -190,6 +206,7 @@ class RewardedAdsService {
         // activation failed or the player navigated before opening it.
         return outcome;
       }catch(_){
+        ensureActive();
         return {'verification_pending':true,'reward_request_id':saved};
       }
     }
@@ -202,11 +219,14 @@ class RewardedAdsService {
       // A delayed Google callback may have credited the same first-time reward
       // after the previous attempt timed out. Never show a second ad for it.
       if(kind=='bonus_coins' && e.message=='bonus_already_claimed'){
+        ensureActive();
         await session.refreshPlayer();
+        ensureActive();
         return {'already_granted':true};
       }
       rethrow;
     }
+    ensureActive();
     final rewardId='${request['reward_request_id']}';
     final ssv=obj(request['ssv']);
     final unit='${request['ad_unit']}';
@@ -214,11 +234,14 @@ class RewardedAdsService {
     // If a prior attempt was verified, grant its outcome without another ad.
     if(request['reused']==true){
       try{
-        final previous=await _checkReward(rewardId);
+        final previous=await _checkReward(rewardId,expectedBearer:bearer);
+        ensureActive();
         if(previous['confirmed']==true)return previous;
       }catch(_){ /* Prior attempt may have failed before showing an ad. */ }
     }
+    ensureActive();
     await MobileAds.instance.initialize();
+    ensureActive();
     final loaded=Completer<RewardedAd>();
     var timedOut=false;
     try {
@@ -252,6 +275,7 @@ class RewardedAdsService {
     final earnedOnDevice=Completer<void>();
     Future<bool>? persistedEarnedProof;
     try {
+      ensureActive();
       await ad.setServerSideOptions(ServerSideVerificationOptions(
         userId:'${ssv['user_id']}', customData:'${ssv['custom_data']}',
       ));
@@ -265,6 +289,7 @@ class RewardedAdsService {
           }
         },
       );
+      ensureActive();
       await ad.show(onUserEarnedReward:(_, reward) {
         // SDK acknowledgement is UX-only: NEVER credit the wallet here.
         if(!earnedOnDevice.isCompleted)earnedOnDevice.complete();
@@ -298,9 +323,11 @@ class RewardedAdsService {
         // An already signed server grant remains valid, even if disk fails.
       }
     }
+    ensureActive();
     if(!earnedOnDevice.isCompleted){
       try {
-        final outcome=await _checkReward(rewardId);
+        final outcome=await _checkReward(rewardId,expectedBearer:bearer);
+        ensureActive();
         if(outcome['confirmed']==true)return outcome;
       }catch(_){}
       return {'ad_not_completed':true,'reward_request_id':rewardId};
@@ -317,11 +344,13 @@ class RewardedAdsService {
         return true;
       }
       return false;
-    }).timeout(const Duration(seconds:10),onTimeout:()=>false);
+    },isActive:active).timeout(const Duration(seconds:10),onTimeout:()=>false);
+    ensureActive();
     if(confirmed && grantedResponse!=null){
       final result=RewardGrantResult.fromServer(rewardId,grantedResponse!);
       if(result['confirmed']==true){
-        await _refreshConfirmedBalance();
+        await _refreshConfirmedBalance(expectedBearer:bearer);
+        ensureActive();
         if(pendingPrefs!=null && pendingKey!=null && kind!='full_image'){
           await pendingPrefs.remove(pendingKey);
         }
@@ -352,6 +381,9 @@ class RewardedAdsService {
     bool Function()? isActive,
     PendingRewardWatcher watcher=const PendingRewardWatcher(),
   }) async {
+    final bearer=session.api.token;
+    final playerId=session.player['id'];
+    bool active()=>bearer!=null&&session.api.token==bearer&&session.player['id']==playerId&&session.foreground&&(isActive?.call()??true);
     final result=await watcher.watch(() async {
       final response=await session.api.get('ads/requests/$requestId');
       final request=obj(response['request']);
@@ -360,18 +392,18 @@ class RewardedAdsService {
         throw const FormatException('Reward request binding mismatch');
       }
       return RewardGrantResult.fromServer(requestId,response);
-    },requestId:requestId,isActive:isActive);
+    },requestId:requestId,isActive:active);
+    if(!active())return {'verification_pending':true,'reward_request_id':requestId};
     if(result['confirmed']==true){
-      await _refreshConfirmedBalance();
+      await _refreshConfirmedBalance(expectedBearer:bearer);
+      if(!active())return {'verification_pending':true,'reward_request_id':requestId};
       if(kind!='full_image'){
-        final playerId=session.player['id'];
         if(playerId!=null){
           final prefs=await SharedPreferences.getInstance();
           await prefs.remove('pq.rewarded.pending.$playerId.$attemptId.$kind');
         }
       }
     } else if(result['ad_not_completed']==true){
-      final playerId=session.player['id'];
       if(playerId!=null){
         final prefs=await SharedPreferences.getInstance();
         await prefs.remove('pq.rewarded.pending.$playerId.$attemptId.$kind');
@@ -382,28 +414,43 @@ class RewardedAdsService {
 
   static bool _backgroundChecking=false;
   static final Set<String> _backgroundConfirmed={};
+  static String? _backgroundBearer;
+  static int _backgroundCursor=0;
+  static bool _balanceRefreshPending=false;
 
   /// Session-wide, passive recovery continues even after leaving the result
   /// screen; no ad can be re-shown and no client-side grant is possible.
   static Future<void> reconcilePendingInBackground(PuzzleSession session) async {
-    if(_backgroundChecking || !session.authenticated || session.offline)return;
+    if(_backgroundChecking || !session.foreground || !session.authenticated || session.offline)return;
+    final bearer=session.api.token;
+    if(_backgroundBearer!=bearer){_backgroundBearer=bearer;_backgroundConfirmed.clear();_backgroundCursor=0;_balanceRefreshPending=false;}
     final playerId=session.player['id'];
     if(playerId==null)return;
     _backgroundChecking=true;
     try{
       final prefs=await SharedPreferences.getInstance();
       final prefix='pq.rewarded.pending.$playerId.';
-      final keys=prefs.getKeys().where((k)=>k.startsWith(prefix)).take(12);
-      var newlyGranted=false;
-      for(final key in keys){
+      final keys=prefs.getKeys().where((k){
+        if(!k.startsWith(prefix))return false;
+        final id=prefs.getString(k);
+        return id!=null&&id.isNotEmpty&&!_backgroundConfirmed.contains('$playerId:$id');
+      }).toList()..sort();
+      final start=keys.isEmpty?0:_backgroundCursor%keys.length;
+      final batch=List.generate(keys.length.clamp(0,12).toInt(),(i)=>keys[(start+i)%keys.length]);
+      _backgroundCursor=start+batch.length;
+      for(final key in batch){
+        if(!session.foreground||session.api.token!=bearer)return;
         final requestId=prefs.getString(key);
         if(requestId==null||requestId.isEmpty)continue;
+        if(_backgroundConfirmed.contains('$playerId:$requestId'))continue;
         try{
-          final response=await session.api.get('ads/requests/$requestId')
+          final response=await session.api.get('ads/requests/$requestId',background:true)
             .timeout(const Duration(seconds:5));
+          if(session.api.token!=bearer||!session.foreground)return;
           final outcome=RewardGrantResult.fromServer(requestId,response);
           if(outcome['confirmed']==true){
-            if(_backgroundConfirmed.add('$playerId:$requestId'))newlyGranted=true;
+            if(_backgroundConfirmed.length>=256)_backgroundConfirmed.remove(_backgroundConfirmed.first);
+            if(_backgroundConfirmed.add('$playerId:$requestId'))_balanceRefreshPending=true;
             // Keep the proof until the original screen consumes it, especially
             // for full-image entitlements awaiting activation.
           }else if(outcome['ad_not_completed']==true){
@@ -411,9 +458,10 @@ class RewardedAdsService {
           }
         }catch(_){/* Intermittent network failure is not a denied reward. */}
       }
-      if(newlyGranted){
-        try{await session.refreshPlayer().timeout(const Duration(seconds:6));}
-        catch(_){/* A later session refresh retries. */}
+      if(_balanceRefreshPending&&session.api.token==bearer&&session.foreground){
+        try{await session.refreshPlayer(background:true).timeout(const Duration(seconds:6));
+          if(session.api.token==bearer)_balanceRefreshPending=false;
+        }catch(_){/* Keep pending until a later authenticated refresh succeeds. */}
       }
     }finally{_backgroundChecking=false;}
   }
@@ -428,15 +476,19 @@ class RewardedAdsService {
     }catch(_){ /* Storage issues must not suppress a valid preview. */ }
   }
 
-  Future<Map<String,dynamic>> _checkReward(String requestId) async {
+  Future<Map<String,dynamic>> _checkReward(String requestId,{required String? expectedBearer}) async {
+    if(session.api.token!=expectedBearer)throw const RewardedAdException('unavailable');
     final response=await session.api.get('ads/requests/$requestId')
       .timeout(const Duration(seconds:6));
     final result=RewardGrantResult.fromServer(requestId,response);
-    if(result['confirmed']==true)await _refreshConfirmedBalance();
+    if(session.api.token!=expectedBearer)throw const RewardedAdException('unavailable');
+    if(result['confirmed']==true)await _refreshConfirmedBalance(expectedBearer:expectedBearer);
+    if(session.api.token!=expectedBearer)throw const RewardedAdException('unavailable');
     return result;
   }
 
-  Future<void> _refreshConfirmedBalance() async {
+  Future<void> _refreshConfirmedBalance({required String? expectedBearer}) async {
+    if(expectedBearer==null||session.api.token!=expectedBearer)return;
     try {
       await session.refreshPlayer().timeout(const Duration(seconds:5));
     }catch(_){

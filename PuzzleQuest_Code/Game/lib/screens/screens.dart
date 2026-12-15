@@ -93,7 +93,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   final Set<String> _offlineTaskLoading={};
   final Set<String> _offlineTaskBusy={};
   final Set<String> _offlineAdPreparing={};
-  Timer? _offlineTaskTimer;
   bool _preparingNavigation=false;
   bool _completionPending = false;
   bool _bonusCoinsClaimed = false;
@@ -102,13 +101,14 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   bool _bonusAutoChecking=false;
 
   Future<void> _recoverBonusAutomatically() async {
-    if(!mounted || id!=7 || !s.authenticated)return;
+    if(!mounted || id!=7 || !s.authenticated||!s.foreground||!(ModalRoute.of(context)?.isCurrent??true))return;
+    final bearer=s.api.token;
     final attempt='${obj(widget.extra['result'])['id']??''}';
     if(attempt.isEmpty || _bonusCoinsClaimed)return;
     try{
       final saved=await RewardedAdsService(s).pendingRewardId(
         attemptId:attempt,kind:'bonus_coins');
-      if(saved!=null && mounted)_trackBonusVerification(attempt,saved);
+      if(saved!=null&&mounted&&s.api.token==bearer&&s.foreground&&(ModalRoute.of(context)?.isCurrent??true))_trackBonusVerification(attempt,saved);
     }catch(_){/* Return to result later; the proof is stored locally. */}
   }
 
@@ -126,11 +126,13 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
 
   Future<void> _verifyBonusAutomatically(String attempt,String rewardId) async {
+    final bearer=s.api.token;
     try{
       final status=await RewardedAdsService(s).waitForGrant(
         attemptId:attempt,kind:'bonus_coins',requestId:rewardId,
-        isActive:()=>mounted && id==7 && _pendingBonusRewardId==rewardId);
-      if(!mounted || _pendingBonusRewardId!=rewardId)return;
+        isActive:()=>mounted&&id==7&&s.foreground&&s.api.token==bearer&&
+          (ModalRoute.of(context)?.isCurrent??true)&&_pendingBonusRewardId==rewardId);
+      if(!mounted||s.api.token!=bearer||!s.foreground||!(ModalRoute.of(context)?.isCurrent??true)||_pendingBonusRewardId!=rewardId)return;
       if(status['confirmed']==true){
         setState((){
           _bonusCoinsClaimed=true;
@@ -149,7 +151,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
 
   @override void didChangeAppLifecycleState(AppLifecycleState state){
-    if(state==AppLifecycleState.resumed)unawaited(_refreshVisible());
+    if(state==AppLifecycleState.resumed){unawaited(_refreshVisible());unawaited(_refreshRecentActivity());}
+    if(state==AppLifecycleState.resumed&&id==21&&mounted&&(ModalRoute.of(context)?.isCurrent??true)){
+      setState((){if(_otpWait==0)_resendAvailableAt=null;});
+    }
     if(state==AppLifecycleState.resumed && id==7){
       unawaited(_recoverBonusAutomatically());
     }
@@ -162,20 +167,40 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   bool _showBadges = false;
   String _leaderboardScope='global';
   bool _badgeGlow=false,_marqueeLeft=false;
-  Timer? _cosmeticTicker;
-  Timer? _visibleDataTicker;
+  Map<String,dynamic> _recentPublicEvent={};
+  DateTime? _recentPublicVerified;
+  bool _recentPublicLoading=false;
+  DateTime? _recentPublicAttempt;
+  Future<void> _refreshRecentActivity() async {
+    if(id!=2||!mounted||_recentPublicLoading||!s.foreground||s.offline||!(ModalRoute.of(context)?.isCurrent??true))return;
+    final now=DateTime.now();
+    if(_recentPublicAttempt!=null&&now.difference(_recentPublicAttempt!)<Duration(seconds:s.activityRefreshSeconds))return;
+    _recentPublicAttempt=now;
+    _recentPublicLoading=true;
+    try{
+      final data=await s.api.get('activity/recent',background:true);
+      if(mounted&&s.foreground&&(ModalRoute.of(context)?.isCurrent??true))setState((){_recentPublicEvent=obj(data['event']);_recentPublicVerified=DateTime.now();});
+    }catch(_){/* Keep the last verified public event briefly, not an empty row. */}
+    finally{_recentPublicLoading=false;}
+  }
   bool _visibleRefreshing=false;
+  DateTime? _visibleRefreshAt;
   Future<void> _refreshVisible() async {
     if(!mounted||_visibleRefreshing||!s.foreground||!s.authenticated||s.offline||s.busy||
-       id==6||!(ModalRoute.of(context)?.isCurrent??true))return;
+       id==6||s.gameplayMounted||!(ModalRoute.of(context)?.isCurrent??true))return;
+    final now=DateTime.now();
+    if(_visibleRefreshAt!=null&&now.difference(_visibleRefreshAt!)<Duration(seconds:s.visibleRefreshSeconds))return;
+    _visibleRefreshAt=now;
     _visibleRefreshing=true;
+    final bearer=s.api.token;
     try{
       await s.refreshVisibleSession(catalog:const {2,3,4,5,32}.contains(id));
-      final paths=List<String>.of(_queries.keys);
+      if(!mounted||s.api.token!=bearer||!s.foreground||!(ModalRoute.of(context)?.isCurrent??true))return;
+      final paths=_queries.keys.where((path)=>const {'missions','collections','village','shop','rewards/daily','inbox'}.contains(path)).toList();
       final fresh=await Future.wait(paths.map((path)async{
-        try{return MapEntry(path,await s.fetch(path,path));}catch(_){return MapEntry<String,Map<String,dynamic>?>(path,null);}
+        try{return MapEntry(path,await s.fetch(path,path,background:true));}catch(_){return MapEntry<String,Map<String,dynamic>?>(path,null);}
       }));
-      if(mounted&&(ModalRoute.of(context)?.isCurrent??true))setState((){
+      if(mounted&&s.api.token==bearer&&s.foreground&&(ModalRoute.of(context)?.isCurrent??true))setState((){
         for(final entry in fresh){if(entry.value!=null&&_queries.containsKey(entry.key))_queries[entry.key]=Future.value(entry.value!);}
       });
     }finally{_visibleRefreshing=false;}
@@ -190,21 +215,45 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   int get id=>widget.id;
   int _seenRecoveryEpoch=0;
   int _seenCatalogEpoch=0;
+  String? _seenBearer;
+  int _screenIdentityEpoch=0;
+  bool _seenRevoked=false;
   @override void didUpdateWidget(covariant ScreenPage oldWidget){
     super.didUpdateWidget(oldWidget);
     if(!identical(oldWidget.session,widget.session)){
       oldWidget.session.removeListener(_onRecoveredSession);
+      oldWidget.session.scheduler.remove(this);
+      _registerVisibleTasks();
       _seenRecoveryEpoch=widget.session.recoveryEpoch;
       _seenCatalogEpoch=widget.session.catalogEpoch;
+      _seenBearer=widget.session.api.token;
       widget.session.addListener(_onRecoveredSession);
       _queries.clear();
+      _visibleRefreshAt=null;
+      _recentPublicAttempt=null;
+      _recentPublicVerified=null;
+      _recentPublicEvent={};
+      _offlineTasks.clear();
     }
   }
   void _onRecoveredSession(){
     if(!mounted)return;
+    final bearerChanged=_seenBearer!=widget.session.api.token||_seenRevoked!=widget.session.reauthenticationRequired;
+    if(bearerChanged){
+      _seenBearer=widget.session.api.token;_seenRevoked=widget.session.reauthenticationRequired;_screenIdentityEpoch++;
+      _visibleRefreshAt=null;
+      _recentPublicAttempt=null;
+      _recentPublicVerified=null;
+      _recentPublicEvent={};
+      _offlineTasks.clear();_offlineTaskBusy.clear();_offlineAdPreparing.clear();
+      _pendingBonusAttemptId=null;_pendingBonusRewardId=null;_bonusCoinsClaimed=false;
+      _consentLoaded=false;_supportAttachment=null;
+      _nameField.clear();_emailField.clear();_passwordField.clear();_confirmPasswordField.clear();
+      _codeField.clear();_titleField.clear();_descriptionField.clear();
+    }
     final recovered=widget.session.recoveryEpoch!=_seenRecoveryEpoch;
     final catalogUpdated=widget.session.catalogEpoch!=_seenCatalogEpoch;
-    if(!recovered&&!catalogUpdated)return;
+    if(!recovered&&!catalogUpdated&&!bearerChanged)return;
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     _seenCatalogEpoch=widget.session.catalogEpoch;
     if(catalogUpdated){
@@ -221,7 +270,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     // Already visible worlds and village imagery react to newly published
     // server revisions. Only recovery invalidates personal-data queries.
     setState((){
-      if(recovered)_queries.clear();
+      if(recovered||bearerChanged)_queries.clear();
     });
   }
   Future<void> _navigate(int target,[Map<String,dynamic> extra=const {}]) async {
@@ -242,11 +291,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       }
       if((target==2||target==3||target==4||target==5) &&
          s.authenticated&&!s.offline){
-        try{
-          await s.refreshCatalog().timeout(const Duration(seconds:18));
-        }catch(_){
-          // Keep showing previously authorized cached stages if offline.
-        }
+        unawaited(s.refreshCatalog().catchError((Object _){}));
       }
       if(!mounted)return;
     }finally{
@@ -367,7 +412,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         }),
       )));
     }
-    final showGameFooter=(id>=2 && id<=17) || (id>=25 && id<=42);
+    final showGameFooter=((id>=2 && id<=17) || (id>=25 && id<=42)) && !(id==6&&widget.extra['challenge_mode']=='live');
     return _blocking(Scaffold(
       bottomNavigationBar:showGameFooter?_bottomNavigation():null,
       body:PQBackdrop(bright:[2,3,4].contains(id),child:SafeArea(bottom:false,child:Column(children:[
@@ -526,11 +571,29 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     case 40:return _consent();case 41:return PlayerWalletScreen(session:s);
     case 42:return FriendsArenaScreen(
       session:s,initialFriendCode:widget.extra['friend_code']?.toString(),
-      onPlay:(challengeId,levelId,mode)=>_navigate(6,{
-        'level':levelId,'challenge':challengeId,'challenge_mode':mode}),
+      onPlay:(challengeId,levelId,mode)=>unawaited(_openArenaAttempt(challengeId,levelId,mode)),
       onSelectStage:(level)=>showFriendChallengePicker(context,s,level));
     default:return PQEmpty(text:_title());
   }}
+  bool _openingArenaAttempt=false;
+  Future<void> _openArenaAttempt(String challengeId,String levelId,String mode)async{
+    if(_openingArenaAttempt||s.activeGameplayChallenge!=null||s.offline||s.reauthenticationRequired)return;
+    final session=s,reservation=Object();
+    if(!session.claimArenaNavigation(reservation))return;
+    _openingArenaAttempt=true;
+    final bearer=s.api.token;
+    try{
+      final match=await s.api.get('social/challenges/$challengeId');
+      if(!mounted||s.api.token!=bearer||s.activeGameplayChallenge!=null||match['state']!='accepted'||match['mode']!=mode||match['level_id']!=levelId)return;
+      if(s.level(levelId)==null)await s.refreshCatalog();
+      if(!mounted||s.api.token!=bearer||s.activeGameplayChallenge!=null||s.level(levelId)==null||!s.foreground)return;
+      await _navigate(6,{'level':levelId,'challenge':challengeId,'challenge_mode':mode,
+        if(mode=='live'&&match['phase']=='active'&&match['start_confirmed']==true)'setup_remaining_ms':45000
+        else if(mode=='live'&&number(match['setup_deadline_ms'])>0&&number(match['server_time_ms'])>0)
+          'setup_remaining_ms':number(match['setup_deadline_ms'])-number(match['server_time_ms'])});
+    }catch(e){if(mounted&&s.api.token==bearer)_notice(_errorText(e));}
+    finally{session.releaseArenaNavigation(reservation);_openingArenaAttempt=false;}
+  }
   Widget _scroll(Widget child)=>SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,8,16,24),child:child);
   Widget _stack(List<Widget> children)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children);
   Widget _splash() => LayoutBuilder(builder: (context, bounds) {
@@ -649,13 +712,14 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     await _navigate(4,{'world':worldId});
   }
 
-  Future<void> _refreshWorldTask(String id) async {
+  Future<void> _refreshWorldTask(String id,{bool background=false}) async {
     if(!mounted || !s.authenticated || s.offline ||
-       _offlineTaskLoading.contains(id))return;
+       s.worldDownloads.stateFor(id).finished || _offlineTaskLoading.contains(id))return;
+    final bearer=s.api.token;
     _offlineTaskLoading.add(id);
     try {
-      final result=await s.api.get('offline-downloads/$id/status');
-      if(mounted)setState(()=>_offlineTasks[id]=OfflineDownloadTask.fromServer(result));
+      final result=await s.api.get('offline-downloads/$id/status',background:background);
+      if(mounted&&s.api.token==bearer)setState(()=>_offlineTasks[id]=OfflineDownloadTask.fromServer(result));
     }catch(_){/* Unreachable server never creates a local permission. */}
     finally{_offlineTaskLoading.remove(id);}
   }
@@ -797,6 +861,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         ?s.tr('جارٍ تجهيز الإعلان','Preparing ad')
         :state.running?s.tr('جارٍ التحميل','Downloading')
         :complete?s.tr('جاهز أوفلاين','Available offline')
+        :state.error=='pack_incomplete'?s.tr('إصلاح ملفات العالم','Repair world files')
         :s.tr('العبها أوفلاين','Play offline');
       return HomeOfflineButton(
         tapKey:ValueKey('download-world-$id'),
@@ -811,7 +876,14 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         downloadPercent:state.percent,
         onPressed:interactive?(){
           if(s.authenticated&&!s.offline){
-            unawaited(_watchWorldDownload(id));
+            if(state.error=='pack_incomplete'){
+              unawaited(()async{
+                await showPuzzleMessage(context,s.tr(
+                  'بعض ملفات العالم المحفوظة ناقصة أو تالفة. سيتم استخدام الملفات السليمة الموجودة، وتطبق شروط التحميل الحالية من السيرفر.',
+                  'Some saved world files are missing or damaged. Valid files are reused; current server download requirements still apply.'));
+                if(mounted)await _watchWorldDownload(id);
+              }());
+            }else{unawaited(_watchWorldDownload(id));}
           }else{
             unawaited(showPuzzleMessage(context,s.tr(
               'سجّل الدخول واتصل بالإنترنت لمشاهدة إعلانات المكافأة وفتح اللعب أوفلاين.',
@@ -920,7 +992,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
               return Row(children:[
                 Expanded(child:HomePlayButton(
                   height:actionHeight,
-                  label:'Play',
+                  label:s.tr('العب','Play'),
                   onPressed:()=>unawaited(_openHomeWorldLevels(active)))),
                 SizedBox(width:10*scale),
                 Expanded(child:_worldDownloadCta(
@@ -951,35 +1023,28 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     });
   });
   Widget _recentActivityTicker(double scale){
-    if(!s.authenticated||s.offline)return const SizedBox.shrink();
-    return FutureBuilder<Map<String,dynamic>>(
-      future:_queries.putIfAbsent('activity/recent',
-        ()=>s.api.get('activity/recent')),
-      builder:(context,snapshot){
-        final event=obj(snapshot.data?['event']);
-        if(event.isEmpty)return const SizedBox.shrink();
-        final kind='${event['type']??''}';
-        final title=switch(kind){
-          'level'=>s.tr('أكمل مرحلة جديدة','completed a new stage'),
-          'mission'=>s.tr('حصل على مكافأة مهمة','claimed a mission reward'),
-          _=>s.tr('جمع مكافأة اليوم','claimed today’s reward'),
-        };
-        return Container(
-          clipBehavior:Clip.hardEdge,
-          decoration:BoxDecoration(
-            color:PQColors.gold.withValues(alpha:.12),
-            borderRadius:BorderRadius.circular(9)),
-          child:AnimatedSlide(
-            offset:Offset(_marqueeLeft?-.18:.18,0),
-            duration:const Duration(seconds:6),curve:Curves.linear,
-            child:Center(child:Text(
-              '✦ ${event['player_name']} · $title ✦',
-              maxLines:1,overflow:TextOverflow.ellipsis,
-              style:TextStyle(color:PQColors.gold,
-                fontSize:math.max(9,10*scale),fontWeight:FontWeight.bold))),
-          ),
-        );
-      },
+    final fresh=_recentPublicVerified!=null&&DateTime.now().difference(_recentPublicVerified!)<Duration(seconds:s.activityRefreshSeconds*2);
+    final event=fresh?_recentPublicEvent:<String,dynamic>{};
+    final kind='${event['type']??''}';
+    final title=switch(kind){
+      'level'=>s.tr('أكمل مرحلة جديدة','completed a new stage'),
+      'mission'=>s.tr('حصل على مكافأة مهمة','claimed a mission reward'),
+      'daily'=>s.tr('جمع مكافأة اليوم','claimed today’s reward'),
+      _=>'',
+    };
+    final message=event.isNotEmpty&&title.isNotEmpty
+      ?'✦ ${event['player_name']} · $title ✦'
+      :s.offline?s.tr('أنت تلعب بدون إنترنت','You are playing offline')
+      :s.tr('✦ أخبار اللاعبين على السيرفر ✦','✦ Server-wide player activity ✦');
+    return Container(
+      clipBehavior:Clip.hardEdge,
+      decoration:BoxDecoration(color:PQColors.gold.withValues(alpha:.12),
+        borderRadius:BorderRadius.circular(9)),
+      child:AnimatedSlide(offset:s.reduceMotion?Offset.zero:Offset(_marqueeLeft?-.18:.18,0),
+        duration:s.reduceMotion?Duration.zero:const Duration(seconds:6),
+        curve:Curves.linear,
+        child:Center(child:Text(message,maxLines:1,overflow:TextOverflow.ellipsis,
+          style:TextStyle(color:PQColors.gold,fontSize:math.max(9,10*scale),fontWeight:FontWeight.bold)))),
     );
   }
   Widget _homeHeader(double scale){
@@ -1371,13 +1436,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   Widget _worldCategoryTile(Map<String,dynamic> category,
       List<(String,String,String,Color)> worlds,
       Map<dynamic,dynamic> catalog){
-    final image='${category['image_url']??''}';
+    final image=obj(category['image']);
     final title=localized(category['title'],s.arabic);
-    final photo=image.startsWith('https://')
-      ?Image.network(image,fit:BoxFit.cover,
-        errorBuilder:(_,__,___)=>Image.asset(
-          'assets/branding/logo.png',fit:BoxFit.contain))
-      :Image.asset('assets/branding/logo.png',fit:BoxFit.contain);
+    final photo=_CachedCategoryArtwork(key:ValueKey(image['sha256']??category['id']),entry:image);
     return Semantics(button:worlds.isNotEmpty,label:'$title • ${worlds.length}',
       child:InkWell(
         key:ValueKey('world-category-${category['id']}'),
@@ -1437,8 +1498,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     final first=obj(world?['first_level']);
     final firstTitle=first.isEmpty?'':localized(first['title'],s.arabic);
     final requirement=published && levels.isEmpty
-      ?s.tr('المراحل قيد التجهيز · ${first['display_code']??'—'} · $firstTitle',
-            'Stages coming soon · ${first['display_code']??'—'} · $firstTitle')
+      ?(s.offline||s.catalogData.isEmpty||number(world?['playable_level_count'])>0
+        ?s.tr('تعذر عرض المراحل الآن','Stages temporarily unavailable')
+        :s.tr('المراحل قيد التجهيز · ${first['display_code']??'—'} · $firstTitle',
+            'Stages coming soon · ${first['display_code']??'—'} · $firstTitle'))
       :published
         ?s.tr('اختر مرحلة من هذا العالم', 'Choose a stage from this world')
         :s.tr('بانتظار نشر العالم ومراحله', 'Awaiting published world content');
@@ -1541,7 +1604,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       final world=s.worlds.map(obj).where((row)=>row['id']==_levelWorldId).toList();
       final first=world.isNotEmpty?obj(world.first['first_level']):<String,dynamic>{};
       final name=first.isEmpty?'':localized(first['title'],s.arabic);
-      final description=s.tr(
+      final uncertain=s.offline||s.catalogData.isEmpty||(world.isNotEmpty&&number(world.first['playable_level_count'])>0);
+      final description=uncertain?s.tr('تعذر تحميل المراحل حاليًا. سيتم التحديث عند عودة الاتصال.','Stages are temporarily unavailable. The catalog will refresh on reconnect.'):s.tr(
         'العالم مفتوح للعرض. المرحلة الأولى: ${first['display_code']??'—'} · $name. '
         'ستصبح متاحة للعب بعد اعتماد حزمة البازل من لوحة الإدارة.',
         'World is open for preview. First stage: ${first['display_code']??'—'} · $name. '
@@ -1646,9 +1710,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       size: size, color: earned ? Colors.white : Colors.white38),
   );
 
-  Future<void> _challengeFriendFor(LevelSpec level) async {
-    await showFriendChallengePicker(context,s,level);
-  }
   Widget _levelGridTile(LevelSpec level,int position,int stars){
     final playable=level.unlocked || stars>0;
     final completed=stars>0;
@@ -1683,14 +1744,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                   style:TextStyle(color:Colors.white,fontSize:19,
                     fontWeight:FontWeight.w800,
                     shadows:lighting.textShadows))),
-                Positioned(top:0,right:0,child:IconButton(
-                  key:ValueKey('challenge-stage-${level.id}'),
-                  onPressed:()=>unawaited(_challengeFriendFor(level)),
-                  tooltip:s.tr('تحدي صديق في هذه المرحلة','Challenge a friend on this stage'),
-                  constraints:const BoxConstraints.tightFor(width:38,height:38),
-                  padding:EdgeInsets.zero,
-                  icon:const Icon(Icons.sports_esports_rounded,
-                    color:PQColors.gold,size:23))),
                 if(completed)Positioned(left:0,right:0,bottom:4,
                   child:Row(mainAxisAlignment:MainAxisAlignment.center,
                     textDirection:TextDirection.ltr,children:[
@@ -1710,7 +1763,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     );
   }
   LevelSpec? get _currentLevel=>widget.extra['challenge']!=null?s.level('${widget.extra['level']??''}'):s.practiceMode
-      ? (s.localLevel('${widget.extra['level']??''}') ?? s.level('${widget.extra['level']??''}'))
+      ? (s.level('${widget.extra['level']??''}') ?? s.localLevel('${widget.extra['level']??''}'))
       : s.level('${widget.extra['level']??''}');
   Widget _levelPreview() {
     final level = _currentLevel;
@@ -1787,11 +1840,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             Expanded(child: PQAction(label: s.tr('ابدأ المرحلة', 'Start Level'), icon: Icons.play_arrow,
               onPressed: level.unlocked ? () => _navigate(6, {'level': level.id}) : null)),
             const SizedBox(width:8),
-            IconButton(
-              key:const ValueKey('preview-challenge-friend'),
-              tooltip:s.tr('تحدي صديق','Challenge a friend'),
-              color:PQColors.gold,icon:const Icon(Icons.sports_esports_rounded),
-              onPressed:()=>unawaited(_challengeFriendFor(level))),
             PopupMenuButton<String>(
               tooltip: s.tr('خيارات المرحلة', 'Level options'),
               onSelected: (action) {
@@ -1854,6 +1902,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     final challengeId=widget.extra['challenge']?.toString();
     final gameplay = PuzzleGameplay(key:_gameplayKey,level:level,session:s,
       challengeId:challengeId,challengeMode:widget.extra['challenge_mode']?.toString(),
+      setupRemainingMs:widget.extra['setup_remaining_ms'] is int?widget.extra['setup_remaining_ms'] as int:null,
       practice:challengeId==null&&practice,offlineTicket:widget.extra['offline']==true&&!practice,
       onExit:()=>Navigator.pop(context),
       onLocalCompleted: () {
@@ -2115,7 +2164,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
 
   Widget _data(String path,Widget Function(Map<String,dynamic>) builder){
     const safeOffline={'missions','collections','village','shop','rewards/daily','leaderboard/weekly'};
-    if(!s.authenticated){
+    if(!s.authenticated||s.reauthenticationRequired){
       if(s.offlineGuest && safeOffline.contains(path)){
         return _unavailableRewardData(path,needsAccount:true);
       }
@@ -2123,6 +2172,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         'Sign in or play as guest to view your data'));
     }
     return FutureBuilder<Map<String,dynamic>>(
+      key:ValueKey('$_screenIdentityEpoch:$path'),
       future:_queries.putIfAbsent(path,()=>s.fetch(path,path)),
       builder:(ctx,snapshot){
         final stored=s.cached(path);
@@ -2606,7 +2656,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   ]));
   Widget _chest()=>_scroll(_stack([
     Image.asset('assets/images/chest.png',height:180,errorBuilder:(context,error,stackTrace)=>const Icon(Icons.card_giftcard,size:120)),
-    const PQSectionTitle(text:'300 Coins + 2 Hints'),
+    PQSectionTitle(text:s.tr('300 عملة + تلميحان','300 Coins + 2 Hints')),
     PQCard(child:Text(s.tr('يُفتح مرة واحدة بعد إكمال المراحل الخمس وجمع 10 نجوم على الأقل.','Claim once after completing all five stages and earning at least ten stars.'))),
     PQAction(label:s.tr('استلام الصندوق','Claim Chest'),onPressed:()=>_perform(()async{await s.mutate('rewards/chest/claim');})),
   ]));
@@ -2773,13 +2823,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   picker.XFile? _supportAttachment;
   String? _otpChallengeId;
   DateTime? _resendAvailableAt;
-  Timer? _otpTicker;
   @override void initState(){
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if(widget.id!=1&&widget.id!=6&&widget.id!=41&&widget.id!=42){
-      _visibleDataTicker=Timer.periodic(const Duration(seconds:6),(_)=>unawaited(_refreshVisible()));
-    }
+    _registerVisibleTasks();
     if(widget.id==7){
       WidgetsBinding.instance.addPostFrameCallback((_){
         unawaited(_recoverBonusAutomatically());
@@ -2787,28 +2834,13 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     }
     if(widget.id==2){
       WidgetsBinding.instance.addPostFrameCallback((_){
-        for(final world in _homeWorldIds()) {
-          unawaited(_refreshWorldTask(world));
-        }
-      });
-      _cosmeticTicker=Timer.periodic(const Duration(seconds:6),(_){
-        if(!mounted)return;
-        setState((){
-          _badgeGlow=!_badgeGlow;
-          _marqueeLeft=!_marqueeLeft;
-          // Re-read changing server counters, never mint rewards locally.
-          _queries.remove('missions');
-          _queries.remove('activity/recent');
-        });
-      });
-      _offlineTaskTimer=Timer.periodic(const Duration(seconds:15),(_){
-        if(mounted && s.authenticated && !s.offline){
-          unawaited(_refreshWorldTask(s.selectedWorldId));
-        }
+        unawaited(_refreshRecentActivity());
+        if(mounted)unawaited(_refreshWorldTask(s.selectedWorldId));
       });
     }
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     _seenCatalogEpoch=widget.session.catalogEpoch;
+    _seenBearer=widget.session.api.token;
     widget.session.addListener(_onRecoveredSession);
     final available=_homeWorldIds();
     final initial=math.max(0,available.indexOf(widget.session.selectedWorldId));
@@ -2820,15 +2852,39 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     if(widget.id==21){
     _otpChallengeId=obj(widget.extra['challenge'])['challenge_id'] as String?;
     if(_otpChallengeId!=null)_resendAvailableAt=DateTime.now().add(const Duration(seconds:60));
-    _otpTicker=Timer.periodic(const Duration(seconds:1),(_){if(mounted)setState((){});});
   }}
+  void _registerVisibleTasks(){
+    bool visible()=>mounted&&s.foreground&&(ModalRoute.of(context)?.isCurrent??true);
+    if(!const {1,6,41,42}.contains(widget.id)){
+      s.scheduler.register(this,'visible',seconds:()=>s.visibleRefreshSeconds,
+        enabled:()=>visible()&&s.authenticated&&!s.offline&&!s.busy&&!s.gameplayMounted,
+        run:_refreshVisible);
+    }
+    if(widget.id==21){
+      s.scheduler.register(this,'otp-ui',seconds:()=>1,
+        enabled:()=>visible()&&_resendAvailableAt!=null,
+        run:()async{if(mounted)setState((){if(_otpWait==0)_resendAvailableAt=null;});});
+    }
+    if(widget.id==2){
+      s.scheduler.register(this,'cosmetic',seconds:()=>6,
+        enabled:()=>visible()&&!s.reduceMotion,
+        run:()async{if(mounted)setState((){_badgeGlow=!_badgeGlow;_marqueeLeft=!_marqueeLeft;});});
+      s.scheduler.register(this,'activity',seconds:()=>s.activityRefreshSeconds,
+        enabled:()=>visible()&&!s.offline,run:_refreshRecentActivity);
+      s.scheduler.register(this,'world-status',seconds:()=>s.visibleRefreshSeconds,
+        enabled:()=>visible()&&s.authenticated&&!s.offline&&
+          _offlineTaskBusy.contains(s.selectedWorldId)&&
+          !s.worldDownloads.stateFor(s.selectedWorldId).finished,
+        run:()=>_refreshWorldTask(s.selectedWorldId,background:true));
+    }
+  }
   int get _otpWait => _resendAvailableAt==null?0:math.max(0,_resendAvailableAt!.difference(DateTime.now()).inSeconds+1);
   @override void dispose(){
     WidgetsBinding.instance.removeObserver(this);
     widget.session.removeListener(_onRecoveredSession);
     _nameField.dispose();_emailField.dispose();_passwordField.dispose();_confirmPasswordField.dispose();
-    _otpTicker?.cancel();_offlineTaskTimer?.cancel();
-    _cosmeticTicker?.cancel();_visibleDataTicker?.cancel();_codeField.dispose();_titleField.dispose();_descriptionField.dispose();
+    s.scheduler.remove(this);
+    _codeField.dispose();_titleField.dispose();_descriptionField.dispose();
     _homeScenePages.dispose();
     _homeCollectionPages.dispose();
     _collectionWorldPages.dispose();
@@ -2913,7 +2969,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         await s.verifyOtp(_otpChallengeId??'',_codeField.text.trim(),purpose);_home();
       })),
       const SizedBox(height:8),
-      PQAction(label:_otpWait>0?'${s.tr('إعادة الإرسال بعد','Resend in')} $_otpWait s':s.tr('إعادة إرسال الرمز','Resend code'),outlined:true,
+      PQAction(label:_otpWait>0?'${s.tr('إعادة الإرسال بعد','Resend in')} $_otpWait ${s.tr('ث','s')}':s.tr('إعادة إرسال الرمز','Resend code'),outlined:true,
         onPressed:_otpWait>0?null:()=>_perform(()async{
           final result=await s.requestOtp('${widget.extra['email']}',purpose);
           _otpChallengeId='${obj(result['challenge']).isNotEmpty?obj(result['challenge'])['challenge_id']:result['challenge_id']}';
@@ -3020,7 +3076,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       outlined:true,onPressed:()=>_navigate(29)),
   ]));
   Widget _editProfile()=>_scroll(_stack([
-    const PQSectionTitle(text:'Edit Profile'),
+    PQSectionTitle(text:s.tr('تعديل الملف الشخصي','Edit Profile')),
     _field(s.tr('اسم العرض','Display Name'),_nameField),
     PQAction(label:s.tr('حفظ الاسم','Save Name'),onPressed:()=>_perform(()async{
       await s.saveProfile({'name':_nameField.text.trim()});
@@ -3030,7 +3086,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       title:Text(s.tr('ملف عام','Public Profile')),
       subtitle:Text(s.tr('الافتراضي خاص','Private by default')),
       onChanged:(v)=>_perform(()async{await s.saveProfile({'visibility':v?'public':'private'});}))),
-    const PQSectionTitle(text:'Preferred World'),
+    PQSectionTitle(text:s.tr('العالم المفضل','Preferred World')),
     for(final world in s.worlds)
       PQCard(child:ListTile(title:Text(localized(obj(world)['title'],s.arabic)),
         selected:s.player['preferred_world']==obj(world)['id'],
@@ -3049,7 +3105,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       content:Text(s.tr('اختر كلمة المرور أو رمز تحقق عبر البريد الإلكتروني.','Use your password or an email verification code.')),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:Text(s.tr('إلغاء','Cancel'))),
         TextButton(onPressed:()=>Navigator.pop(ctx,'password'),child:Text(s.tr('كلمة المرور','Password'))),
-        FilledButton(onPressed:()=>Navigator.pop(ctx,'otp'),child:const Text('Email OTP'))],
+        FilledButton(onPressed:()=>Navigator.pop(ctx,'otp'),child:Text(s.tr('رمز البريد الإلكتروني','Email OTP')))],
     ));
     if(method==null)return false;
     final field=TextEditingController();
@@ -3097,7 +3153,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         title:Text(s.tr('تحقق من بريدك الجديد','Verify your new email')),
         content:TextField(controller:code,keyboardType:TextInputType.number,
           maxLength:6,inputFormatters:[FilteringTextInputFormatter.digitsOnly],
-          decoration:const InputDecoration(labelText:'OTP')),
+          decoration:InputDecoration(labelText:s.tr('رمز التحقق','OTP'))),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:Text(s.tr('إلغاء','Cancel'))),
           FilledButton(onPressed:()=>Navigator.pop(ctx,code.text),child:Text(s.tr('تأكيد','Confirm')))],
       ));
@@ -3111,7 +3167,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     } catch(e){_notice(_errorText(e));}
   }
   Widget _privacy()=>_scroll(_stack([
-    const PQSectionTitle(text:'Privacy & Security'),
+    PQSectionTitle(text:s.tr('الخصوصية والأمان','Privacy & Security')),
     PQCard(child:SwitchListTile(value:s.player['visibility']=='public',
       title:Text(s.tr('إظهار النتائج في الترتيب العام','Public Leaderboard Profile')),
       onChanged:(v)=>_perform(()async{await s.saveProfile({'visibility':v?'public':'private'});}))),
@@ -3121,13 +3177,13 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         outlined:true,onPressed:()=>_perform(()async{
           await PuzzleAdPolicy.instance.showPrivacyOptions();
         })),
-    const PQSectionTitle(text:'Signed-in Devices'),
+    PQSectionTitle(text:s.tr('الأجهزة المسجل دخولها','Signed-in Devices')),
     _dataInlineDevices(),
     PQAction(label:s.tr('تسجيل خروج بقية الأجهزة','Log Out Other Devices'),outlined:true,onPressed:()=>_perform(()async{
       if(!await _reauth())return;
       await s.mutate('account/devices/revoke',{'others':true,'confirm':true});_reload('account/devices');
     })),
-    const PQSectionTitle(text:'Export My Data'),
+    PQSectionTitle(text:s.tr('تصدير بياناتي','Export My Data')),
     PQAction(label:s.tr('طلب تصدير البيانات ZIP','Request Data Export ZIP'),outlined:true,onPressed:()=>_perform(()async{
       if(!await _reauth())return;
       await s.mutate('account/exports');_reload('account/exports');
@@ -3230,18 +3286,18 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     ]));
   }
   Widget _support()=>_data('support/tickets',(data)=>_scroll(_stack([
-    const PQSectionTitle(text:'Help & Support'),
+    PQSectionTitle(text:s.tr('المساعدة والدعم','Help & Support')),
     const PQCard(child:Text('info@50sols.com')),
     DropdownButtonFormField<String>(initialValue:_supportCategory,
       decoration:InputDecoration(labelText:s.tr('نوع المشكلة','Issue category')),
-      items:const [
-        DropdownMenuItem(value:'account_login',child:Text('Account & Login')),
-        DropdownMenuItem(value:'gameplay_progress',child:Text('Gameplay & Progress')),
-        DropdownMenuItem(value:'rewards_points',child:Text('Rewards & Points')),
-        DropdownMenuItem(value:'ads',child:Text('Ads')),
-        DropdownMenuItem(value:'privacy_data',child:Text('Privacy & Data')),
-        DropdownMenuItem(value:'technical_issue',child:Text('Technical Issue')),
-        DropdownMenuItem(value:'other',child:Text('Other')),
+      items:[
+        DropdownMenuItem(value:'account_login',child:Text(s.tr('الحساب وتسجيل الدخول','Account & Login'))),
+        DropdownMenuItem(value:'gameplay_progress',child:Text(s.tr('اللعب والتقدم','Gameplay & Progress'))),
+        DropdownMenuItem(value:'rewards_points',child:Text(s.tr('المكافآت والنقاط','Rewards & Points'))),
+        DropdownMenuItem(value:'ads',child:Text(s.tr('الإعلانات','Ads'))),
+        DropdownMenuItem(value:'privacy_data',child:Text(s.tr('الخصوصية والبيانات','Privacy & Data'))),
+        DropdownMenuItem(value:'technical_issue',child:Text(s.tr('مشكلة تقنية','Technical Issue'))),
+        DropdownMenuItem(value:'other',child:Text(s.tr('أخرى','Other'))),
       ],onChanged:(v)=>setState(()=>_supportCategory=v??'technical_issue')),
     _field(s.tr('عنوان المشكلة','Issue title'),_titleField),
     _field(s.tr('وصف المشكلة','Description'),_descriptionField,lines:4),
@@ -3264,7 +3320,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       _titleField.clear();_descriptionField.clear();_supportAttachment=null;
       _reload('support/tickets');
     })),
-    const PQSectionTitle(text:'My Support Requests'),
+    PQSectionTitle(text:s.tr('طلبات الدعم الخاصة بي','My Support Requests')),
     for(final item in arr(data['data']))PQCard(child:ListTile(
       title:Text('${obj(item)['title']}'),subtitle:Text('${obj(item)['state']}'),
       onTap:()=>_showTicket('${obj(item)['id']}'),
@@ -3397,7 +3453,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       // Push controls, request OS permission, or submit consent to the
       // production account from this separate test-signed application.
       return _scroll(_stack([
-        const PQSectionTitle(text:'Privacy Consent'),
+        PQSectionTitle(text:s.tr('الموافقة على الخصوصية','Privacy Consent')),
         PQCard(child:Text(s.tr(
           'دي نسخة QA منفصلة، وإشعارات الهاتف فيها غير مفعّلة لأن Firebase التجريبي مش مرتبط بالتطبيق. لتفعيل إشعارات الجهاز استخدم تحديث PuzzleQuest الأصلي من Google Play، وافتح «خيارات الخصوصية» ووافق على الإشعارات. نسخة QA لا تغيّر موافقتك المحفوظة.',
           'This separate QA app has no real Firebase Push configuration. To receive device alerts, use the original Google Play build with Firebase configured and explicitly enable notifications in Privacy Consent. QA does not change your saved consent.'))),
@@ -3414,7 +3470,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       _consentLoaded=true;
     }
     return _scroll(_stack([
-    const PQSectionTitle(text:'Privacy Consent'),
+    PQSectionTitle(text:s.tr('الموافقة على الخصوصية','Privacy Consent')),
     PQCard(child:SwitchListTile(title:Text(s.tr('الإشعارات الاختيارية','Optional notifications')),
       value:_push,onChanged:(v)=>setState(()=>_push=v))),
     PQCard(child:SwitchListTile(
@@ -3545,3 +3601,19 @@ class _HomePlayShineState extends State<_HomePlayShine> with SingleTickerProvide
 }
 
 
+
+class _CachedCategoryArtwork extends StatefulWidget {
+  const _CachedCategoryArtwork({super.key,required this.entry});
+  final Map<String,dynamic> entry;
+  @override State<_CachedCategoryArtwork> createState()=>_CachedCategoryArtworkState();
+}
+class _CachedCategoryArtworkState extends State<_CachedCategoryArtwork>{
+  final _store=StudioArtworkStore();
+  late final _image=_store.fileFor(widget.entry);
+  @override void dispose(){_store.dispose();super.dispose();}
+  @override Widget build(BuildContext context)=>FutureBuilder(future:_image,builder:(_,snapshot){
+    final file=snapshot.data;
+    return file==null?Image.asset('assets/branding/logo.png',fit:BoxFit.contain):
+      Image.file(file,fit:BoxFit.cover,gaplessPlayback:true);
+  });
+}

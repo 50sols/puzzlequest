@@ -26,6 +26,14 @@ Route::get('/admin/login',[AdminController::class,'login']);Route::post('/admin/
 Route::middleware('administrator')->group(function(){
     $categories=\App\Http\Controllers\WorldCategoryController::class;
     Route::get('/admin/world-categories',[$categories,'index']);
+    Route::get('/admin/performance-center',[\App\Http\Controllers\PerformanceCenterController::class,'index'])->middleware('throttle:30,1');
+    Route::post('/admin/performance-center',[\App\Http\Controllers\PerformanceCenterController::class,'save'])->middleware('throttle:admin-login');
+    Route::get('/admin/performance-center/capacity',[\App\Http\Controllers\PerformanceCenterController::class,'index'])->middleware('throttle:30,1');
+    Route::post('/admin/performance-center/capacity',[\App\Http\Controllers\PerformanceCenterController::class,'saveCapacity'])->middleware('throttle:admin-login');
+    Route::get('/admin/system-update-status',[AdminController::class,'updateStatus'])->middleware('throttle:30,1');
+    Route::post('/admin/system-update-recovery',[AdminController::class,'recoverUpdate'])->middleware('throttle:admin-login');
+    Route::post('/admin/system-update-backup/{id}',[AdminController::class,'downloadRecoveryBackup'])->whereUuid('id')->middleware('throttle:admin-login');
+    Route::get('/admin/catalog-visibility',[\App\Http\Controllers\CatalogVisibilityController::class,'index'])->middleware('throttle:30,1');
     Route::post('/admin/world-categories',[$categories,'save']);
     Route::post('/admin/world-categories/assign',[$categories,'assign']);
     Route::post('/admin/world-categories/update-policy',[$categories,'updatePolicy']);

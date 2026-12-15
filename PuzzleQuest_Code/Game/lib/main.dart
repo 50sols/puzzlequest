@@ -36,33 +36,49 @@ class PuzzleQuestApp extends StatefulWidget {
 }
 
 class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObserver {
-  Timer? _rewardRecoveryTimer;
-  Timer? _arenaInvitationTimer;
-  Timer? _updateCheckTimer;
   bool _appUpdateStarted=false,_updateChecking=false,_updatePolicyFailed=false;
   bool _updateRequired=false,_showingChallengeRequest=false;
   String _appStoreUrl='';
+  DateTime? _lastPolicyAttempt;
+  int _policyFailures=0;
   final Set<String> _handledChallengeRequests={};
 
   Future<void> _checkAppUpdate() async {
     if(_updateChecking||!widget.session.ready||!mounted)return;
     _updateChecking=true;
+    _lastPolicyAttempt=DateTime.now();
     try{
       final platform=Theme.of(context).platform==TargetPlatform.iOS?'ios':'android';
       final info=await PackageInfo.fromPlatform();
+      widget.session.api.clientVersion='${info.version}+${info.buildNumber}';
       final build=int.tryParse(info.buildNumber);
       if(build==null)throw const FormatException('Invalid installed version code');
-      final policy=await widget.session.api.get('app/update-policy?platform=$platform');
-      final minBuild=number(policy['min_version_code']);
+      final prefs=await SharedPreferences.getInstance();
+      final policyKey='puzzlequest.update_policy.$platform';
+      final knownMinimum=prefs.getInt('$policyKey.minimum');
+      if(knownMinimum!=null&&mounted){
+        setState((){
+          _updateRequired=build<knownMinimum;
+          _appStoreUrl=prefs.getString('$policyKey.url')??'';
+        });
+      }
+      final policy=await widget.session.api.get('app/update-policy?platform=$platform').timeout(const Duration(seconds:6));
+      final rawMinimum=policy['min_version_code'];
+      final minBuild=rawMinimum is int?rawMinimum:int.tryParse('$rawMinimum');
+      if(minBuild==null||minBuild<0||policy['platform']!=platform){
+        throw const FormatException('Invalid update policy');
+      }
       final url='${policy['store_url']??''}';
+      await prefs.setInt('$policyKey.minimum',minBuild);
+      await prefs.setString('$policyKey.url',url.startsWith('https://')?url:'');
       if(!mounted)return;
       setState((){
         _updateRequired=build<minBuild;
         _appStoreUrl=url.startsWith('https://')?url:'';
-        _updatePolicyFailed=false;
+        _updatePolicyFailed=false;_policyFailures=0;
       });
     }catch(_){
-      if(mounted)setState(()=>_updatePolicyFailed=true);
+      if(mounted)setState((){_updatePolicyFailed=true;_policyFailures=(_policyFailures+1).clamp(1,5).toInt();});
     }finally{
       _updateChecking=false;
     }
@@ -71,20 +87,37 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
   bool _arenaPolling=false;
   String? _openingLiveId;
   int _arenaPlayerId=0,_seenArenaPushEpoch=0;
+  String? _arenaBearer;
+  BuildContext? _invitationContext;
+  void _invalidateArenaIdentity(){
+    final session=widget.session;
+    final uid=number(session.player['id']);
+    if(_arenaBearer==session.api.token&&_arenaPlayerId==uid&&!session.reauthenticationRequired)return;
+    _arenaBearer=session.api.token;_arenaPlayerId=uid;
+    _handledChallengeRequests.clear();_openedLiveChallenges.clear();
+    final dialog=_invitationContext;
+    if(dialog!=null){WidgetsBinding.instance.addPostFrameCallback((_){
+      if(dialog.mounted&&(ModalRoute.of(dialog)?.isCurrent??false))Navigator.pop(dialog);
+    });}
+  }
   final Set<String> _openedLiveChallenges={};
 
   void _onArenaPush(){
+    _invalidateArenaIdentity();
     final epoch=widget.session.arenaNotificationEpoch;
     if(epoch==_seenArenaPushEpoch)return;
     _seenArenaPushEpoch=epoch;
-    if(_inForeground)unawaited(_pollChallengeInvitations());
+    if(_inForeground)unawaited(_pollChallengeInvitations(priority:true));
   }
 
   Future<void> _openLiveChallenge(Map<String,dynamic> match) async {
     final session=widget.session;
+    final bearer=session.api.token;
     final id='${match['id']??''}',levelId='${match['level_id']??''}';
     if(id.isEmpty||levelId.isEmpty||_openingLiveId!=null||
        _openedLiveChallenges.contains(id)||session.activeGameplayChallenge!=null)return;
+    final reservation=Object();
+    if(!session.claimArenaNavigation(reservation))return;
     _openingLiveId=id;
     try{
       // A published stage can have changed since login. Fetch the real
@@ -92,42 +125,49 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
       if(session.level(levelId)==null||!session.level(levelId)!.downloadable){
         await session.refreshCatalog();
       }
-      if(!mounted||!_inForeground||session.level(levelId)==null||session.offline)return;
+      if(!mounted||!_inForeground||_updateRequired||session.reauthenticationRequired||session.api.token!=bearer||session.level(levelId)==null||session.offline)return;
       final nav=_navigator.currentState;
       if(nav==null)return;
       final replacing=session.gameplayMounted;
-      if(!await session.prepareForLiveChallenge()||!mounted||!_inForeground)return;
+      if(!await session.prepareForLiveChallenge()||!mounted||!_inForeground||_updateRequired||session.reauthenticationRequired||session.api.token!=bearer)return;
       _openedLiveChallenges.add(id);
       final route=MaterialPageRoute<void>(builder:(_)=>ScreenPage(
         session:session,id:6,extra:{
           'level':levelId,'challenge':id,'challenge_mode':'live',
+          // An already active match gets a bounded local reload budget,
+          // not a new server setup deadline. Gameplay verifies prior entry.
+          if(match['phase']=='active'&&match['start_confirmed']==true)
+            'setup_remaining_ms':45000
+          else if(number(match['setup_deadline_ms'])>0&&number(match['server_time_ms'])>0)
+            'setup_remaining_ms':number(match['setup_deadline_ms'])-number(match['server_time_ms']),
         }));
       if(replacing&&nav.canPop()){
-        unawaited(nav.pushReplacement(route));
+        await nav.pushReplacement(route);
       }else{
-        unawaited(nav.push(route));
+        await nav.push(route);
       }
     }catch(_){
       // Retry the verified match feed; never enter an unverified stage.
-    }finally{_openingLiveId=null;}
+    }finally{session.releaseArenaNavigation(reservation);_openingLiveId=null;}
   }
 
-  Future<void> _pollChallengeInvitations() async {
+  Future<void> _pollChallengeInvitations({bool priority=false}) async {
     final session=widget.session;
-    if(_arenaPolling||_showingChallengeRequest||_updateRequired||_updatePolicyFailed||
+    if(_arenaPolling||_showingChallengeRequest||_updateRequired||
        !session.ready||!_startupComplete||!session.authenticated||
-       session.guest||session.offline||!mounted||!_inForeground||
+       session.guest||session.offline||session.reauthenticationRequired||!mounted||!_inForeground||
        session.activeGameplayChallenge!=null||_navigator.currentContext==null)return;
     _arenaPolling=true;
     try{
+      final bearer=session.api.token;
       final uid=number(session.player['id']);
-      if(uid!=_arenaPlayerId){
-        _arenaPlayerId=uid;
-        _handledChallengeRequests.clear();_openedLiveChallenges.clear();
-      }
-      final result=await session.api.get('social/live');
-      if(!mounted||!_inForeground||uid!=number(session.player['id']))return;
+      _invalidateArenaIdentity();
+      final result=await session.api.get('social/live',background:!priority);
+      if(!mounted||!_inForeground||session.api.token!=bearer||uid!=number(session.player['id']))return;
       final feed=arr(result['challenges']).map(obj).toList();
+      final activeIds=feed.map((entry)=>'${entry['id']}').toSet();
+      _handledChallengeRequests.retainAll(activeIds);
+      _openedLiveChallenges.retainAll(activeIds);
       final live=feed.where((entry)=>entry['state']=='accepted'&&entry['mode']=='live'&&
         !_openedLiveChallenges.contains('${entry['id']}')).toList();
       if(live.isNotEmpty){await _openLiveChallenge(live.first);return;}
@@ -139,15 +179,25 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
       final id='${invite['id']}';
       _handledChallengeRequests.add(id);
       _showingChallengeRequest=true;
+      Timer? expiryTimer;
       final choice=await showDialog<bool>(
         context:_navigator.currentContext!,barrierDismissible:false,
-        builder:(ctx)=>AlertDialog(
+        builder:(ctx){
+          _invitationContext=ctx;
+          final deadline=number(invite['setup_deadline_ms']);
+          final server=number(invite['server_time_ms']);
+          if(invite['mode']=='live'&&deadline>0&&server>0&&expiryTimer==null){
+            expiryTimer=Timer(Duration(milliseconds:(deadline-server).clamp(0,60000).toInt()),(){
+              if(ctx.mounted&&(ModalRoute.of(ctx)?.isCurrent??false))Navigator.pop(ctx);
+            });
+          }
+          return AlertDialog(
           title:Text(session.tr('⚔️ تحدي بازل جديد','⚔️ New puzzle challenge')),
           content:Column(mainAxisSize:MainAxisSize.min,children:[
-            Text(session.tr('لا يبدأ التحدي المباشر قبل جاهزية الجهازين.',
+            Text(invite['mode']=='general'?session.tr('تحدي عام لمدة 48 ساعة؛ العب المراحل العادية.','General challenge for 48 hours; play normal stages.'):session.tr('لا يبدأ التحدي المباشر قبل جاهزية الجهازين.',
               'Live matches start only after both devices are ready.')),
             const SizedBox(height:8),
-            Text('${localized(invite['world_title'],session.arabic)} • '
+            if(invite['mode']!='general')Text('${localized(invite['world_title'],session.arabic)} • '
               '${session.tr('المرحلة','Stage')} ${number(invite['level_number'])}',
               textAlign:TextAlign.center),
           ]),
@@ -157,11 +207,13 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
             FilledButton(onPressed:()=>Navigator.pop(ctx,true),
               child:Text(session.tr('قبول','Accept'))),
           ],
-        ));
+        );});
+      expiryTimer?.cancel();_invitationContext=null;
       if(choice==null){_handledChallengeRequests.remove(id);return;}
-      if(mounted&&uid==number(session.player['id'])){
+      if(mounted&&_inForeground&&!session.reauthenticationRequired&&session.api.token==bearer&&uid==number(session.player['id'])){
         try{
           final accepted=await session.api.post('social/challenges/$id/${choice?'accept':'decline'}');
+          if(!mounted||session.api.token!=bearer)return;
           if(choice&&accepted['mode']=='live'&&accepted['state']=='accepted'){
             await _openLiveChallenge(accepted);
           }else if(choice&&mounted){
@@ -174,11 +226,13 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
       }
     }catch(_){
       // No fabricated invitations while offline or on an older backend.
-    }finally{_showingChallengeRequest=false;_arenaPolling=false;}
+    }finally{_invitationContext=null;_showingChallengeRequest=false;_arenaPolling=false;}
   }
 
   Widget _updateOverlay(PuzzleSession session){
-    final blocked=_updateRequired||_updatePolicyFailed;
+    // An unreachable policy is not proof that this installed build is obsolete.
+    // Retain a previously confirmed mandatory update, but allow local play.
+    final blocked=_updateRequired;
     if(!blocked)return const SizedBox.shrink();
     return Positioned.fill(child:ColoredBox(
       color:const Color(0xEF100C28),
@@ -255,22 +309,37 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     unawaited(_friendsChannel.invokeMethod<String>('initialInvite').then((code){
       if(code!=null)_acceptFriendInvite(code);
     }).catchError((Object _) {}));
-    _arenaInvitationTimer=Timer.periodic(const Duration(seconds:3),(_){
-      if(_inForeground)unawaited(_pollChallengeInvitations());
-    });
-    _updateCheckTimer=Timer.periodic(const Duration(minutes:10),(_){
-      if(_inForeground)unawaited(_checkAppUpdate());
-    });
-    _rewardRecoveryTimer=Timer.periodic(const Duration(seconds:20),(_){
-      if(_inForeground)unawaited(
-        RewardedAdsService.reconcilePendingInBackground(widget.session));
-    });
+    _registerBackgroundTasks();
     WidgetsBinding.instance.addPostFrameCallback((_){
       unawaited(RewardedAdsService.reconcilePendingInBackground(widget.session));
     });
   }
+  void _registerBackgroundTasks(){
+    final scheduler=widget.session.scheduler;
+    scheduler.register(this,'invitations',seconds:()=>5,
+      enabled:()=>_inForeground&&!_arenaPolling&&widget.session.authenticated&&!widget.session.offline,
+      run:()=>_pollChallengeInvitations());
+    scheduler.register(this,'update-policy',seconds:()=>15,
+      enabled:(){
+        final interval=_updatePolicyFailed?Duration(seconds:(15*(1<<(_policyFailures-1).clamp(0,4).toInt())).clamp(15,240).toInt()):const Duration(minutes:10);
+        return _inForeground&&(_lastPolicyAttempt==null||DateTime.now().difference(_lastPolicyAttempt!)>=interval);
+      },run:_checkAppUpdate);
+    scheduler.register(this,'pending-rewards',seconds:()=>30,
+      enabled:()=>_inForeground&&widget.session.authenticated&&!widget.session.offline,
+      run:()=>RewardedAdsService.reconcilePendingInBackground(widget.session));
+  }
+  @override void didUpdateWidget(covariant PuzzleQuestApp oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(!identical(oldWidget.session,widget.session)){
+      oldWidget.session.scheduler.remove(this);
+      oldWidget.session.removeListener(_onArenaPush);
+      widget.session.addListener(_onArenaPush);
+      _registerBackgroundTasks();
+    }
+  }
   @override void didChangeAppLifecycleState(AppLifecycleState state){
     _inForeground=state==AppLifecycleState.resumed;
+    widget.session.scheduler.setForeground(_inForeground);
     if(_inForeground){
       unawaited(RewardedAdsService.reconcilePendingInBackground(widget.session));
       unawaited(_checkAppUpdate());
@@ -278,9 +347,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     }
   }
   @override void dispose(){
-    _rewardRecoveryTimer?.cancel();
-    _arenaInvitationTimer?.cancel();
-    _updateCheckTimer?.cancel();
+    widget.session.scheduler.remove(this);
     _friendsChannel.setMethodCallHandler(null);
     widget.session.removeListener(_onArenaPush);
     WidgetsBinding.instance.removeObserver(this);
@@ -350,7 +417,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
         });
       }
       final showFooterBanner = session.ready && session.authenticated &&
-          !session.offline && PuzzleAdPolicy.instance.bannerEnabled &&
+          session.activeGameplayChallenge==null && !session.offline && PuzzleAdPolicy.instance.bannerEnabled &&
           PuzzleAdPolicy.instance.unit('banner') != null;
       return MaterialApp(
     navigatorKey:_navigator,

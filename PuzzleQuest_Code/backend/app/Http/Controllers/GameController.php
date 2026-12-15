@@ -2,7 +2,7 @@
 namespace App\Http\Controllers;
 use App\Services\{Game,Rewards,Identity,Ads};
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\{Cache,DB};
 use App\Support\Json;
 final class GameController extends Controller {
     public function __construct(private Game $game,private Rewards $rewards,private Identity $identity,private Ads $ads){}
@@ -10,7 +10,11 @@ final class GameController extends Controller {
     public function catalog(Request $r){
         // The mobile world map is published CMS data; never cache a user's
         // world/scene catalogue at HTTP intermediaries after a new publish.
-        return response()->json($this->game->catalog($r->attributes->get('player')->id))
+        $known=$r->query('known_revision');
+        // Legacy clients receive the original full signed envelope. Invalid
+        // validators are treated as cache misses, not authorization errors.
+        $known=is_string($known)&&preg_match('/^[a-f0-9]{64}$/D',$known)?$known:null;
+        return response()->json($this->game->catalog($r->attributes->get('player')->id,$known,$r->query('sync')==='2'))
             ->header('Cache-Control','private, no-store, max-age=0');
     }
     public function start(Request $r){$d=$r->validate(['level_id'=>'required|string|max:100','offline'=>'sometimes|boolean']);return response()->json($this->game->start($r->attributes->get('player'),$d['level_id'],$d['offline']??false),201);}
@@ -30,11 +34,14 @@ final class GameController extends Controller {
         $offers=config('puzzlequest.rules.store.offers');
         $art=app(\App\Services\Settings::class)->get('shop_offer_art',[]);
         if(!is_array($art))$art=[];
+        $assetIds=[];
+        foreach($offers as $offer){$id=$art[$offer['id']??'']??null;if(is_string($id))$assetIds[$id]=true;}
+        $mediaRows=$assetIds?DB::table('studio_media')->whereIn('id',array_keys($assetIds))->get()->keyBy('id'):collect();
         foreach($offers as &$offer){
             $id=$offer['id']??null;
             $assetId=$id?$art[$id]??null:null;
             if(!is_string($assetId))continue;
-            $media=DB::table('studio_media')->where('id',$assetId)->first();
+            $media=$mediaRows->get($assetId);
             if(!$media)continue;
             $offer['art']=[
                 'url'=>secure_url('studio-media/'.basename($media->relative_path)),
@@ -48,7 +55,7 @@ final class GameController extends Controller {
     public function purchase(Request $r){$d=$r->validate(['offer_id'=>'required|string|max:50']);return response()->json($this->rewards->shop($this->uid($r),$d['offer_id'],$r->attributes->get('operation_key')));}
     public function daily(Request $r){return response()->json($this->rewards->daily($this->uid($r)));}
     public function dailyClaim(Request $r){return response()->json($this->rewards->daily($this->uid($r),true));}
-    public function missions(Request $r){return response()->json(['missions'=>$this->rewards->missions($this->uid($r)),'events'=>[]]);}
+    public function missions(Request $r){return response()->json(['missions'=>$this->rewards->missionProjection($this->uid($r)),'events'=>[]]);}
     public function claimMission(Request $r,string $id){return response()->json($this->rewards->mission($this->uid($r),$id));}
     public function chest(Request $r){return response()->json($this->rewards->chest($this->uid($r)));}
     /**
@@ -100,22 +107,73 @@ final class GameController extends Controller {
             ])])->header('Cache-Control','private, no-store');
     }
 
-    public function recentActivity(Request $r) {
-        $row=DB::table('ledger')->join('users','ledger.user_id','=','users.id')
+    private function publicActivityQuery() {
+        return DB::table('ledger')->join('users','ledger.user_id','=','users.id')
             ->where('users.visibility','public')->where('users.status','active')
             ->where('users.is_guest',false)->whereNotNull('users.email_verified_at')
             ->where(function($q){
                 $q->where('ledger.reference','like','first:%')
                     ->orWhere('ledger.reference','like','mission:%')
                     ->orWhere('ledger.reference','like','daily:%');
-            })->orderByDesc('ledger.created_at')->orderByDesc('ledger.id')
-            ->first(['users.name','ledger.reference','ledger.created_at']);
-        if(!$row)return response()->json(['event'=>null]);
+            });
+    }
+
+    private function latestActivity() {
+        return $this->publicActivityQuery()
+            ->orderByDesc('ledger.created_at')->orderByDesc('ledger.id')
+            ->first(['ledger.id as ledger_id','users.name','ledger.reference','ledger.created_at']);
+    }
+
+    private function cachedPublicActivity() {
+        // Shared hosting: avoid a database cache read/write for every public
+        // marquee request when a private writable file cache is available.
+        // Cache only the ledger identifier; never cache names or visibility.
+        $key='pq:public-activity:candidate:v1';
+        try {
+            $cache=Cache::store(config('cache.default')==='database'?'file':null);
+            $candidate=$cache->get($key);
+        } catch (\Throwable $e) {
+            return $this->latestActivity();
+        }
+        if(is_string($candidate)) {
+            if($candidate==='')return null;
+            $row=$this->publicActivityQuery()->where('ledger.id',$candidate)
+                ->first(['ledger.id as ledger_id','users.name','ledger.reference','ledger.created_at']);
+            // Account privacy, deletion and name changes take effect even
+            // during the candidate cache TTL. Never serve the old name.
+            if($row)return $row;
+            try {$cache->forget($key);}catch(\Throwable $e){}
+            return null;
+        }
+        try {
+            $lock=$cache->lock($key.':refresh',10);
+            if(!$lock->get())return null; // Another worker is refreshing.
+        } catch (\Throwable $e) {
+            return $this->latestActivity();
+        }
+        try {
+            try {$candidate=$cache->get($key);}catch(\Throwable $e){$candidate=null;}
+            if(is_string($candidate)) {
+                if($candidate==='')return null;
+                return $this->publicActivityQuery()->where('ledger.id',$candidate)
+                    ->first(['ledger.id as ledger_id','users.name','ledger.reference','ledger.created_at']);
+            }
+            $row=$this->latestActivity();
+            try {$cache->put($key,$row?(string)$row->ledger_id:'',match(\App\Services\PerformancePolicy::effective()){'critical'=>120,'high'=>60,default=>30});}catch(\Throwable $e){}
+            return $row;
+        } finally {
+            try {$lock->release();}catch(\Throwable $e){}
+        }
+    }
+
+    public function recentActivity(Request $r) {
+        $row=$this->cachedPublicActivity();
+        if(!$row)return response()->json(['event'=>null])->header('Cache-Control','no-store');
         $action=str_starts_with($row->reference,'first:')?'level':
             (str_starts_with($row->reference,'mission:')?'mission':'daily');
         return response()->json(['event'=>[
             'player_name'=>$row->name,'type'=>$action,'created_at'=>$row->created_at,
-        ]])->header('Cache-Control','public, max-age=20');
+        ]])->header('Cache-Control','no-store');
     }
 
     public function appUpdatePolicy(Request $r) {

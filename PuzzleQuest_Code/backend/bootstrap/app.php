@@ -19,6 +19,8 @@ $app = Application::configure(basePath: dirname(__DIR__))
             'administrator' => \App\Http\Middleware\Administrator::class,
             'studio.token' => \App\Http\Middleware\StudioToken::class,
         ]);
+        // Owner login and explicitly confirmed recovery are the only maintenance exceptions.
+        $middleware->preventRequestsDuringMaintenance(except: ['admin/login','admin/system-update-status','admin/system-update-recovery','admin/system-update-backup/*']);
         $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

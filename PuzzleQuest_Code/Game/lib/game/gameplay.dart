@@ -1,6 +1,7 @@
 import '../widgets/puzzle_dialog.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flame/game.dart';
@@ -10,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'package:crypto/crypto.dart';
 import '../core/ads_service.dart';
+import '../core/api.dart' show ApiException;
 import '../core/content.dart';
 import '../widgets/flying_puzzle_loader.dart';
 import '../widgets/arena_voice_panel.dart';
@@ -27,7 +29,8 @@ import '../core/reward_error_messages.dart';
 
 class PuzzleGameplay extends StatefulWidget {
   const PuzzleGameplay({super.key, required this.level, required this.session,
-    required this.onCompleted, required this.onExit, this.onLocalCompleted, this.offlineTicket=false, this.practice=false, this.challengeId,this.challengeMode});
+    required this.onCompleted, required this.onExit, this.onLocalCompleted, this.offlineTicket=false, this.practice=false, this.challengeId,this.challengeMode,this.setupRemainingMs});
+  final int? setupRemainingMs;
   final bool offlineTicket;
   final String? challengeId;
   final String? challengeMode;
@@ -41,7 +44,8 @@ class PuzzleGameplay extends StatefulWidget {
   @override State<PuzzleGameplay> createState()=>PuzzleGameplayState();
 }
 class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObserver {
-  final ContentStore _content = ContentStore();
+  late final ContentStore _content = ContentStore(cacheOnly:widget.practice&&widget.session.offline);
+  late LevelSpec _playLevel=widget.level;
   final GlobalKey _boardDropKey = GlobalKey();
   final ScrollController _trayScroll = ScrollController();
   PuzzleManifest? _manifest;
@@ -53,6 +57,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   String? _attemptId;
   int _seenRecoveryEpoch=0;
   bool _lifecyclePaused=false,_watchingAd=false;
+  final PuzzleClockActions _clockActions=PuzzleClockActions();
+  bool _clockUnverified=false,_resumeInFlight=false;
+  DateTime? _lastExpiryCheck;
   bool _pendingSave=false,_restoringPreview=false;
   double _loadProgress=0;
   String _loadStage='Preparing puzzle';
@@ -71,35 +78,90 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       default: return 'جارٍ تجهيز البازل';
     }
   }
+  bool _placing=false;
+  String? _draggingPiece,_acceptedDragPiece,_returningPiece;
+  BuildContext? _dragSource;
+  OverlayEntry? _dragReturn;
+  void _clearDragReturn({bool repaint=true}){
+    final entry=_dragReturn;_dragReturn=null;
+    entry?.remove();entry?.dispose();
+    if(_returningPiece!=null){
+      _returningPiece=null;
+      if(repaint&&mounted)setState((){});
+    }
+  }
+  void _animateInvalidDrop(String id,Uint8List image,Size sourceSize,
+      Offset drop,double scale){
+    if(!mounted||_exiting||!_gameForeground||!_sameAttemptAccount||
+        widget.session.reduceMotion||!scale.isFinite||scale<=0)return;
+    final source=_dragSource;
+    if(source==null||!source.mounted)return;
+    final tray=source.findRenderObject();
+    final overlay=Overlay.maybeOf(context,rootOverlay:true);
+    final render=overlay?.context.findRenderObject();
+    if(tray is! RenderBox||!tray.hasSize||!tray.attached||
+        render is! RenderBox||!render.hasSize||!render.attached||overlay==null)return;
+    final fitted=applyBoxFit(BoxFit.contain,sourceSize,tray.size).destination;
+    if(fitted.isEmpty||!drop.dx.isFinite||!drop.dy.isFinite)return;
+    final local=Alignment.center.inscribe(fitted,Offset.zero&tray.size);
+    final destination=render.globalToLocal(tray.localToGlobal(local.topLeft))&fitted;
+    final origin=render.globalToLocal(drop)&Size(sourceSize.width*scale,sourceSize.height*scale);
+    if(!origin.isFinite||!destination.isFinite)return;
+    _clearDragReturn(repaint:false);
+    _returningPiece=id;
+    late final OverlayEntry entry;
+    entry=OverlayEntry(builder:(_)=>TweenAnimationBuilder<Rect?>(
+      tween:RectTween(begin:origin,end:destination),
+      duration:const Duration(milliseconds:190),curve:Curves.easeOutCubic,
+      onEnd:(){if(identical(_dragReturn,entry))_clearDragReturn();},
+      builder:(_,rect,child)=>Positioned.fromRect(rect:rect!,
+        child:IgnorePointer(child:child)),
+      child:Image.memory(image,fit:BoxFit.fill,gaplessPlayback:true,
+        excludeFromSemantics:true)));
+    _dragReturn=entry;overlay.insert(entry);
+  }
+  final ValueNotifier<int> _lobbySeconds=ValueNotifier<int>(60);
+  Timer? _lobbyClock;
   bool _loading=true,_paused=false,_submitting=false,_finished=false,_offlineTicket=false,_practice=false,_exiting=false,_localComplete=false,_syncPending=false;
   String? _error;
   int _elapsed=0;
   int? _serverTimeLimitMs;
   bool _checkingExpiry=false,_pollingServerClock=false;
   DateTime _lastServerClockPoll=DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastSaveRetry=DateTime.fromMillisecondsSinceEpoch(0);
   final Stopwatch _stopwatch=Stopwatch();
   bool get _challenge=>widget.challengeId!=null;
-  String get _activeStorageKey=>_challenge
+  late final String? _attemptBearer=widget.session.api.token;
+  late final String _attemptScope=AttemptStorage.ownerScope(widget.session.player['id']);
+  bool get _sameAttemptAccount=>!widget.session.reauthenticationRequired&&widget.session.api.token==_attemptBearer&&
+    AttemptStorage.ownerScope(widget.session.player['id'])==_attemptScope;
+  String get _legacyActiveStorageKey=>_challenge
     ?'pq.challenge_attempt.${widget.challengeId}'
     :widget.practice?'pq.practice_attempt.${widget.level.id}':
       'pq.active_attempt.${widget.level.id}';
+  String get _activeStorageKey=>AttemptStorage.scoped(_legacyActiveStorageKey,_attemptScope);
+  String get _creationStorageKey=>AttemptStorage.scoped('pq.attempt_creation_op.${widget.level.id}',_attemptScope);
+  final ValueNotifier<int> _hudRemaining=ValueNotifier<int>(0);
   Timer? _ticker;
   Timer? _liveTimer;
+  Timer? _lobbyDeadlineTimer;
   Map<String,dynamic> _liveStatus={};
   bool _liveRefreshing=false,_liveEnding=false,_liveForfeited=false;
   bool _liveMode=false,_waitingLiveStart=false,_gameForeground=true;
   bool get _isLive=>_challenge&&(_liveMode||widget.challengeMode=='live');
   int _startCountdown=0;
+  bool _hasServerPlacement=false;
+  String _enteredEpochKey(String attemptId)=>'pq.live_entered.$_attemptScope.$attemptId';
   final Stopwatch _syncClock=Stopwatch()..start();
   Future<void> _refreshLive() async {
     if(!_challenge||_attemptId==null||_finished||_liveRefreshing||_liveEnding||
-       _waitingLiveStart||!_gameForeground||widget.session.offline||!mounted)return;
+       _waitingLiveStart||!_gameForeground||!_sameAttemptAccount||widget.session.offline||!mounted)return;
     _liveRefreshing=true;
     try{
       final id=widget.challengeId!;
-      final details=await widget.session.api.get('social/challenges/$id');
-      if(!mounted)return;
-      setState(()=>_liveStatus=details);
+      final details=_isLive?await widget.session.api.post('social/challenges/$id/heartbeat',{},false):await widget.session.api.get('social/challenges/$id');
+      if(!mounted||_exiting||!_sameAttemptAccount)return;
+      if(details.containsKey('participants'))setState(()=>_liveStatus=details);
       if(details['state']!='accepted'){
         _liveEnding=true;
         _ticker?.cancel();
@@ -110,23 +172,31 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         widget.onExit();
         return;
       }
-      if(details['mode']=='live'){
-        await widget.session.api.post('social/challenges/$id/heartbeat',{},false);
+      // New backends include the snapshot in the heartbeat response.
+    }catch(error){
+      if(error is ApiException&&error.status==409&&mounted&&!_exiting){
+        try{
+          final detail=await widget.session.api.get('social/challenges/${widget.challengeId}');
+          if(mounted&&!_exiting&&detail['state']!='accepted'){
+            _liveEnding=true;_ticker?.cancel();_stopwatch.stop();widget.onExit();
+          }
+        }catch(_){}
       }
-    }catch(_){
       // No client-reported forfeit on a transient transport failure.
       // Server checks signed-in heartbeat staleness and opponent activity.
     }finally{_liveRefreshing=false;}
   }
   Future<void> _forfeitIfLive() async {
-    if(!_challenge||_liveForfeited||_finished)return;
+    if(!_challenge||_liveForfeited||_finished||!_sameAttemptAccount)return;
     _liveForfeited=true;
     try{
       final details=_liveStatus.isEmpty
         ?await widget.session.api.get('social/challenges/${widget.challengeId}')
         :_liveStatus;
-      if(details['mode']=='live'&&details['state']=='accepted'){
-        await widget.session.api.post('social/challenges/${widget.challengeId}/forfeit');
+      if(_sameAttemptAccount&&details['mode']=='live'&&details['state']=='accepted'){
+        await widget.session.api.post('social/challenges/${widget.challengeId}/forfeit',{
+          if(_waitingLiveStart||_loading)'setup_abort':true,
+        });
       }
     }catch(_){
       // Server heartbeat timeout is authoritative if the exit call fails.
@@ -186,10 +256,34 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   @override
   void initState(){
     super.initState();
+    // Capture the original identity before any asynchronous initialization.
+    // A revoked session can reach this route during an in-flight navigation.
+    // Balance enter/leave even in that case, and exit without sending a write.
+    final originalAccount=_sameAttemptAccount;
     widget.session.enterGameplay(owner:this,challengeId:widget.challengeId,prepareExit:prepareToLeave);
+    if(!originalAccount){
+      _exiting=true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)widget.onExit();});
+      return;
+    }
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
     widget.session.addListener(_onRecoveredSession);
     WidgetsBinding.instance.addObserver(this);
+    if(_isLive){
+      final budget=(widget.setupRemainingMs??60000).clamp(0,60000).toInt();
+      final deadline=_syncClock.elapsedMilliseconds+budget;
+      _lobbySeconds.value=(budget/1000).ceil();
+      _lobbyClock=Timer.periodic(const Duration(milliseconds:250),(_){
+        if(!mounted)return;
+        _lobbySeconds.value=math.max(0,((deadline-_syncClock.elapsedMilliseconds)/1000).ceil());
+      });
+      _lobbyDeadlineTimer=Timer(Duration(milliseconds:budget),(){
+        if(!mounted||_exiting||_finished||(!_loading&&!_waitingLiveStart&&_error==null))return;
+        _exiting=true;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(widget.session.tr('انتهت مهلة تجهيز التحدي','Challenge setup timed out'))));
+        widget.onExit();
+      });
+    }
     _initialize();
     if(_challenge){
       _liveTimer=Timer.periodic(const Duration(seconds:3),(_){
@@ -198,8 +292,18 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
   void _onRecoveredSession(){
-    if(!mounted || _seenRecoveryEpoch==widget.session.recoveryEpoch)return;
+    if(!mounted)return;
+    if(!_sameAttemptAccount){
+      if(!_exiting){
+        _exiting=true;_ticker?.cancel();_liveTimer?.cancel();_stopwatch.stop();
+        WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)widget.onExit();});
+      }
+      return;
+    }
+    if(_seenRecoveryEpoch==widget.session.recoveryEpoch)return;
     _seenRecoveryEpoch=widget.session.recoveryEpoch;
+    if(_gameForeground&&!_finished&&_clockUnverified)unawaited(_resolveClockExpiry());
+    if(_gameForeground&&!_finished&&_lifecyclePaused&&_paused&&!_watchingAd&&!_rewardActionBusy)unawaited(_resume());
     if(!_practice && !_finished && (_pendingSave||_syncPending)){
       // Gameplay owns live journals; replay here, not concurrently in Session.
       unawaited(retryCompletion());
@@ -211,20 +315,24 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     widget.session.leaveGameplay(owner:this);
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     WidgetsBinding.instance.removeObserver(this);
-    _ticker?.cancel();_liveTimer?.cancel();_boardFlashTimer?.cancel();
-    _stopwatch.stop();_content.dispose();_trayScroll.dispose();
+    _clearDragReturn(repaint:false);_dragSource=null;
+    _ticker?.cancel();_liveTimer?.cancel();_boardFlashTimer?.cancel();_lobbyDeadlineTimer?.cancel();_lobbyClock?.cancel();_lobbySeconds.dispose();
+    _stopwatch.stop();_hudRemaining.dispose();_content.dispose();_trayScroll.dispose();
+    final oldBoard=_board;
+    if(oldBoard!=null)WidgetsBinding.instance.addPostFrameCallback((_)=>oldBoard.releaseTextures());
     super.dispose();
   }
   int get _activeMs=>_elapsed+_stopwatch.elapsedMilliseconds;
   int get _limitMs=>_serverTimeLimitMs??
-    (PuzzleGameplayPolicy.durationSeconds(widget.level.pieceCount)+30*_extraTimeAds)*1000;
+    (PuzzleGameplayPolicy.durationSeconds(_playLevel.pieceCount)+30*_extraTimeAds)*1000;
   int get _remaining=>math.max(0,_limitMs-_activeMs);
 
   /// An online attempt's server elapsed/remaining time is authoritative.
   /// Rebase the local Stopwatch after each acknowledged action so the HUD
   /// never claims 01:34 when the server has already exhausted the attempt.
   PuzzleClockSnapshot? _applyServerClock(Map<String,dynamic> response){
-    if(!mounted||_finished||_practice||_offlineTicket)return null;
+    if(!mounted||_finished||!_sameAttemptAccount||_practice||_offlineTicket)return null;
+    if(response['id']!=null&&'${response['id']}'!=_attemptId)return null;
     PuzzleClockSnapshot snapshot;
     try{snapshot=PuzzleClockSnapshot.fromServer(response);}
     on FormatException{return null;}
@@ -236,6 +344,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _extraTimeAds=number(response['extra_time_ads']);
     }
     _stopwatch.reset();
+    _hudRemaining.value=_remaining;
     if(wasRunning&&!_paused&&snapshot.playing&&!_localComplete){
       _stopwatch.start();
     }
@@ -246,7 +355,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   /// Confirm an apparent timeout before showing a non-dismissible modal.
   /// A late piece-event response can race an already granted +30s reward.
   Future<void> _resolveClockExpiry([Map<String,dynamic>? serverHint]) async {
-    if(_checkingExpiry||_finished||_expiredPromptOpen||!mounted)return;
+    if(_checkingExpiry||_finished||_expiredPromptOpen||!mounted||!_sameAttemptAccount||_exiting||!_gameForeground)return;
+    final now=DateTime.now();
+    if(serverHint==null&&_lastExpiryCheck!=null&&now.difference(_lastExpiryCheck!)<const Duration(seconds:3))return;
+    _lastExpiryCheck=now;
     if(_practice||_offlineTicket){
       if(_remaining==0)await _fail();
       return;
@@ -260,20 +372,20 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       }catch(error){
         // The preceding mutation reply may itself be authoritative.
         if(serverHint==null){
-          _stopwatch.stop();
-          if(mounted){
-            setState(()=>_paused=true);
-            _showError(widget.session.tr(
-              'تعذر تأكيد الوقت من السيرفر. تم إيقاف المؤقت مؤقتًا لحماية المحاولة؛ تحقق من اتصالك ثم استأنف.',
-              'Could not confirm server time. The clock is paused until the connection is restored.'));
+          if(mounted&&_sameAttemptAccount&&!_exiting){
+            // Live time remains server-owned even during a partition. Block
+            // input until verification rather than locally pausing a match.
+            if(!_isLive)_stopwatch.stop();
+            setState(()=>_clockUnverified=true);
           }
           return;
         }
         fresh=serverHint;
       }
-      if(!mounted||_finished)return;
+      if(!mounted||_finished||!_sameAttemptAccount||_exiting)return;
       final snapshot=_applyServerClock(fresh);
       if(snapshot==null)return;
+      if(_clockUnverified)setState(()=>_clockUnverified=false);
       if(snapshot.completed){
         await _handleServerEvents(fresh);
         return;
@@ -301,7 +413,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   /// Periodic reconciliation also catches a failed lifecycle pause request:
   /// server elapsed can otherwise drift from the local foreground stopwatch.
   Future<void> _pollServerClock() async {
-    if(_pollingServerClock||_checkingExpiry||_paused||_finished||
+    if(!_gameForeground||!_sameAttemptAccount||_clockUnverified||_pollingServerClock||_checkingExpiry||_paused||_finished||
        _submitting||_watchingAd||_rewardActionBusy||_localComplete||
        _practice||_offlineTicket||_attemptId==null||!mounted)return;
     _pollingServerClock=true;
@@ -327,64 +439,86 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _pollingServerClock=false;
     }
   }
-  int get _skipTarget=>PuzzleGameplayPolicy.skipAdsRequired(widget.level.pieceCount);
-  bool get _terminal=>_finished||_remaining<=0||_localComplete;
+  int get _skipTarget=>PuzzleGameplayPolicy.skipAdsRequired(_playLevel.pieceCount);
+  bool get _terminal=>_finished||_remaining<=0||_localComplete||_clockUnverified;
   List<PuzzlePieceSpec> get _remainingPieces {
     final list=_manifest?.pieces.where((p)=>!(_journal?.placed.contains(p.id)??false)).toList()??[];
-    if(_trayOrder.isNotEmpty){list.sort((a,b){
-      final ai=_trayOrder.indexOf(a.id),bi=_trayOrder.indexOf(b.id);
-      return (ai<0?10000:ai).compareTo(bi<0?10000:bi);
-    });}
+    if(_trayOrder.isNotEmpty){
+      final rank={for(var i=0;i<_trayOrder.length;i++)_trayOrder[i]:i};
+      list.sort((a,b)=>(rank[a.id]??10000).compareTo(rank[b.id]??10000));
+    }
     return list;
   }
 
   Future<void> _initialize() async {
     try{
+      await widget.session.waitForAttemptRecovery();
+      if(!mounted||_exiting||!_sameAttemptAccount)return;
       _reportLoading(0.02, 'Loading level information');
-      final manifest=await _content.manifest(widget.level);
+      Map<String,dynamic>? preparedChallenge;
+      if(_challenge){
+        preparedChallenge=await widget.session.api.post('social/challenges/${widget.challengeId}/start');
+        if(!mounted||_exiting)return;
+        final spec=obj(preparedChallenge['level_spec']);
+        if(spec.isNotEmpty){
+          if(spec['id']!=widget.level.id||spec['revision_id']!=preparedChallenge['revision_id'])throw const FormatException('Challenge revision mismatch');
+          _playLevel=LevelSpec.fromCatalog(spec);
+        }else if(_isLive){throw const FormatException('Dashboard update required for pinned live content');}
+      }
+      final manifest=await _content.manifest(_playLevel);
       _reportLoading(0.08, 'Preparing puzzle pieces');
-      if(!manifest.valid||manifest.pieces.length!=widget.level.pieceCount)throw StateError('Invalid puzzle geometry');
+      if(!manifest.valid||manifest.pieces.length!=_playLevel.pieceCount)throw StateError('Invalid puzzle geometry');
       final images=<String,Uint8List>{};
       final guideContours=<String,Path>{};
-      for(final piece in manifest.pieces){
-        images[piece.id]=await _content.bytes(widget.level,piece.imagePath,
-          bundledPath:widget.level.downloadable?null:widget.level.bundledPiece(piece));
-        _reportLoading(0.08+0.72*images.length/manifest.pieces.length,
-          'Loading pieces (${images.length}/${manifest.pieces.length})');
+      for(var start=0;start<manifest.pieces.length;start+=4){
+        if(!mounted||_exiting)return;
+        await Future.wait(manifest.pieces.skip(start).take(4).map((piece) async {
+          images[piece.id]=await _content.bytes(_playLevel,piece.imagePath,
+            bundledPath:_playLevel.downloadable?null:_playLevel.bundledPiece(piece));
+          _reportLoading(0.08+0.72*images.length/manifest.pieces.length,
+            'Loading pieces (${images.length}/${manifest.pieces.length})');
+        }));
       }
       // Fetch the exact shapes from the same checksum-verified revision as the
       // PNGs. Cap concurrency to avoid overwhelming cPanel on 100-piece levels.
       // Legacy bundled levels without SVGs stay playable, without false lines.
       final masked=manifest.pieces.where((p)=>p.maskPath.isNotEmpty).toList();
-      for(var start=0;start<masked.length;start+=8){
-        final batch=masked.skip(start).take(8);
+      for(var start=0;start<masked.length;start+=4){
+        if(!mounted||_exiting)return;
+        final batch=masked.skip(start).take(4);
         await Future.wait(batch.map((piece) async {
           try {
-            final mask=await _content.bytes(widget.level,piece.maskPath,
-              bundledPath:widget.level.downloadable?null:
-                'assets/puzzles/${widget.level.assetFolder}/${piece.maskPath}');
+            final mask=await _content.bytes(_playLevel,piece.maskPath,
+              bundledPath:_playLevel.downloadable?null:
+                'assets/puzzles/${_playLevel.assetFolder}/${piece.maskPath}');
             guideContours[piece.id]=PuzzleBoardGuides.pathFromMaskSvg(
               utf8.decode(mask),piece.target);
           } catch (_) {
             // Never mistake a straight grid for the actual cut shape.
             // The published manifest mandates SVGs; surface broken revisions.
-            if(widget.level.downloadable) rethrow;
+            if(_playLevel.downloadable&&!widget.practice) rethrow;
           }
         }));
       }
+      if(_isLive&&guideContours.length!=manifest.pieces.length)throw const FormatException('Live puzzle requires verified cut contours');
       _reportLoading(0.82, 'Loading completed image');
-      final master=await _content.master(widget.level);
+      final master=await _content.master(_playLevel);
       _reportLoading(0.90, 'Restoring your puzzle');
       // Restore an active server-authorized attempt; never mint a new attempt
       // on app restart when a resumable one already exists.
       final prefs=await SharedPreferences.getInstance();
       if(_challenge&&widget.session.offline)throw StateError('Challenge requires internet');
+      if(!mounted||_exiting||!_sameAttemptAccount)return;
       final activeKey=_activeStorageKey;
-      final storedId=prefs.getString(activeKey);
+      final scopedId=prefs.getString(activeKey);
+      // An unowned legacy pointer must never authorize offline restoration.
+      final legacyId=widget.session.offline?null:prefs.getString(_legacyActiveStorageKey);
+      final storedId=scopedId??legacyId;
+      bool legacyVerified=false;
       Map<String,dynamic>? attempt;
       if(widget.practice){
         // Device-local attempt. Reward/leaderboard state is never fabricated.
-        final practiceId='practice_${widget.level.id}';
+        final practiceId='practice_${_attemptScope}_${widget.level.id}_${widget.level.revision.isEmpty?"bundled":widget.level.revision}';
         final saved=await PlacementJournal.restore(practiceId);
         attempt={'id':practiceId,'state':'playing','offline':false,
           'placed_piece_ids':saved.placed.toList(),'elapsed_ms':saved.elapsedMs};
@@ -392,11 +526,16 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       if(storedId!=null&&!_challenge){
         try {
           final found=await widget.session.api.get('attempts/$storedId');
+          if(!mounted||_exiting||!_sameAttemptAccount)return;
+          if('${found['id']}'!=storedId)throw const FormatException('Attempt identity mismatch');
+          if(found['level_id']!=null&&found['level_id']!=widget.level.id)throw const FormatException('Attempt level mismatch');
+          legacyVerified=scopedId==null;
           if (found['state'] == 'completed') {
             await (await PlacementJournal.restore(storedId)).discardAfterServerConfirmation();
             await prefs.remove(activeKey);
             await prefs.remove('pq.attempt_snapshot.$storedId');
-            await prefs.remove('pq.attempt_creation_op.${widget.level.id}');
+            await prefs.remove(_creationStorageKey);
+            if(legacyVerified&&prefs.getString(_legacyActiveStorageKey)==storedId)await prefs.remove(_legacyActiveStorageKey);
           }
           if(found['state']=='playing'||found['state']=='paused')attempt=found;
           if(found['state']=='timed_out' && found['offline']!=true) {
@@ -405,25 +544,37 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             attempt=await widget.session.api.post('attempts/$storedId/clock',
               {'action':'pause'});
           }
-        }catch(_){ /* The old journal remains untouched for recovery. */ }
-      }
-      if(attempt==null && storedId!=null && widget.offlineTicket&&!_challenge){
-        final cached=prefs.getString('pq.attempt_snapshot.$storedId');
-        if(cached!=null){attempt=obj(jsonDecode(cached));}
+        }on ApiException catch(error){
+          // Only an already account-scoped snapshot may bridge a transport
+          // outage. Permission errors never grant an offline ticket.
+          if(!const {401,403,404,410,0,502,503,504}.contains(error.status))rethrow;
+          if(const {0,502,503,504}.contains(error.status)){
+            if(scopedId==null||!widget.offlineTicket)rethrow;
+            final cached=prefs.getString('pq.attempt_snapshot.$scopedId');
+            if(cached!=null&&_attemptBearer!=null&&_attemptScope!='device'){
+              final snapshot=obj(jsonDecode(cached));
+              if('${snapshot['id']}'==scopedId&&snapshot['offline']==true&&
+                  (snapshot['level_id']==null||snapshot['level_id']==widget.level.id))attempt=snapshot;
+            }
+            if(attempt==null)rethrow;
+          }
+        }
       }
       if(attempt==null&&_challenge){
-        attempt=await widget.session.api.post('social/challenges/${widget.challengeId}/start');
+        attempt=preparedChallenge;
       }
       if(attempt==null){
-        final opKey='pq.attempt_creation_op.${widget.level.id}';
+        final opKey=_creationStorageKey;
         final operation=prefs.getString(opKey)??const Uuid().v4();
-        await prefs.setString(opKey,operation);
+        if(!await prefs.setString(opKey,operation))throw StateError('Unable to persist creation operation');
+        if(!mounted||_exiting||!_sameAttemptAccount)return;
         attempt=await widget.session.api.postWithKey('attempts',{
           'level_id':widget.level.id,'offline':widget.offlineTicket,
         },operation);
         // Remove only after the attempt itself has been persisted below.
       }
       }
+      if(!mounted||_exiting||!_sameAttemptAccount)return;
       final activeAttempt = attempt;
       final live=activeAttempt['challenge_mode']=='live';
       if(live&&!activeAttempt.containsKey('start_confirmed')){
@@ -434,27 +585,28 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       }
       final id='${activeAttempt['id']}';
       if(id=='null')throw const FormatException('Missing attempt id');
-      await prefs.setString(activeKey,id);
-      if(!_challenge)await prefs.remove('pq.attempt_creation_op.${widget.level.id}');
-      if(activeAttempt['offline']==true)await prefs.setString('pq.attempt_snapshot.$id',jsonEncode(activeAttempt));
+      await AttemptStorage.saveAttempt(prefs,pointerKey:activeKey,id:id,snapshot:activeAttempt,
+        creationKey:_challenge||widget.practice?null:_creationStorageKey);
+      if(legacyVerified&&prefs.getString(_legacyActiveStorageKey)==storedId)await prefs.remove(_legacyActiveStorageKey);
       if(_challenge&&!live)unawaited(_refreshLive());
       final journal=await PlacementJournal.restore(id);
       journal.placed.addAll(arr(activeAttempt['placed_piece_ids']).map((e)=>'$e'));
       // Mount the Flame widget before restoring sprites. Waiting for add()
       // here blocks startup because the game has no mounted component tree.
       _reportLoading(0.97, 'Preparing game board');
-      final game=PuzzleBoardGame(manifest,images,restoredPieces:
+      final game=PuzzleBoardGame(manifest,images,predecode:live,restoredPieces:
         manifest.pieces.where((p)=>journal.placed.contains(p.id)).toList());
-      if(!mounted)return;
+      if(!mounted||_exiting||!_sameAttemptAccount)return;
       setState((){
         _manifest=manifest;_pieceImages=images;_guideContours=guideContours;_master=master;
         _attemptId=id;_journal=journal;_board=game;
         // Each attempt receives a shuffled visual tray, without consuming
         // server-authoritative paid Shuffle assistance or touching positions.
         _trayOrder=initialPuzzleTrayOrder(
-          manifest.pieces.map((piece)=>piece.id).toList(),id);
+          manifest.pieces.map((piece)=>piece.id).toList(),live?widget.challengeId!:id);
         if(!widget.practice)widget.session.registerGameplayAttempt(id);
-        _loading=false;_loadProgress=1;
+        _hasServerPlacement=arr(activeAttempt['placed_piece_ids']).isNotEmpty;
+        _loading=false;_loadProgress=live ? .97 : 1;
         _liveMode=live;_waitingLiveStart=live;
         _elapsed=widget.practice||activeAttempt['offline']==true
           ?math.max(number(activeAttempt['elapsed_ms']),journal.elapsedMs)
@@ -496,12 +648,23 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }catch(e){if(mounted)setState((){_loading=false;_error='$e';});}
   }
   void _startMatchTicker(){
+    _hudRemaining.value=_remaining;
     _ticker?.cancel();
     _ticker=Timer.periodic(const Duration(milliseconds:300),(_){
-      if(!mounted||_finished||_localComplete||_paused||_waitingLiveStart)return;
-      if(_remaining==0){unawaited(_resolveClockExpiry());}
+      if(!mounted||!_gameForeground||!_sameAttemptAccount||_finished||_paused||_waitingLiveStart)return;
+      if(_localComplete){
+        if(_pendingSave&&!_submitting&&!_placing&&!widget.session.offline&&DateTime.now().difference(_lastSaveRetry)>=const Duration(seconds:3)){
+          _lastSaveRetry=DateTime.now();unawaited(_retryPendingSave());
+        }
+        return;
+      }
+      if(_clockUnverified||_remaining==0){unawaited(_resolveClockExpiry());}
       else{
-        setState((){});
+        _hudRemaining.value=_remaining;
+        if(_pendingSave&&!_submitting&&!_placing&&!widget.session.offline&&
+            DateTime.now().difference(_lastSaveRetry)>=const Duration(seconds:3)){
+          _lastSaveRetry=DateTime.now();unawaited(_retryPendingSave());
+        }
         if(!_pollingServerClock&&!_checkingExpiry&&
             DateTime.now().difference(_lastServerClockPoll)>=const Duration(seconds:12)){
           unawaited(_pollServerClock());
@@ -514,8 +677,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     try{
       // The Flame board is mounted behind an opaque loading overlay.
       await game.readyForChallenge.timeout(const Duration(seconds:45));
+      if(!mounted||_exiting)return;
+      setState(()=>_loadProgress=1);
       int? proposal;
-      while(mounted&&!_exiting&&!_finished&&_waitingLiveStart){
+      while(mounted&&!_exiting&&!_finished&&_waitingLiveStart&&_sameAttemptAccount){
         if(!_gameForeground){
           await Future<void>.delayed(const Duration(milliseconds:500));continue;
         }
@@ -526,7 +691,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
               if(proposal!=null)'ack_start_at_ms':proposal,
             },false);
           final received=_syncClock.elapsedMilliseconds;
-          if(!mounted||_exiting)return;
+          if(!mounted||_exiting||!_sameAttemptAccount)return;
           setState(()=>_liveStatus=reply);
           if(reply['state']!='accepted'){_liveEnding=true;widget.onExit();return;}
           final start=number(reply['start_at_ms']);
@@ -534,17 +699,78 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           if(reply['start_confirmed']==true&&proposal!=null){
             final serverMs=number(reply['server_time_ms']);
             if(serverMs<=0)throw const FormatException('Missing server clock');
-            final target=received+proposal-serverMs-((received-sent)~/2);
-            while(mounted&&!_exiting&&_syncClock.elapsedMilliseconds<target){
-              final seconds=math.max(1,((target-_syncClock.elapsedMilliseconds)/1000).ceil());
+            final initialSample=LiveStartSample.estimate(sentMs:sent,receivedMs:received,
+              epochMs:proposal,serverMs:serverMs);
+            // A slow first reply cannot establish a trustworthy countdown.
+            if(initialSample==null){await Future<void>.delayed(const Duration(milliseconds:900));continue;}
+            var sample=initialSample;
+            var target=sample.targetMs;
+            // Process restart after the shared epoch: never replay the
+            // countdown or manufacture a fresh clock. Require evidence of
+            // previous entry and a fresh, server-authorized playing attempt.
+            if(received-target>500&&_attemptId!=null){
+              final prefs=await SharedPreferences.getInstance();
+              final attemptId=_attemptId!;
+              if(!mounted||_exiting||!_sameAttemptAccount)return;
+              final entered=prefs.getInt(_enteredEpochKey(attemptId));
+              if(canResumeLiveEpoch(epoch:proposal,serverNow:serverMs,
+                  confirmed:true,enteredEpoch:entered,
+                  hasServerPlacement:_hasServerPlacement)){
+                final attempt=await widget.session.api.get('attempts/$attemptId');
+                if(!mounted||_exiting||!_sameAttemptAccount||!_gameForeground)return;
+                final clock=PuzzleClockSnapshot.fromServer(attempt);
+                if('${attempt['id']}'!=attemptId||!clock.playing)throw const FormatException('Live attempt no longer playing');
+                _lobbyDeadlineTimer?.cancel();_lobbyClock?.cancel();
+                _stopwatch.reset();_elapsed=clock.elapsedMs;_serverTimeLimitMs=clock.limitMs;
+                setState((){_waitingLiveStart=false;_paused=false;_startCountdown=0;});
+                _stopwatch.start();_startMatchTicker();
+                unawaited(_refreshLive());
+                if(_pendingSave)unawaited(_retryPendingSave());
+                return;
+              }
+            }
+            // Never silently release a board after a missed countdown.
+            // Keep a fresh server confirmation until close to the shared epoch.
+            var lastCheck=received;
+            while(mounted&&!_exiting&&_sameAttemptAccount&&_syncClock.elapsedMilliseconds<target){
+              if(!_gameForeground){
+                _exiting=true;unawaited(_forfeitIfLive());widget.onExit();return;
+              }
+              final now=_syncClock.elapsedMilliseconds;
+              final seconds=math.max(1,((target-now)/1000).ceil());
               if(_startCountdown!=seconds)setState(()=>_startCountdown=seconds);
-              await Future<void>.delayed(const Duration(milliseconds:70));
+              if(now-lastCheck>=1000&&target-now>=450){
+                lastCheck=now;
+                try{
+                  final fresh=await widget.session.api.post(
+                    'social/challenges/${widget.challengeId}/ready',{'ack_start_at_ms':proposal},false)
+                    .timeout(Duration(milliseconds:math.min(850,math.max(100,target-now-100))));
+                  if(!mounted||_exiting||!_sameAttemptAccount)return;
+                  if(fresh['state']!='accepted'||fresh['start_confirmed']!=true||number(fresh['start_at_ms'])!=proposal){
+                    _liveEnding=true;_exiting=true;widget.onExit();return;
+                  }
+                  final refreshed=LiveStartSample.estimate(sentMs:now,
+                    receivedMs:_syncClock.elapsedMilliseconds,epochMs:proposal,
+                    serverMs:number(fresh['server_time_ms']));
+                  if(refreshed!=null){
+                    // Rebase the countdown from a fresh bounded sample, not
+                    // the network latency of the original ready response.
+                    sample=refreshed;target=sample.targetMs;
+                  }
+                  setState(()=>_liveStatus=fresh);
+                }catch(_){/* A stale confirmation cannot release the board. */}
+              }
+              await Future<void>.delayed(const Duration(milliseconds:45));
             }
-            if(!mounted||_exiting)return;
-            while(mounted&&!_gameForeground&&!_exiting){
-              await Future<void>.delayed(const Duration(milliseconds:250));
+            if(!mounted||_exiting||!_sameAttemptAccount)return;
+            final release=_syncClock.elapsedMilliseconds;
+            if(!_gameForeground||!sample.mayRelease(release)){
+              _exiting=true;
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(widget.session.tr(
+                'تعذر تأكيد بداية متزامنة. لم يتم فتح اللوحة.','Synchronized start could not be verified. Board was not released.'))));
+              unawaited(_forfeitIfLive());widget.onExit();return;
             }
-            if(!mounted||_exiting)return;
+            _lobbyDeadlineTimer?.cancel();_lobbyClock?.cancel();
             _stopwatch.reset();
             _elapsed=math.max(0,_syncClock.elapsedMilliseconds-target);
             setState((){
@@ -552,13 +778,22 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             });
             _stopwatch.start();
             _startMatchTicker();
+            final enteredAttempt=_attemptId;
+            if(enteredAttempt!=null){
+              final epoch=proposal;
+              // Persist only after a verified first board release.
+              unawaited(SharedPreferences.getInstance().then((prefs)async{
+                await prefs.setInt(_enteredEpochKey(enteredAttempt),epoch);
+              }).catchError((Object _){}));
+            }
             unawaited(_refreshLive());
             return;
           }
         }catch(_){
           try{
+            if(!_sameAttemptAccount||!_gameForeground||_exiting)return;
             final detail=await widget.session.api.get('social/challenges/${widget.challengeId}');
-            if(!mounted||_exiting)return;
+            if(!mounted||_exiting||!_sameAttemptAccount)return;
             if(detail['state']!='accepted'){_liveEnding=true;widget.onExit();return;}
             setState(()=>_liveStatus=detail);
           }catch(_){}
@@ -566,7 +801,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         await Future<void>.delayed(const Duration(milliseconds:900));
       }
     }catch(e){
-      if(mounted&&!_exiting)setState((){_waitingLiveStart=false;_error='$e';});
+      if(mounted&&!_exiting)setState((){_error='$e';});
     }
   }
 
@@ -592,14 +827,26 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     sha256.convert(utf8.encode(jsonEncode(events))).toString();
 
   Future<void> _retryPendingSave() async {
-    if (_offlineTicket || _practice || _submitting || _journal==null || _attemptId==null ||
-        _journal!.events.isEmpty || _finished) {return;}
-    if (mounted) setState(()=>_submitting=true);
+    if (!_sameAttemptAccount || !_gameForeground || _offlineTicket || _practice || _submitting || _placing || _journal==null || _attemptId==null ||
+        _journal!.events.isEmpty || _finished || !mounted || _exiting) {return;}
+    final journal=_journal!;
+    final id=_attemptId!;
+    setState(()=>_submitting=true);
     try {
-      final result=await widget.session.api.postWithKey(
-        'attempts/$_attemptId/events',
-        {'events':_journal!.events}, _batchKey(_journal!.events));
-      await _handleServerEvents(result);
+      while(mounted&&!_finished&&!_exiting&&identical(journal,_journal)&&journal.events.isNotEmpty){
+        // Wait for local durable reservation before sending an immutable batch.
+        if(_placing||!_gameForeground||!_sameAttemptAccount)break;
+        final batch=journal.events.take(100).map((event)=>Map<String,dynamic>.of(event)).toList();
+        await journal.persist();
+        if(!mounted||_exiting||!_sameAttemptAccount||!_gameForeground)return;
+        final sendClock=Stopwatch()..start();
+        final result=await widget.session.api.postWithKey('attempts/$id/events',{'events':batch},_batchKey(batch));
+        developer.Timeline.instantSync('pq.placement.ack',arguments:{'ms':sendClock.elapsedMicroseconds/1000,'count':batch.length});
+        if(!mounted||!identical(journal,_journal)||id!=_attemptId)return;
+        await _handleServerEvents(result);
+        final acknowledged=arr(result['placed_piece_ids']).map((x)=>'$x').toSet();
+        if(!batch.any((e)=>acknowledged.contains('${e['piece_id']}'))||result['clock_expired']==true||result['state']=='timed_out')break;
+      }
     } catch (error) {
       widget.session.reportTransportError(error);
       if (mounted) setState(()=>_pendingSave=true);
@@ -608,20 +855,25 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
   Future<void> _handleServerEvents(Map<String,dynamic> result) async {
+    if(!mounted||_exiting||!_sameAttemptAccount||_finished)return;
+    if(result['id']!=null&&'${result['id']}'!=_attemptId)return;
     if(result['state']=='timed_out' || result['clock_expired']==true){
       await _resolveClockExpiry(result);return;
     }
     _applyServerClock(result);
     final acknowledged=arr(result['placed_piece_ids']).map((x)=>'$x').toSet();
-    if (acknowledged.containsAll(_journal!.events.map((e)=>'${e['piece_id']}'))) {
-      await _journal!.markAcknowledged();
-      _pendingSave=false;
-    } else { _pendingSave=true; }
+    final journal=_journal,id=_attemptId;
+    if(journal==null||id==null)return;
+    await journal.acknowledgePieces(acknowledged);
+    if(!mounted||_exiting||!_sameAttemptAccount||!identical(journal,_journal)||id!=_attemptId||_finished)return;
+    _pendingSave=journal.events.isNotEmpty;
     if (result['state']=='completed') {
       _stopwatch.stop();_finished=true;
-      await _journal!.discardAfterServerConfirmation();
-      await (await SharedPreferences.getInstance()).remove(_activeStorageKey);
-      if (mounted) widget.onCompleted(result);
+      await journal.discardAfterServerConfirmation();
+      final prefs=await SharedPreferences.getInstance();
+      if(prefs.getString(_activeStorageKey)==id)await prefs.remove(_activeStorageKey);
+      if(_isLive)await prefs.remove(_enteredEpochKey(id));
+      if(mounted&&!_exiting&&_sameAttemptAccount&&id==_attemptId)widget.onCompleted(result);
     }
   }
   Future<void> _restorePreviewIfNeeded() async {
@@ -859,7 +1111,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     ));}
   }
   Future<void> retryCompletion() async {
-    if (_submitting || _practice) return;
+    if (_submitting || _placing || _practice) return;
     if (_offlineTicket) {
       setState(() => _submitting = true);
       try {
@@ -874,7 +1126,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
 
   Future<bool> prepareToLeave() async {
     if (_exiting) return false;
-    if (_submitting) {
+    if (_submitting||_placing) {
       _showError(widget.session.tr('جارٍ حفظ القطع، انتظر لحظة.', 'Saving pieces. Please wait.'));
       return false;
     }
@@ -890,16 +1142,23 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
 
-  Future<void> _pause({bool fromLifecycle=false}) async {
+  Future<void> _pause({bool fromLifecycle=false}) => _clockActions.run(()=>_pauseNow(fromLifecycle:fromLifecycle));
+  Future<void> _pauseNow({required bool fromLifecycle}) async {
+    if(!mounted||!_sameAttemptAccount)return;
     if(_isLive){
       if(!fromLifecycle)await _confirmLeaveLive();
       return; // live timer can never be individually paused
     }
     if(_paused||_finished)return;
+    if(fromLifecycle)_lifecyclePaused=true;
     _stopwatch.stop();_elapsed=_activeMs; // stopwatch elapsed is captured below before reset
     _stopwatch.reset();
     setState(()=>_paused=true);
-    if(_journal!=null){_journal!.elapsedMs=_elapsed;await _journal!.persist();}
+    if(_journal!=null){
+      _journal!.elapsedMs=_elapsed;
+      try{await _journal!.persist();}catch(_){/* Still send the authoritative pause. */}
+    }
+    if(!mounted||!_sameAttemptAccount)return;
     if(_attemptId!=null && !_offlineTicket && !_practice){
       try{
         final response=await widget.session.api.post('attempts/$_attemptId/clock',{'action':'pause'});
@@ -909,11 +1168,15 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         // rechecks the authoritative elapsed time before restarting locally.
       }
     }
-    if(fromLifecycle)_lifecyclePaused=true;
-    if(!fromLifecycle&&mounted)_showPause();
+    if(!fromLifecycle&&mounted&&_sameAttemptAccount&&!_exiting&&_gameForeground)unawaited(_showPause());
   }
-  Future<void> _resume() async {
-    if(_finished||_remaining<=0||!mounted)return;
+  Future<void> _resume() => _clockActions.run(()async{
+    _resumeInFlight=true;
+    try{await _resumeNow();}finally{_resumeInFlight=false;}
+  });
+  Future<void> _resumeNow() async {
+    if(_finished||_remaining<=0||!mounted||!_sameAttemptAccount||!_gameForeground||_exiting)return;
+    if(!_paused&&_stopwatch.isRunning)return;
     if(_isLive){
       if(!_waitingLiveStart){setState(()=>_paused=false);if(!_stopwatch.isRunning)_stopwatch.start();}
       return;
@@ -922,7 +1185,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       try{
         final response=await widget.session.api.post(
           'attempts/$_attemptId/clock',{'action':'resume'});
-        if(!mounted||_finished)return;
+        if(!mounted||_finished||!_sameAttemptAccount||_exiting)return;
         final snapshot=_applyServerClock(response);
         if(snapshot==null||!snapshot.playing){
           if(snapshot?.expired==true && !_checkingExpiry){
@@ -940,6 +1203,13 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         return;
       }
     }
+    if(!mounted||!_sameAttemptAccount||_exiting)return;
+    if(!_gameForeground){
+      // Compensate within the serialized action, before any queued resume.
+      // Otherwise a rapid foreground return can leave a late pause last.
+      _paused=false;_lifecyclePaused=true;
+      await _pauseNow(fromLifecycle:true);return;
+    }
     _lifecyclePaused=false;
     _stopwatch.start();
     if(mounted)setState(()=>_paused=false);
@@ -947,41 +1217,57 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
     _gameForeground=state==AppLifecycleState.resumed;
+    if(!_gameForeground)_clearDragReturn();
     if(_isLive){
       if(_gameForeground&&!_waitingLiveStart){unawaited(_refreshLive());unawaited(_pollServerClock());}
       return;
     }
     if(state==AppLifecycleState.paused||state==AppLifecycleState.inactive||state==AppLifecycleState.hidden){
-      _pause(fromLifecycle:true);
-    } else if(state==AppLifecycleState.resumed&&_lifecyclePaused&&_paused&&!_finished&&!_watchingAd&&_remaining>0){
+      if((!_paused||_resumeInFlight)&&!_finished)_lifecyclePaused=true;
+      unawaited(_pause(fromLifecycle:true));
+    } else if(state==AppLifecycleState.resumed&&_lifecyclePaused&&!_finished&&!_watchingAd&&_remaining>0){
       // Resume only after foreground return; the app is never ticking in the background.
-      _resume();
+      unawaited(_resume());
     }
   }
   Future<void> _syncOffline()async{
-    if(_attemptId==null||_journal==null||!_offlineTicket)return;
+    if(_attemptId==null||_journal==null||!_offlineTicket||!_localComplete||
+       !_sameAttemptAccount||_finished||!mounted)return;
+    final id=_attemptId!,journal=_journal!;
     _stopwatch.stop();
     final elapsedMs=_activeMs;
-    _journal!.elapsedMs=elapsedMs;await _journal!.persist();
+    journal.elapsedMs=elapsedMs;
+    bool current()=>mounted&&!_exiting&&_sameAttemptAccount&&identical(journal,_journal)&&id==_attemptId;
     try{
-      final result=await widget.session.api.post('attempts/$_attemptId/offline/sync',{
-        'journal':_journal!.events,'elapsed_ms':elapsedMs,'allocations':[],
+      await journal.persist();
+      if(!current())return;
+      // No speculative submission while offline or backgrounded. The
+      // persisted proof is retried only after authenticated recovery.
+      if(widget.session.offline||!_gameForeground){
+        setState(()=>_syncPending=true);return;
+      }
+      final events=journal.events.map((event)=>Map<String,dynamic>.of(event)).toList();
+      final result=await widget.session.api.post('attempts/$id/offline/sync',{
+        'journal':events,'elapsed_ms':elapsedMs,'allocations':[],
       });
+      if(!current())return;
       if(result['state']!='completed')throw StateError('Offline result not verified');
       _finished=true;_syncPending=false;
-      await _journal!.discardAfterServerConfirmation();
+      await journal.discardAfterServerConfirmation();
       final prefs=await SharedPreferences.getInstance();
-      await prefs.remove('pq.active_attempt.${widget.level.id}');
-      await prefs.remove('pq.attempt_snapshot.$_attemptId');
-      if(mounted)widget.onCompleted(result);
-    }catch(e){widget.session.reportTransportError(e);_syncPending=true;if(mounted)setState((){});_showError(
+      if(prefs.getString(_activeStorageKey)==id)await prefs.remove(_activeStorageKey);
+      await prefs.remove('pq.attempt_snapshot.$id');
+      if(current())widget.onCompleted(result);
+    }catch(e){if(!current())return;widget.session.reportTransportError(e);setState(()=>_syncPending=true);_showError(
       widget.session.tr('النتيجة تنتظر تحقق الخادم؛ لن تُمنح مكافأة الآن.','Result pending server verification; no reward has been granted.'));
     }
   }
   Future<void> _acceptPiece(PuzzlePieceSpec piece, Offset local, double boardWidth,
       {bool isDrag = false}) async {
-    if (_paused || _terminal || _submitting || _journal == null ||
+    if (!_sameAttemptAccount || !_gameForeground || _paused || _terminal || _placing || _waitingLiveStart || _journal == null ||
         _manifest == null || _journal!.placed.contains(piece.id)) return;
+    if(isDrag&&_draggingPiece!=piece.id)return;
+    if(!boardWidth.isFinite||boardWidth<=0)return;
     final manifest = _manifest!;
     final candidate = local * (manifest.boardSize / boardWidth);
     final cell = manifest.boardSize / math.sqrt(manifest.pieces.length);
@@ -991,18 +1277,24 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         : Offset(piece.anchor[0] + cell / 2, piece.anchor[1] + cell / 2);
     if ((candidate - expected).distance > manifest.threshold) {
       if(widget.session.hapticsEnabled)unawaited(HapticFeedback.selectionClick());
-      _flashBoard(Colors.redAccent);
+      if(!widget.session.reduceMotion&&!_challenge)_flashBoard(Colors.redAccent);
       return;
     }
-    setState(()=>_submitting=true);
+    if(isDrag)_acceptedDragPiece=piece.id;
+    setState(()=>_placing=true);
     try{
+      final placement=Stopwatch()..start();
       _journal!.elapsedMs = _activeMs;
       await _journal!.add(piece);
+      if(!mounted||_exiting||!_sameAttemptAccount)return;
+      developer.Timeline.instantSync('pq.placement.durable',arguments:{'ms':placement.elapsedMicroseconds/1000});
       await _board!.place(piece);
-      _flashBoard(Colors.greenAccent);
+      if(!mounted||_exiting||!_sameAttemptAccount)return;
+      developer.Timeline.instantSync('pq.placement.snap',arguments:{'ms':placement.elapsedMicroseconds/1000});
+      if(!widget.session.reduceMotion&&!_challenge)_flashBoard(Colors.greenAccent);
       if(_hintPieceId==piece.id)_hintPieceId=null;
       if(widget.session.hapticsEnabled)unawaited(HapticFeedback.lightImpact());
-      if(widget.session.soundEnabled)unawaited(SystemSound.play(SystemSoundType.click));
+      if(widget.session.gameSoundEnabled)unawaited(SystemSound.play(SystemSoundType.click));
       if (_remainingPieces.isEmpty) {
         _localComplete = true;
         _stopwatch.stop();
@@ -1014,18 +1306,20 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         if(_remainingPieces.isEmpty){_localComplete=true;await _syncOffline();}
         return;
       }
-      // Always save event before sending. Server ACK is authoritative.
-      final response=await widget.session.api.postWithKey(
-        'attempts/$_attemptId/events',{'events':_journal!.events},
-        _batchKey(_journal!.events));
-      await _handleServerEvents(response);
+      // Durable events remain queued for asynchronous server validation.
+      _pendingSave=true;
     }catch(e){
       widget.session.reportTransportError(e);
       _pendingSave=true;
       // Never award locally on uncertain network result. Preserve all journal data.
       _showError(widget.session.tr('الحفظ معلّق. سنحتفظ بمحاولتك على الجهاز.',
         'Save pending; your attempt is preserved locally.'));
-    }finally{if(mounted)setState(()=>_submitting=false);}
+    }finally{
+      if(mounted){
+        setState(()=>_placing=false);
+        if(!_practice&&!_offlineTicket&&!_finished)unawaited(_retryPendingSave());
+      }
+    }
   }
   Future<void> _showPause() async {
     if(!mounted)return;
@@ -1046,8 +1340,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
               final confirmed=await showDialog<bool>(context:modal,builder:(ctx)=>PuzzleDialog(
                 title:Text(widget.session.tr('إعادة المرحلة؟','Restart level?')),
                 content:Text(widget.session.tr('ستبدأ محاولة جديدة؛ لا تكرر مكافأة مكتسبة.','A new attempt will start. Rewards are not duplicated.')),
-                actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
-                  FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Restart'))],
+                actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:Text(widget.session.tr('إلغاء','Cancel'))),
+                  FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:Text(widget.session.tr('إعادة المحاولة','Restart')))],
               ));
               if(confirmed==true && mounted && modal.mounted){_exiting=true;Navigator.pop(modal); await _restart();}
             }),
@@ -1065,6 +1359,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   Future<void> restartPractice() async { if(_practice)await _restart(); }
   Future<void> _restart() async {
     if(_challenge)return; // The challenge has one pinned attempt, never reroll.
+    _clearDragReturn();_dragSource=null;_draggingPiece=null;_acceptedDragPiece=null;
     _stopwatch.stop();_stopwatch.reset();
     _ticker?.cancel();
     final prefs=await SharedPreferences.getInstance();
@@ -1072,13 +1367,15 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(_practice)await _journal?.discardAfterServerConfirmation();
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     if(!mounted)return;
+    final oldBoard=_board;
+    if(oldBoard!=null)WidgetsBinding.instance.addPostFrameCallback((_)=>oldBoard.releaseTextures());
     setState((){
       _loading=true;_loadProgress=0;_loadStage='Preparing puzzle';_error=null;_board=null;_journal=null;_attemptId=null;
       _master=null;_manifest=null;_pieceImages={};_guideContours={};_selected=null;_hintPieceId=null;
     _extraTimeAds=0;_skipAdsVerified=0;_shufflesUsed=0;_shuffleAdsVerified=0;_inlinePreviewEntitlement=null;_practiceImageVisible=false;
       _boardFlashTimer?.cancel();_boardFlash=null;
       _trayOrder=[];_elapsed=0;_serverTimeLimitMs=null;
-      _checkingExpiry=false;_pollingServerClock=false;
+      _checkingExpiry=false;_pollingServerClock=false;_clockUnverified=false;_lastExpiryCheck=null;
       _lastServerClockPoll=DateTime.fromMillisecondsSinceEpoch(0);
       _finished=false;_paused=false;_exiting=false;_localComplete=false;_syncPending=false;_pendingSave=false;
       _practice=false;
@@ -1331,8 +1628,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       constraints:const BoxConstraints(maxWidth:340),
       child:Padding(padding:const EdgeInsets.symmetric(horizontal:24),child:Column(
         mainAxisSize:MainAxisSize.min,children:[
-          FlyingPuzzleLoader(
-            reduceMotion:s.reduceMotion),
+          if(_isLive)FlyingPuzzleLoader(reduceMotion:s.reduceMotion)
+          else Image.asset('assets/branding/logo.png',width:120,height:100,fit:BoxFit.contain),
 
           const SizedBox(height:20),
           Text(_isLive?s.tr('جاري تحميل حلبة اللعب…','Loading live arena…'):s.tr('بنجهّز البازل ليك…','Preparing your puzzle…'),
@@ -1367,6 +1664,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       ]),
     ));}
     final manifest=_manifest!;final board=_board!;
+    final remainingPieces=_remainingPieces;
     return PopScope(canPop:false,onPopInvokedWithResult:(didPop,result){
       if(!didPop && !_watchingAd)_pause();
     },child:Stack(children:[
@@ -1398,21 +1696,22 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           tooltip:s.tr('شاهد إعلانًا لإضافة 30 ثانية','Watch ad for 30 seconds'),
           onPressed:_rewardActionBusy||_watchingAd||_finished?null:_watchExtraTime,
           icon:const Icon(Icons.add_alarm_rounded,color:Color(0xFF70EC8A),size:23)),
-        PQHUDTimer(remaining: Duration(milliseconds: _remaining),
+        ValueListenableBuilder<int>(valueListenable:_hudRemaining,builder:(_,remaining,__)=>PQHUDTimer(
+          remaining:Duration(milliseconds:_paused?_remaining:remaining),
           state: _remaining == 0 ? PQTimerState.expired
             : _lifecyclePaused ? PQTimerState.background
             : _paused ? PQTimerState.paused : PQTimerState.running,
-          label: s.tr('الوقت المتبقي', 'Time remaining')),
+          label:s.tr('الوقت المتبقي','Time remaining'))),
       ])),
       Expanded(child:LayoutBuilder(builder:(ctx,constraints){
         final width = math.max(1.0, math.min(constraints.maxWidth - 8, constraints.maxHeight - 4));
         return Center(child:SizedBox(width:width,height:width,child:LayoutBuilder(builder:(boardContext,box){
           return DragTarget<String>(
             key: _boardDropKey,
-            onWillAcceptWithDetails:(details)=>!_paused&&!_terminal,
+            onWillAcceptWithDetails:(details)=>_gameForeground&&_sameAttemptAccount&&_draggingPiece==details.data&&!_paused&&!_terminal&&!_placing&&!_waitingLiveStart&&!(_journal?.placed.contains(details.data)??true),
             onAcceptWithDetails:(details){
               final render = _boardDropKey.currentContext?.findRenderObject() as RenderBox?;
-              if(render==null)return;
+              if(render==null||!render.hasSize||render.size.width<=0)return;
               final local=render.globalToLocal(details.offset);
               final matches=manifest.pieces.where((p)=>p.id==details.data);
               if(matches.isNotEmpty)_acceptPiece(matches.first, local, render.size.width, isDrag: true);
@@ -1495,21 +1794,47 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount:2,mainAxisSpacing:4,crossAxisSpacing:4,
             childAspectRatio:1.0),
-        itemCount:_remainingPieces.length,itemBuilder:(ctx,index){
-          final piece=_remainingPieces[index];
+        findChildIndexCallback:(key){
+          if(key is! ValueKey<String>)return null;
+          final index=remainingPieces.indexWhere((piece)=>piece.id==key.value);
+          return index<0?null:index;
+        },
+        itemCount:remainingPieces.length,itemBuilder:(ctx,index){
+          final piece=remainingPieces[index];
           final image=_pieceImages[piece.id]!;
           final sourceSize = Size(piece.target[2], piece.target[3]);
           double imageScale() {
             final render = _boardDropKey.currentContext?.findRenderObject() as RenderBox?;
-            return render == null ? 82 / sourceSize.longestSide : render.size.width / manifest.boardSize;
+            return render == null||!render.hasSize ? 82 / math.max(1.0,sourceSize.longestSide) : render.size.width / manifest.boardSize;
           }
-          return Padding(padding:const EdgeInsets.symmetric(horizontal:5),child:Draggable<String>(
+          return Padding(key:ValueKey(piece.id),padding:const EdgeInsets.symmetric(horizontal:5),child:Draggable<String>(
             data: piece.id,
             affinity: Axis.vertical,
-            maxSimultaneousDrags: _paused || _terminal || _submitting ? 0 : 1,
+            maxSimultaneousDrags: _paused || _terminal || _placing || _waitingLiveStart ||
+                !_gameForeground || _returningPiece==piece.id ||
+                (_draggingPiece!=null&&_draggingPiece!=piece.id) ? 0 : 1,
+            onDragStarted:(){
+              if(!mounted||(_draggingPiece!=null&&_draggingPiece!=piece.id))return;
+              _clearDragReturn(repaint:false);_acceptedDragPiece=null;
+              setState(()=>_draggingPiece=piece.id);
+              developer.Timeline.instantSync('pq.drag.start');
+            },
+            onDragEnd:(details){
+              if(mounted&&_draggingPiece==piece.id){
+                if(_acceptedDragPiece!=piece.id){
+                  _animateInvalidDrop(piece.id,image,sourceSize,details.offset,imageScale());
+                }
+                _dragSource=null;_acceptedDragPiece=null;
+                setState(()=>_draggingPiece=null);
+              }
+              developer.Timeline.instantSync('pq.drag.end');
+            },
             dragAnchorStrategy: (draggable, context, globalPosition) {
-              final tray = context.findRenderObject()! as RenderBox;
+              if(_draggingPiece==null||_draggingPiece==piece.id)_dragSource=context;
+              final tray = context.findRenderObject();
+              if(tray is! RenderBox||!tray.hasSize||tray.size.isEmpty||sourceSize.isEmpty)return Offset.zero;
               final fitted = applyBoxFit(BoxFit.contain, sourceSize, tray.size).destination;
+              if(fitted.isEmpty)return Offset.zero;
               final origin = Alignment.center.inscribe(fitted, Offset.zero & tray.size).topLeft;
               final grab = tray.globalToLocal(globalPosition) - origin;
               final scale = imageScale();
@@ -1518,15 +1843,15 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             },
             feedback: Builder(builder: (context) {
               final scale = imageScale();
-              return Image.memory(image, width: sourceSize.width * scale,
-                height: sourceSize.height * scale, fit: BoxFit.fill);
+              return RepaintBoundary(child:Image.memory(image, width: sourceSize.width * scale,
+                height: sourceSize.height * scale, fit: BoxFit.fill, gaplessPlayback:true));
             }),
             childWhenDragging:const SizedBox(width:76,height:76),
-            child:SizedBox(width:78,height:76,child:PQPuzzlePieceView(
+            child:Opacity(opacity:_returningPiece==piece.id?0:1,child:SizedBox(width:78,height:76,child:PQPuzzlePieceView(
               image:image,label:'${s.tr('قطعة','Piece')} ${piece.id}',
               state:PQPieceState.idle,selected:_selected==piece.id,
               reduceMotion:s.reduceMotion,
-              onSelect:()=>setState(()=>_selected=piece.id))),
+              onSelect:(){if(_returningPiece!=piece.id)setState(()=>_selected=piece.id);}))),
           ));
         })),
         IconButton(tooltip: s.tr('القطع التالية', 'Next pieces'),
@@ -1534,9 +1859,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       ]))),
       if(_pendingSave && !_offlineTicket)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
         label:widget.session.tr('إعادة محاولة حفظ القطع','Retry Piece Sync'),onPressed:_retryPendingSave)),
+      if(_clockUnverified)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:Text(s.tr('جارٍ التحقق من وقت المحاولة من السيرفر.','Verifying attempt time with the server.'),textAlign:TextAlign.center,style:const TextStyle(color:PQColors.gold))),
       if(_syncPending)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
         label:widget.session.tr('إعادة محاولة مزامنة النتيجة','Retry Result Sync'),onPressed:retryCompletion)),
-      Padding(padding:const EdgeInsets.fromLTRB(8,4,8,5),child:Row(children:[
+      if(!_challenge)Padding(padding:const EdgeInsets.fromLTRB(8,4,8,5),child:Row(children:[
         Expanded(child:_gameTool(label:s.tr('تلميح','Hint'),
           key:const ValueKey('game-tool-hint'),
           asset:'assets/design/art/rewards/hint_bulb.png',
@@ -1579,6 +1905,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             const SizedBox(height:10),
             Text(s.tr('لن يبدأ التحدي حتى تصبح اللوحتان جاهزتين.',
               'The match will not start until both boards are ready.'),textAlign:TextAlign.center),
+            LinearProgressIndicator(value:_loadProgress,color:PQColors.gold),
+            Text('${(_loadProgress*100).round()}%'),
+            ValueListenableBuilder<int>(valueListenable:_lobbySeconds,builder:(_,seconds,__)=>Text(s.tr('المهلة المتبقية: $seconds ثانية','Setup remaining: $seconds seconds'))),
             const SizedBox(height:14),
             for(final item in arr(_liveStatus['participants']).map(obj))
               Padding(padding:const EdgeInsets.symmetric(vertical:3),

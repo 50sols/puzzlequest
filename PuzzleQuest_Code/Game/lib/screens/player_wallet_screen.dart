@@ -37,31 +37,43 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
   int? _nextPage;
   int _walletTab=0;
   bool _moreBusy=false,_liveBusy=false;
-  Timer? _liveTimer;
-  String? _moreError;
+  String? _moreError,_bearer;
+  bool _revoked=false;
+  int _epoch=0;
+  bool _current(int epoch,String? bearer)=>mounted&&epoch==_epoch&&s.api.token==bearer&&!s.reauthenticationRequired;
+  void _identityChanged(){
+    if(_bearer==s.api.token&&_revoked==s.reauthenticationRequired)return;
+    _bearer=s.api.token;_revoked=s.reauthenticationRequired;_epoch++;
+    if(!mounted)return;
+    setState((){_older.clear();_nextPage=null;_moreError=null;_walletTab=0;_future=_read();});
+  }
   PuzzleSession get s=>widget.session;
 
   @override
   void initState(){
     super.initState();
-    _future=_read();
-    _liveTimer=Timer.periodic(const Duration(seconds:6),(_)=>unawaited(_silentRefresh()));
+    _bearer=s.api.token;_revoked=s.reauthenticationRequired;
+    _future=_read();s.addListener(_identityChanged);
+    s.scheduler.register(this,'wallet',seconds:()=>s.visibleRefreshSeconds,
+      enabled:()=>mounted&&s.foreground&&s.authenticated&&!s.offline&&!s.reauthenticationRequired&&(ModalRoute.of(context)?.isCurrent??true),run:_silentRefresh);
   }
-  @override void dispose(){_liveTimer?.cancel();super.dispose();}
+  @override void dispose(){s.removeListener(_identityChanged);s.scheduler.remove(this);super.dispose();}
   Future<void> _silentRefresh() async {
     if(!mounted||_liveBusy||_moreBusy||!s.foreground||!s.authenticated||s.offline||
        !(ModalRoute.of(context)?.isCurrent??true))return;
     _liveBusy=true;
+    final epoch=_epoch,bearer=s.api.token;
     try{
-      final data=await _read();
-      if(mounted)setState(()=>_future=Future.value(data));
-      await s.refreshVisibleSession();
+      final data=await _read(background:true);
+      if(_current(epoch,bearer)&&s.foreground&&(ModalRoute.of(context)?.isCurrent??true)){
+        setState(()=>_future=Future.value(data));await s.refreshVisibleSession();
+      }
     }catch(_){/* Keep last verified wallet data on transport failure. */}
     finally{_liveBusy=false;}
   }
-  Future<Map<String,dynamic>> _read() async {
-    if(!s.authenticated||s.offline)return {};
-    return s.api.get('wallet/overview');
+  Future<Map<String,dynamic>> _read({bool background=false}) async {
+    if(!s.authenticated||s.offline||s.reauthenticationRequired)return {};
+    return s.api.get('wallet/overview',background:background);
   }
   Future<void> _refresh() async {
     if(!mounted)return;
@@ -76,11 +88,12 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
   }
   Future<void> _more() async {
     final page=_nextPage;
-    if(page==null||_moreBusy||s.offline)return;
+    if(page==null||_moreBusy||s.offline||s.reauthenticationRequired||!s.authenticated)return;
+    final epoch=_epoch,bearer=s.api.token;
     setState((){_moreBusy=true;_moreError=null;});
     try{
       final data=await s.api.get('wallet/overview?page='+page.toString());
-      if(!mounted)return;
+      if(!_current(epoch,bearer))return;
       setState((){
         final seen=_older.map((e)=>e['id']).toSet();
         for(final raw in arr(data['activity'])){
@@ -91,7 +104,7 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
         _nextPage=next>0?next:null;
       });
     }catch(_){
-      if(mounted)setState(()=>_moreError=s.tr('فشل تحميل الحركات الأقدم، حاول مرة أخرى.',
+      if(_current(epoch,bearer))setState(()=>_moreError=s.tr('فشل تحميل الحركات الأقدم، حاول مرة أخرى.',
         'Could not load older transactions. Please retry.'));
     }finally{
       if(mounted)setState(()=>_moreBusy=false);
@@ -196,11 +209,11 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
 
   @override
   Widget build(BuildContext context)=>FutureBuilder<Map<String,dynamic>>(
-    future:_future,builder:(context,snapshot){
+    key:ValueKey(_epoch),future:_future,builder:(context,snapshot){
       final data=snapshot.data??<String,dynamic>{};
       final ready=snapshot.hasData;
       final wallet=data['wallet'] is Map
-        ?obj(data['wallet']):obj(s.player['wallet']);
+        ?obj(data['wallet']):s.reauthenticationRequired?<String,dynamic>{}:obj(s.player['wallet']);
       final counts=obj(data['claim_counts']);
       final badges=arr(data['achievements']).map((v)=>v.toString()).toList();
       final pictures=arr(data['pictures']).map(obj).toList();

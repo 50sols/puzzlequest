@@ -89,6 +89,16 @@ void main() {
     );
   });
 
+  test('long Retry-After stops automatic asset retries', () async {
+    var requests=0;
+    final store=ContentStore(cacheRoot:await _cache(),client:MockClient((request)async{
+      requests++;return http.Response('busy',429,headers:{'retry-after':'120'});
+    }));
+    addTearDown(store.dispose);
+    await expectLater(store.bytes(_level(),'master.png'),throwsStateError);
+    expect(requests,1);
+  });
+
   test('foreign host is never fetched or retried through our gateway', () async {
     var requests = 0;
     final store = ContentStore(
@@ -105,4 +115,31 @@ void main() {
     );
     expect(requests, 0);
   });
+
+  test('parallel stores share one verified download and offline cache never fetches', () async {
+    final root=await _cache();
+    var requests=0;
+    final client=MockClient((request) async {
+      requests++;
+      await Future<void>.delayed(const Duration(milliseconds:30));
+      return http.Response.bytes(_picture,200);
+    });
+    final first=ContentStore(cacheRoot:root,client:client);
+    final second=ContentStore(cacheRoot:root,client:client);
+    final local=ContentStore(cacheRoot:root,client:client,cacheOnly:true);
+    addTearDown(first.dispose);
+    addTearDown(second.dispose);
+    addTearDown(local.dispose);
+    await expectLater(local.bytes(_level(),'master.png'),throwsStateError);
+    expect(requests,0);
+    final images=await Future.wait([
+      first.bytes(_level(),'master.png'),
+      second.bytes(_level(),'master.png'),
+    ]);
+    expect(images,[_picture,_picture]);
+    expect(requests,1);
+    expect(await local.bytes(_level(),'master.png'),_picture);
+    expect(requests,1);
+  });
+
 }

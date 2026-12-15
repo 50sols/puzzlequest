@@ -93,10 +93,24 @@ class PuzzleAdPolicy extends ChangeNotifier {
     return id!=null && RegExp(r'^ca-app-pub-[0-9]{16}/[0-9]{10}$').hasMatch(id)
         ?id:null;
   }
-  Future<void> refresh(ApiClient api) async {
-    if(api.token==null){productionLive=false;units={};notifyListeners();return;}
+  ApiClient? _refreshClient;
+  String? _refreshBearer;
+  Future<void>? _refreshTask;
+  int _refreshEpoch=0;
+  Future<void> refresh(ApiClient api) {
+    final bearer=api.token;
+    if(identical(_refreshClient,api)&&_refreshBearer==bearer&&_refreshTask!=null)return _refreshTask!;
+    final epoch=++_refreshEpoch;
+    _refreshClient=api;_refreshBearer=bearer;
+    late final Future<void> task;
+    task=_refresh(api,bearer,epoch).whenComplete((){if(identical(_refreshTask,task))_refreshTask=null;});
+    _refreshTask=task;return task;
+  }
+  Future<void> _refresh(ApiClient api,String? bearer,int epoch) async {
+    if(bearer==null){productionLive=false;units={};notifyListeners();return;}
     try{
       final settings=await api.get('ads/config');
+      if(epoch!=_refreshEpoch||api.token!=bearer)return;
       bannerEnabled=settings['banner_enabled']==true;
       rewardedEnabled=settings['rewarded_enabled']==true;
       interstitialEnabled=settings['interstitial_enabled']==true;
@@ -109,6 +123,7 @@ class PuzzleAdPolicy extends ChangeNotifier {
           :<String,String>{};
       notifyListeners();
     }catch(_){
+      if(epoch!=_refreshEpoch||api.token!=bearer)return;
       productionLive=false;units={}; // Fail closed on API outage.
       notifyListeners();
     }
