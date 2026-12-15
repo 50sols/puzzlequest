@@ -66,7 +66,14 @@ try:
             if not report["total"]["requests"] or any(
                     not (200 <= int(status) < 300 or int(status) == 429) for status in statuses):
                 raise RuntimeError("Unexpected isolated workload HTTP outcome")
-        print("Short CI workload matrix completed. Not a cPanel capacity certification.")
+        writes = fixture.with_name("pq-write-results.json")
+        try:
+            subprocess.run([sys.executable, str(root / ".github/scripts/puzzlequest-write-load.py"),
+                            str(port), str(fixture), str(writes)], env=env, check=True)
+            subprocess.run(["php", str(script), "verify-writes", str(writes)], env=env, check=True)
+        finally:
+            writes.unlink(missing_ok=True)
+        print("Short CI read/write workload matrix completed. Not a cPanel capacity certification.")
 finally:
     if server is not None:
         try:

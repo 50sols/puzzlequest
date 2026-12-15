@@ -21,6 +21,40 @@ if(PHP_SAPI==='cli-server'){
     $app->handleRequest(\Illuminate\Http\Request::capture());
     return;
 }
+if(PHP_SAPI==='cli'&&count($argv)===3&&$argv[1]==='verify-writes'){
+    $dir=realpath(getenv('RUNNER_TEMP')?:'/nonexistent');$path=$argv[2];
+    if(!$dir||dirname($path)!==$dir||basename($path)!=='pq-write-results.json'||!is_file($path)||filesize($path)>1000000)
+        throw new RuntimeException('Invalid verification input');
+    $results=json_decode(file_get_contents($path),true,16,JSON_THROW_ON_ERROR);
+    if(!is_array($results)||count($results)!==20)throw new RuntimeException('Missing write fixture results');
+    $users=[];$events=0;
+    foreach($results as $row){
+        $uid=$row['uid'];$attempt=$row['attempt'];$level=$row['level'];
+        if(isset($users[$uid]))throw new RuntimeException('Repeated fixture account');
+        $users[$uid]=true;
+        $a=DB::table('attempts')->where('id',$attempt)->where('user_id',$uid)->first();
+        if(!$a||$a->state!=='completed'||!$a->rank_verified||$a->level_id!==$level)
+            throw new RuntimeException('Authoritative completion mismatch');
+        $actual=DB::table('game_events')->where('attempt_id',$attempt)->where('user_id',$uid)->pluck('id')->all();
+        $expected=$row['event_ids'];sort($actual);sort($expected);
+        if($actual!==$expected||count(\App\Support\Json::read($a->placed))!==count($expected))
+            throw new RuntimeException('Duplicated or missing game events');
+        $events+=count($actual);
+        $reward=DB::table('ledger')->where('user_id',$uid)->where('reference','first:'.$level)->get();
+        if($reward->count()!==1||(\App\Support\Json::read($reward[0]->delta)['coins']??null)!==500||
+            (\App\Support\Json::read($reward[0]->metadata)['attempt_id']??null)!==$attempt)
+            throw new RuntimeException('First reward not awarded exactly once');
+        if(DB::table('progress')->where('user_id',$uid)->where('level_id',$level)->count()!==1)
+            throw new RuntimeException('Progress duplication');
+        if(DB::table('reward_requests')->where('attempt_id',$attempt)->where('state','granted')->exists())
+            throw new RuntimeException('Unexpected ad grant');
+        if(DB::table('game_events')->where('id',$row['rejected_event'])->exists())
+            throw new RuntimeException('Rejected event leaked into database');
+    }
+    echo json_encode(['verified_players'=>count($users),'unique_placed_events'=>$events,
+        'first_rewards_exactly_once'=>true,'rejected_events_absent'=>true,'progress_unique'=>true],JSON_THROW_ON_ERROR).PHP_EOL;
+    exit;
+}
 if(PHP_SAPI!=='cli'||count($argv)!==2)throw new RuntimeException('Invalid fixture invocation');
 $dir=realpath(getenv('RUNNER_TEMP')?:'/nonexistent');
 $target=$argv[1];
@@ -38,7 +72,11 @@ for($i=0;$i<20;$i++){
     $ad=(string)Str::uuid();
     DB::table('reward_requests')->insert(['id'=>$ad,'user_id'=>$uid,'attempt_id'=>$attempt,'type'=>'hint','state'=>'pending',
         'ad_unit'=>'ci-fixture-not-provider','expires_at'=>now()->addHour(),'created_at'=>now(),'updated_at'=>now()]);
-    $uids[]=$uid;$fixtures[]=['token'=>$player['access_token'],'world'=>$level->world_id,'attempt'=>$attempt,'ad'=>$ad];
+    $snapshot=\App\Support\Json::read(DB::table('attempts')->where('id',$attempt)->value('snapshot'));
+    $pieces=array_map(fn($piece)=>['id'=>$piece['id'],'anchor'=>$piece['snap_anchor_px']],$snapshot['manifest']['pieces']);
+    if(count($pieces)<3||count($pieces)>100)throw new RuntimeException('Expected 3..100 fixture pieces');
+    $uids[]=$uid;$fixtures[]=['token'=>$player['access_token'],'world'=>$level->world_id,'attempt'=>$attempt,'ad'=>$ad,
+        'uid'=>$uid,'level'=>$level->id,'pieces'=>$pieces];
 }
 for($i=0;$i<count($uids);$i+=2){
     $id=(string)Str::uuid();$one=$uids[$i];$two=$uids[$i+1];
