@@ -133,7 +133,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   bool get _challenge=>widget.challengeId!=null;
   late final String? _attemptBearer=widget.session.api.token;
   late final String _attemptScope=AttemptStorage.ownerScope(widget.session.player['id']);
-  bool get _sameAttemptAccount=>widget.session.api.token==_attemptBearer&&
+  bool get _sameAttemptAccount=>!widget.session.reauthenticationRequired&&widget.session.api.token==_attemptBearer&&
     AttemptStorage.ownerScope(widget.session.player['id'])==_attemptScope;
   String get _legacyActiveStorageKey=>_challenge
     ?'pq.challenge_attempt.${widget.challengeId}'
@@ -448,6 +448,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
 
   Future<void> _initialize() async {
     try{
+      await widget.session.waitForAttemptRecovery();
+      if(!mounted||_exiting||!_sameAttemptAccount)return;
       _reportLoading(0.02, 'Loading level information');
       Map<String,dynamic>? preparedChallenge;
       if(_challenge){
@@ -821,7 +823,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     sha256.convert(utf8.encode(jsonEncode(events))).toString();
 
   Future<void> _retryPendingSave() async {
-    if (!_sameAttemptAccount || _offlineTicket || _practice || _submitting || _placing || _journal==null || _attemptId==null ||
+    if (!_sameAttemptAccount || !_gameForeground || _offlineTicket || _practice || _submitting || _placing || _journal==null || _attemptId==null ||
         _journal!.events.isEmpty || _finished || !mounted || _exiting) {return;}
     final journal=_journal!;
     final id=_attemptId!;
@@ -829,10 +831,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     try {
       while(mounted&&!_finished&&!_exiting&&identical(journal,_journal)&&journal.events.isNotEmpty){
         // Wait for local durable reservation before sending an immutable batch.
-        if(_placing)break;
+        if(_placing||!_gameForeground||!_sameAttemptAccount)break;
         final batch=journal.events.take(100).map((event)=>Map<String,dynamic>.of(event)).toList();
         await journal.persist();
-        if(!mounted||_exiting||!_sameAttemptAccount)return;
+        if(!mounted||_exiting||!_sameAttemptAccount||!_gameForeground)return;
         final sendClock=Stopwatch()..start();
         final result=await widget.session.api.postWithKey('attempts/$id/events',{'events':batch},_batchKey(batch));
         developer.Timeline.instantSync('pq.placement.ack',arguments:{'ms':sendClock.elapsedMicroseconds/1000,'count':batch.length});
@@ -849,20 +851,25 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
   }
   Future<void> _handleServerEvents(Map<String,dynamic> result) async {
+    if(!mounted||_exiting||!_sameAttemptAccount||_finished)return;
+    if(result['id']!=null&&'${result['id']}'!=_attemptId)return;
     if(result['state']=='timed_out' || result['clock_expired']==true){
       await _resolveClockExpiry(result);return;
     }
     _applyServerClock(result);
     final acknowledged=arr(result['placed_piece_ids']).map((x)=>'$x').toSet();
-    if(_journal==null)return;
-    await _journal!.acknowledgePieces(acknowledged);
-    _pendingSave=_journal!.events.isNotEmpty;
+    final journal=_journal,id=_attemptId;
+    if(journal==null||id==null)return;
+    await journal.acknowledgePieces(acknowledged);
+    if(!mounted||_exiting||!_sameAttemptAccount||!identical(journal,_journal)||id!=_attemptId||_finished)return;
+    _pendingSave=journal.events.isNotEmpty;
     if (result['state']=='completed') {
       _stopwatch.stop();_finished=true;
-      await _journal!.discardAfterServerConfirmation();
-      await (await SharedPreferences.getInstance()).remove(_activeStorageKey);
-      if(_isLive&&_attemptId!=null)await (await SharedPreferences.getInstance()).remove(_enteredEpochKey(_attemptId!));
-      if (mounted) widget.onCompleted(result);
+      await journal.discardAfterServerConfirmation();
+      final prefs=await SharedPreferences.getInstance();
+      if(prefs.getString(_activeStorageKey)==id)await prefs.remove(_activeStorageKey);
+      if(_isLive)await prefs.remove(_enteredEpochKey(id));
+      if(mounted&&!_exiting&&_sameAttemptAccount&&id==_attemptId)widget.onCompleted(result);
     }
   }
   Future<void> _restorePreviewIfNeeded() async {

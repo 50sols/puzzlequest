@@ -243,7 +243,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       _recentPublicAttempt=null;
       _recentPublicVerified=null;
       _recentPublicEvent={};
-      _offlineTasks.clear();
+      _offlineTasks.clear();_offlineTaskBusy.clear();_offlineAdPreparing.clear();
+      _pendingBonusAttemptId=null;_pendingBonusRewardId=null;_bonusCoinsClaimed=false;
+      _consentLoaded=false;_supportAttachment=null;
+      _nameField.clear();_emailField.clear();_passwordField.clear();_confirmPasswordField.clear();
+      _codeField.clear();_titleField.clear();_descriptionField.clear();
     }
     final recovered=widget.session.recoveryEpoch!=_seenRecoveryEpoch;
     final catalogUpdated=widget.session.catalogEpoch!=_seenCatalogEpoch;
@@ -2158,7 +2162,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
 
   Widget _data(String path,Widget Function(Map<String,dynamic>) builder){
     const safeOffline={'missions','collections','village','shop','rewards/daily','leaderboard/weekly'};
-    if(!s.authenticated){
+    if(!s.authenticated||s.reauthenticationRequired){
       if(s.offlineGuest && safeOffline.contains(path)){
         return _unavailableRewardData(path,needsAccount:true);
       }
@@ -2166,6 +2170,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         'Sign in or play as guest to view your data'));
     }
     return FutureBuilder<Map<String,dynamic>>(
+      key:ValueKey('${s.api.token==null?'guest':_seenBearer.hashCode}:$path'),
       future:_queries.putIfAbsent(path,()=>s.fetch(path,path)),
       builder:(ctx,snapshot){
         final stored=s.cached(path);

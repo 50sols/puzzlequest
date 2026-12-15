@@ -105,6 +105,19 @@ void main() {
     }finally{session.dispose();}
   });
 
+  test('arena navigation reservation is exclusive and owner-bound',(){
+    final session=PuzzleSession();
+    final auto=Object(),manual=Object();
+    try{
+      expect(session.claimArenaNavigation(auto),isTrue);
+      expect(session.claimArenaNavigation(manual),isFalse);
+      session.releaseArenaNavigation(manual);
+      expect(session.claimArenaNavigation(manual),isFalse);
+      session.releaseArenaNavigation(auto);
+      expect(session.claimArenaNavigation(manual),isTrue);
+    }finally{session.dispose();}
+  });
+
   test('reconnect does not inspect another account scoped attempt', () async {
     final prefs=await SharedPreferences.getInstance();
     final foreignKey=AttemptStorage.scoped('pq.active_attempt.level_001','9');

@@ -254,13 +254,21 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Only the server can validate attempts, balances and claimed rewards.
   /// Never sync local practice journals, nor race the mounted gameplay widget.
+  Completer<void>? _journalRecovery;
+  Future<void> waitForAttemptRecovery() async {final pending=_journalRecovery;if(pending!=null)await pending.future;}
   Future<bool> _reconcileStoredAttempts(String bearer,Object? verifiedPlayerId) async {
+    if(_journalRecovery!=null)return false;
+    final gate=Completer<void>();_journalRecovery=gate;
+    try{return await _reconcileStoredAttemptsNow(bearer,verifiedPlayerId);}
+    finally{_journalRecovery=null;gate.complete();}
+  }
+  Future<bool> _reconcileStoredAttemptsNow(String bearer,Object? verifiedPlayerId) async {
     // The mounted level owns its journal, including while art is loading.
     if(_mountedGameplayScreens>0)return false;
     var changed=false;
     final prefs=await SharedPreferences.getInstance();
     for(final key in prefs.getKeys().where((k)=>AttemptStorage.visibleActiveKey(k,AttemptStorage.ownerScope(verifiedPlayerId)))){
-      if(api.token!=bearer)return changed;
+      if(_disposed||!_foreground||api.token!=bearer||_mountedGameplayScreens>0)return changed;
       final attemptId=prefs.getString(key);
       if(attemptId==null || attemptId.isEmpty ||
           _activeGameplayAttempts.contains(attemptId))continue;
@@ -272,7 +280,8 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       }
       try {
         final live=await api.get('attempts/$attemptId');
-        if(api.token!=bearer)return changed;
+        if(_disposed||api.token!=bearer||_mountedGameplayScreens>0)return changed;
+        if('${live['id']}'!=attemptId)continue;
         if(live['state']=='completed'){
           await journal.discardAfterServerConfirmation();
           await prefs.remove(key);
@@ -282,14 +291,15 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
         if(live['state']!='playing' && live['state']!='paused')continue;
         if(journal.events.isEmpty)continue;
         // Match the gameplay writer's idempotency hash and exact event IDs.
-        final events=List<Map<String,dynamic>>.from(journal.events);
+        final events=journal.events.take(100).map((e)=>Map<String,dynamic>.of(e)).toList();
+        if(_mountedGameplayScreens>0||!_foreground||_disposed||api.token!=bearer)return changed;
         final operation=sha256.convert(utf8.encode(jsonEncode(events))).toString();
         final result=await api.postWithKey('attempts/$attemptId/events',
           {'events':events},operation);
         if(api.token!=bearer)return changed;
         final ack=arr(result['placed_piece_ids']).map((value)=>'$value').toSet();
-        if(ack.containsAll(events.map((event)=>'${event['piece_id']}'))){
-          await journal.markAcknowledged();
+        if(events.any((event)=>ack.contains('${event['piece_id']}'))){
+          await journal.acknowledgePieces(ack);
           changed=true;
         }
         if(result['state']=='completed'){
@@ -322,6 +332,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       reauthenticationRequired=false;
       player=current;
       await _secure.write(key:'puzzlequest.confirmed_player',value:jsonEncode(player));
+      if(_disposed||api.token!=bearer)return false;
       offline=false;
       status=null;
       try{await refreshCatalog();}
