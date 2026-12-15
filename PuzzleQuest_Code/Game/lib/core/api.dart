@@ -52,7 +52,7 @@ class ApiClient {
       final request = http.Request(method, url(path));
       request.headers.addAll(headers);
       if (body != null) request.body = jsonEncode(body);
-      final response = await http.Response.fromStream(await _http.send(request).timeout(const Duration(seconds: 20)));
+      final response = await _http.send(request).then(http.Response.fromStream).timeout(const Duration(seconds:20));
       Map<String, dynamic> decoded;
       try {
         final value = jsonDecode(response.body);
@@ -81,8 +81,7 @@ class ApiClient {
     request.followRedirects=false;
     request.headers['Accept']='application/zip';
     if(token!=null)request.headers['Authorization']='Bearer $token';
-    final result=await http.Response.fromStream(
-      await _http.send(request).timeout(const Duration(seconds:50)));
+    final result=await _http.send(request).then(http.Response.fromStream).timeout(const Duration(seconds:50));
     if(result.statusCode!=200)throw ApiException(result.statusCode,'Export is not yet available');
     final bytes=result.bodyBytes;
     if(bytes.length<4 || bytes[0]!=0x50 || bytes[1]!=0x4B) {
@@ -107,8 +106,7 @@ class ApiClient {
       if(!['png','jpg','jpeg','webp'].contains(ext))throw const ApiException(400,'Unsupported image format');
       req.files.add(http.MultipartFile.fromBytes('image',image,filename:'support.$ext'));
     }
-    final response=await http.Response.fromStream(
-      await _http.send(req).timeout(const Duration(seconds:40)));
+    final response=await _http.send(req).then(http.Response.fromStream).timeout(const Duration(seconds:40));
     Map<String,dynamic> data;
     try{data=objJson(jsonDecode(response.body));}
     catch(_){throw ApiException(response.statusCode,'Invalid support response');}
