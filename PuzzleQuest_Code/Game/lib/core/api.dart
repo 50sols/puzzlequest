@@ -30,7 +30,28 @@ class ApiClient {
     return endpoint.resolve(clean);
   }
 
-  Future<Map<String, dynamic>> get(String path) => _send('GET', path);
+  final Map<String,Future<Map<String,dynamic>>> _reads={};
+  final Map<String,DateTime> _readBackoff={};
+  Future<Map<String,dynamic>> get(String path) {
+    final key='${token??""}|$path';
+    final until=_readBackoff[key];
+    if(until!=null&&DateTime.now().isBefore(until)){
+      return Future.error(const ApiException(429,'Read throttled; retry shortly'));
+    }
+    _readBackoff.remove(key);
+    final existing=_reads[key];
+    if(existing!=null)return existing;
+    final future=_send('GET',path).then((data)=>data,onError:(Object error){
+      if(error is ApiException&&error.status==429){
+        final seconds=(int.tryParse('${error.payload["retry_after"]??""}')??5).clamp(1,60).toInt();
+        if(_readBackoff.length>=256)_readBackoff.clear();
+        _readBackoff[key]=DateTime.now().add(Duration(seconds:seconds));
+      }
+      throw error;
+    });
+    _reads[key]=future;
+    return future.whenComplete((){if(identical(_reads[key],future))_reads.remove(key);});
+  }
   Future<Map<String, dynamic>> post(String path, [Map<String, dynamic> json = const {}, bool idempotent = true]) =>
       _send('POST', path, json, idempotent);
   Future<Map<String, dynamic>> patch(String path, [Map<String, dynamic> json = const {}]) =>
@@ -62,6 +83,7 @@ class ApiClient {
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final detail = decoded['error'] ?? decoded['message'] ?? decoded['code'] ?? 'Request failed';
+        if(response.statusCode==429)decoded['retry_after']=response.headers['retry-after'];
         throw ApiException(response.statusCode, '$detail', decoded);
       }
       return decoded;
