@@ -102,6 +102,26 @@ elseif($action==='prepare'){
         ensure($refused&&app()->isDownForMaintenance(),'Existing maintenance was bypassed');
         ensure(DB::table('system_releases')->where('id',$verified['id'])->value('state')==='verified','Existing maintenance changed release state');
     }finally{\Illuminate\Support\Facades\Artisan::call('up');}
+    // Simulate interruption after maintenance is recorded but before any apply.
+    $journalPath=storage_path('framework/pq-update-'.$verified['id'].'.json');
+    $row=DB::table('system_releases')->where('id',$verified['id'])->first();
+    \Illuminate\Support\Facades\Artisan::call('down',['--retry'=>60]);
+    DB::table('system_releases')->where('id',$verified['id'])->update(['state'=>'backing_up']);
+    ensure($updates->recoveryOptions()===[],'Legacy interruption falsely classified safe');
+    $journal=['from'=>$oldVersion,'target'=>$row->version,'archive_sha256'=>$row->sha256,'phase'=>'pre_apply'];
+    $fingerprint=new ReflectionMethod($updates,'maintenanceFingerprint');
+    $journal['maintenance']=$fingerprint->invoke($updates);
+    ensure(is_string($journal['maintenance']),'File maintenance evidence unavailable');
+    $writeCheckpoint=new ReflectionMethod($updates,'checkpoint');
+    $journal['phase']='apply';$writeCheckpoint->invoke($updates,$verified['id'],$journal);
+    $refused=false;try{$updates->recoverInterrupted($verified['id'],'cancel_pre_apply');}catch(RuntimeException $e){$refused=true;}
+    ensure($refused&&app()->isDownForMaintenance(),'Apply interruption was reopened unsafely');
+    $journal['phase']='pre_apply';$writeCheckpoint->invoke($updates,$verified['id'],$journal);
+    ensure(($updates->recoveryOptions()[$verified['id']]??null)==='cancel_pre_apply','Pre-apply recovery missing');
+    $updates->recoverInterrupted($verified['id'],'cancel_pre_apply');
+    ensure(!app()->isDownForMaintenance()&&$updates->version()===$oldVersion&&!is_file($journalPath),'Interrupted pre-apply cancellation failed');
+    ensure(DB::table('system_releases')->where('id',$verified['id'])->value('state')==='failed','Interrupted release not cancelled');
+    $verified=$updates->verify($argv[3]);
     ensure($updates->enqueue($verified['id'])['state']==='queued','Reverified queue failed');
     ensure($updates->runQueued(),'Scheduler did not process update');
     $row=DB::table('system_releases')->where('id',$verified['id'])->first();

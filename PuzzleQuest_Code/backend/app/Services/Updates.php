@@ -125,6 +125,17 @@ final class Updates {
         if(is_link($path)||!is_file($path)||filesize($path)>4096)return null;
         try{$value=Json::read(file_get_contents($path));return is_array($value)?$value:null;}catch(\Throwable $e){return null;}
     }
+    private function maintenanceFingerprint(): ?string {
+        if(config('app.maintenance.driver')!=='file')return null;
+        $path=storage_path('framework/down');
+        if(is_link($path)||!is_file($path))return null;
+        clearstatcache(true,$path);$stat=@stat($path);$hash=@hash_file('sha256',$path);
+        return $stat&&is_string($hash)?hash('sha256',$stat['ino'].'|'.$stat['mtime'].'|'.$stat['ctime'].'|'.$hash):null;
+    }
+    private function ownsMaintenance(array $journal): bool {
+        $current=$this->maintenanceFingerprint();
+        return $current!==null&&is_string($journal['maintenance']??null)&&hash_equals($journal['maintenance'],$current);
+    }
     /** A legacy row without a durable checkpoint is never assumed safe. */
     public function recoveryOptions(): array {
         if(!app()->isDownForMaintenance()||$this->operationBusy()!==false)return [];
@@ -132,9 +143,9 @@ final class Updates {
         $result=[];
         foreach($rows as $row){
             $j=$this->readCheckpoint($row->id);
-            if(!$j||($j['archive_sha256']??null)!==$row->sha256||($j['target']??null)!==$row->version)continue;
+            if(!$j||!$this->ownsMaintenance($j)||($j['archive_sha256']??null)!==$row->sha256||($j['target']??null)!==$row->version)continue;
             if(($j['phase']??null)==='pre_apply'&&in_array($row->state,['backing_up','failed','recovery_required'],true)&&$row->backup_path===null&&($j['from']??null)===$this->version())$result[$row->id]='cancel_pre_apply';
-            if(($j['phase']??null)==='complete'&&$row->state==='installed'&&$row->backup_path&&$row->version===$this->version())$result[$row->id]='finish';
+            if(($j['phase']??null)==='complete'&&in_array($row->state,['installed','recovery_required'],true)&&$row->backup_path&&$row->version===$this->version())$result[$row->id]='finish';
         }
         // Never guess which operation owns maintenance when checkpoints disagree.
         return count($result)===1?$result:[];
@@ -150,12 +161,12 @@ final class Updates {
             }
             if(!app()->isDownForMaintenance())throw new \RuntimeException('Maintenance is not active');
             $row=DB::table('system_releases')->where('id',$id)->first();$j=$this->readCheckpoint($id);
-            if(!$row||!$j||($j['archive_sha256']??null)!==$row->sha256||($j['target']??null)!==$row->version)throw new \RuntimeException('No trusted update checkpoint; use isolated recovery');
+            if(!$row||!$j||!$this->ownsMaintenance($j)||($j['archive_sha256']??null)!==$row->sha256||($j['target']??null)!==$row->version)throw new \RuntimeException('No trusted update checkpoint; use isolated recovery');
             if(DB::table('system_releases')->where('id','!=',$id)->whereIn('state',['queued','backing_up','installing','recovery_required'])->exists())throw new \RuntimeException('Another release needs review');
             DB::select('SELECT 1');
             if($action==='cancel_pre_apply'&&($j['phase']??null)==='pre_apply'&&in_array($row->state,['backing_up','failed','recovery_required'],true)&&$row->backup_path===null&&($j['from']??null)===$this->version()){
                 DB::table('system_releases')->where('id',$id)->update(['state'=>'failed','error'=>'Owner cancelled interrupted update before apply. Verify a new package before retrying.','updated_at'=>now()]);
-            }elseif($action==='finish'&&($j['phase']??null)==='complete'&&$row->state==='installed'&&$row->backup_path&&$row->version===$this->version()){
+            }elseif($action==='finish'&&($j['phase']??null)==='complete'&&in_array($row->state,['installed','recovery_required'],true)&&$row->backup_path&&$row->version===$this->version()){
                 $archive=Storage::disk('local')->path($row->archive_path);$stage=Storage::disk('local')->path('updates/'.$id);
                 $backup=Storage::disk('local')->path($row->backup_path);
                 if(!is_file($backup)||is_link($backup)||!is_file($archive)||!hash_equals($row->sha256,hash_file('sha256',$archive)))throw new \RuntimeException('Recovery evidence missing');
@@ -165,6 +176,7 @@ final class Updates {
                 if(($manifest['version']??null)!==$row->version||($manifest['from_version']??null)!==($j['from']??null))throw new \RuntimeException('Recovery manifest mismatch');
                 foreach($manifest['files']as$file=>$hash){$target=$this->destination($file);if(!is_file($target)||!hash_equals($hash,hash_file('sha256',$target)))throw new \RuntimeException('Installed payload changed; isolated recovery required');}
                 if(Artisan::call('optimize:clear')!==0)throw new \RuntimeException('Cache rebuild failed');
+                DB::table('system_releases')->where('id',$id)->update(['state'=>'installed','error'=>null,'updated_at'=>now()]);
             }else throw new \RuntimeException('Unsafe recovery phase; keep maintenance active and use isolated recovery');
             if(Artisan::call('up')!==0||app()->isDownForMaintenance())throw new \RuntimeException('Cannot exit maintenance');
             @unlink($this->checkpointPath($id));
@@ -185,7 +197,7 @@ final class Updates {
             $this->checkpoint($id,$journal);
             DB::table('system_releases')->where('id',$id)->update(['state'=>'backing_up','error'=>null,'updated_at'=>now()]);$claimed=true;
             if(Artisan::call('down',['--retry'=>60])!==0)throw new \RuntimeException('Cannot activate maintenance');
-            $maintenance=true;$backup=$this->backups->create();
+            $maintenance=true;$journal['maintenance']=$this->maintenanceFingerprint();$this->checkpoint($id,$journal);$backup=$this->backups->create();
             // Commit the recovery checkpoint before touching any installed file.
             if(DB::table('system_releases')->where('id',$id)->where('state','backing_up')->update(['state'=>'installing','backup_path'=>$backup['path'],'updated_at'=>now()])!==1)throw new \RuntimeException('Cannot persist apply checkpoint');
             $journal['phase']='apply';$this->checkpoint($id,$journal);$applyStarted=true;
@@ -197,7 +209,7 @@ final class Updates {
             // Only the process that entered maintenance may undo its own pre-apply
             // failure. An interrupted process or any attempted apply stays fail-closed.
             if($claimed&&!$applyStarted&&$maintenance){
-                try{if(Artisan::call('up')===0&&!app()->isDownForMaintenance())$maintenance=false;}catch(\Throwable $ignored){}
+                try{if($this->ownsMaintenance($journal)&&Artisan::call('up')===0&&!app()->isDownForMaintenance())$maintenance=false;}catch(\Throwable $ignored){}
             }
             if($claimed){
                 $recovery=$applyStarted||$maintenance||app()->isDownForMaintenance();
