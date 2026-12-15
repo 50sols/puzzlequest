@@ -72,12 +72,14 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       default: return 'جارٍ تجهيز البازل';
     }
   }
+  bool _placing=false;
   bool _loading=true,_paused=false,_submitting=false,_finished=false,_offlineTicket=false,_practice=false,_exiting=false,_localComplete=false,_syncPending=false;
   String? _error;
   int _elapsed=0;
   int? _serverTimeLimitMs;
   bool _checkingExpiry=false,_pollingServerClock=false;
   DateTime _lastServerClockPoll=DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastSaveRetry=DateTime.fromMillisecondsSinceEpoch(0);
   final Stopwatch _stopwatch=Stopwatch();
   bool get _challenge=>widget.challengeId!=null;
   String get _activeStorageKey=>_challenge
@@ -197,7 +199,6 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _lobbyDeadlineTimer=Timer(Duration(milliseconds:budget),(){
         if(!mounted||_exiting||_finished||(!_loading&&!_waitingLiveStart))return;
         _exiting=true;
-        unawaited(_forfeitIfLive());
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(widget.session.tr('انتهت مهلة تجهيز التحدي','Challenge setup timed out'))));
         widget.onExit();
       });
@@ -513,10 +514,20 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   void _startMatchTicker(){
     _ticker?.cancel();
     _ticker=Timer.periodic(const Duration(milliseconds:300),(_){
-      if(!mounted||_finished||_localComplete||_paused||_waitingLiveStart)return;
+      if(!mounted||_finished||_paused||_waitingLiveStart)return;
+      if(_localComplete){
+        if(_pendingSave&&!_submitting&&!_placing&&!widget.session.offline&&DateTime.now().difference(_lastSaveRetry)>=const Duration(seconds:3)){
+          _lastSaveRetry=DateTime.now();unawaited(_retryPendingSave());
+        }
+        return;
+      }
       if(_remaining==0){unawaited(_resolveClockExpiry());}
       else{
         setState((){});
+        if(_pendingSave&&!_submitting&&!_placing&&!widget.session.offline&&
+            DateTime.now().difference(_lastSaveRetry)>=const Duration(seconds:3)){
+          _lastSaveRetry=DateTime.now();unawaited(_retryPendingSave());
+        }
         if(!_pollingServerClock&&!_checkingExpiry&&
             DateTime.now().difference(_lastServerClockPoll)>=const Duration(seconds:12)){
           unawaited(_pollServerClock());
@@ -608,14 +619,23 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     sha256.convert(utf8.encode(jsonEncode(events))).toString();
 
   Future<void> _retryPendingSave() async {
-    if (_offlineTicket || _practice || _submitting || _journal==null || _attemptId==null ||
-        _journal!.events.isEmpty || _finished) {return;}
-    if (mounted) setState(()=>_submitting=true);
+    if (_offlineTicket || _practice || _submitting || _placing || _journal==null || _attemptId==null ||
+        _journal!.events.isEmpty || _finished || !mounted || _exiting) {return;}
+    final journal=_journal!;
+    final id=_attemptId!;
+    setState(()=>_submitting=true);
     try {
-      final result=await widget.session.api.postWithKey(
-        'attempts/$_attemptId/events',
-        {'events':_journal!.events}, _batchKey(_journal!.events));
-      await _handleServerEvents(result);
+      while(mounted&&!_finished&&!_exiting&&identical(journal,_journal)&&journal.events.isNotEmpty){
+        // Wait for local durable reservation before sending an immutable batch.
+        if(_placing)break;
+        final batch=journal.events.take(100).map((event)=>Map<String,dynamic>.of(event)).toList();
+        await journal.persist();
+        final result=await widget.session.api.postWithKey('attempts/$id/events',{'events':batch},_batchKey(batch));
+        if(!mounted||!identical(journal,_journal)||id!=_attemptId)return;
+        await _handleServerEvents(result);
+        final acknowledged=arr(result['placed_piece_ids']).map((x)=>'$x').toSet();
+        if(!batch.any((e)=>acknowledged.contains('${e['piece_id']}'))||result['clock_expired']==true||result['state']=='timed_out')break;
+      }
     } catch (error) {
       widget.session.reportTransportError(error);
       if (mounted) setState(()=>_pendingSave=true);
@@ -629,10 +649,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }
     _applyServerClock(result);
     final acknowledged=arr(result['placed_piece_ids']).map((x)=>'$x').toSet();
-    if (acknowledged.containsAll(_journal!.events.map((e)=>'${e['piece_id']}'))) {
-      await _journal!.markAcknowledged();
-      _pendingSave=false;
-    } else { _pendingSave=true; }
+    if(_journal==null)return;
+    await _journal!.acknowledgePieces(acknowledged);
+    _pendingSave=_journal!.events.isNotEmpty;
     if (result['state']=='completed') {
       _stopwatch.stop();_finished=true;
       await _journal!.discardAfterServerConfirmation();
@@ -875,7 +894,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     ));}
   }
   Future<void> retryCompletion() async {
-    if (_submitting || _practice) return;
+    if (_submitting || _placing || _practice) return;
     if (_offlineTicket) {
       setState(() => _submitting = true);
       try {
@@ -890,7 +909,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
 
   Future<bool> prepareToLeave() async {
     if (_exiting) return false;
-    if (_submitting) {
+    if (_submitting||_placing) {
       _showError(widget.session.tr('جارٍ حفظ القطع، انتظر لحظة.', 'Saving pieces. Please wait.'));
       return false;
     }
@@ -996,7 +1015,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   }
   Future<void> _acceptPiece(PuzzlePieceSpec piece, Offset local, double boardWidth,
       {bool isDrag = false}) async {
-    if (_paused || _terminal || _submitting || _journal == null ||
+    if (_paused || _terminal || _placing || _waitingLiveStart || _journal == null ||
         _manifest == null || _journal!.placed.contains(piece.id)) return;
     final manifest = _manifest!;
     final candidate = local * (manifest.boardSize / boardWidth);
@@ -1010,7 +1029,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _flashBoard(Colors.redAccent);
       return;
     }
-    setState(()=>_submitting=true);
+    setState(()=>_placing=true);
     try{
       _journal!.elapsedMs = _activeMs;
       await _journal!.add(piece);
@@ -1030,18 +1049,20 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         if(_remainingPieces.isEmpty){_localComplete=true;await _syncOffline();}
         return;
       }
-      // Always save event before sending. Server ACK is authoritative.
-      final response=await widget.session.api.postWithKey(
-        'attempts/$_attemptId/events',{'events':_journal!.events},
-        _batchKey(_journal!.events));
-      await _handleServerEvents(response);
+      // Durable events remain queued for asynchronous server validation.
+      _pendingSave=true;
     }catch(e){
       widget.session.reportTransportError(e);
       _pendingSave=true;
       // Never award locally on uncertain network result. Preserve all journal data.
       _showError(widget.session.tr('الحفظ معلّق. سنحتفظ بمحاولتك على الجهاز.',
         'Save pending; your attempt is preserved locally.'));
-    }finally{if(mounted)setState(()=>_submitting=false);}
+    }finally{
+      if(mounted){
+        setState(()=>_placing=false);
+        if(!_practice&&!_offlineTicket&&!_finished)unawaited(_retryPendingSave());
+      }
+    }
   }
   Future<void> _showPause() async {
     if(!mounted)return;
@@ -1522,7 +1543,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           return Padding(padding:const EdgeInsets.symmetric(horizontal:5),child:Draggable<String>(
             data: piece.id,
             affinity: Axis.vertical,
-            maxSimultaneousDrags: _paused || _terminal || _submitting ? 0 : 1,
+            maxSimultaneousDrags: _paused || _terminal || _placing || _waitingLiveStart ? 0 : 1,
             dragAnchorStrategy: (draggable, context, globalPosition) {
               final tray = context.findRenderObject()! as RenderBox;
               final fitted = applyBoxFit(BoxFit.contain, sourceSize, tray.size).destination;
