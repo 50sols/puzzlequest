@@ -42,19 +42,36 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
   bool _appUpdateStarted=false,_updateChecking=false,_updatePolicyFailed=false;
   bool _updateRequired=false,_showingChallengeRequest=false;
   String _appStoreUrl='';
+  DateTime? _lastPolicyAttempt;
   final Set<String> _handledChallengeRequests={};
 
   Future<void> _checkAppUpdate() async {
     if(_updateChecking||!widget.session.ready||!mounted)return;
     _updateChecking=true;
+    _lastPolicyAttempt=DateTime.now();
     try{
       final platform=Theme.of(context).platform==TargetPlatform.iOS?'ios':'android';
       final info=await PackageInfo.fromPlatform();
       final build=int.tryParse(info.buildNumber);
       if(build==null)throw const FormatException('Invalid installed version code');
-      final policy=await widget.session.api.get('app/update-policy?platform=$platform');
-      final minBuild=number(policy['min_version_code']);
+      final prefs=await SharedPreferences.getInstance();
+      final policyKey='puzzlequest.update_policy.$platform';
+      final knownMinimum=prefs.getInt('$policyKey.minimum');
+      if(knownMinimum!=null&&mounted){
+        setState((){
+          _updateRequired=build<knownMinimum;
+          _appStoreUrl=prefs.getString('$policyKey.url')??'';
+        });
+      }
+      final policy=await widget.session.api.get('app/update-policy?platform=$platform').timeout(const Duration(seconds:6));
+      final rawMinimum=policy['min_version_code'];
+      final minBuild=rawMinimum is int?rawMinimum:int.tryParse('$rawMinimum');
+      if(minBuild==null||minBuild<0||policy['platform']!=platform){
+        throw const FormatException('Invalid update policy');
+      }
       final url='${policy['store_url']??''}';
+      await prefs.setInt('$policyKey.minimum',minBuild);
+      await prefs.setString('$policyKey.url',url.startsWith('https://')?url:'');
       if(!mounted)return;
       setState((){
         _updateRequired=build<minBuild;
@@ -178,7 +195,9 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
   }
 
   Widget _updateOverlay(PuzzleSession session){
-    final blocked=_updateRequired||_updatePolicyFailed;
+    // An unreachable policy is not proof that this installed build is obsolete.
+    // Retain a previously confirmed mandatory update, but allow local play.
+    final blocked=_updateRequired;
     if(!blocked)return const SizedBox.shrink();
     return Positioned.fill(child:ColoredBox(
       color:const Color(0xEF100C28),
@@ -258,8 +277,9 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
     _arenaInvitationTimer=Timer.periodic(const Duration(seconds:3),(_){
       if(_inForeground)unawaited(_pollChallengeInvitations());
     });
-    _updateCheckTimer=Timer.periodic(const Duration(minutes:10),(_){
-      if(_inForeground)unawaited(_checkAppUpdate());
+    _updateCheckTimer=Timer.periodic(const Duration(seconds:15),(_){
+      final interval=_updatePolicyFailed?const Duration(seconds:15):const Duration(minutes:10);
+      if(_inForeground&&(_lastPolicyAttempt==null||DateTime.now().difference(_lastPolicyAttempt!)>=interval))unawaited(_checkAppUpdate());
     });
     _rewardRecoveryTimer=Timer.periodic(const Duration(seconds:20),(_){
       if(_inForeground)unawaited(
