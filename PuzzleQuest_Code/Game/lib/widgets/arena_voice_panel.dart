@@ -10,7 +10,7 @@ import '../core/theme.dart';
 /// A generation race is recoverable: the next room snapshot supplies the
 /// current generation. Actual loss of consent/authorization must close audio.
 bool isTerminalVoiceError(ApiException error) {
-  if(error.status==401||error.status==403)return true;
+  if(const {401,403,404,410}.contains(error.status))return true;
   if(error.status!=409)return false;
   return !const {'voice_peer_not_ready','voice_signal_already_sent'}.contains(error.message);
 }
@@ -32,6 +32,9 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
   RTCPeerConnection? _pc;
   Timer? _timer;
   final List<RTCIceCandidate> _pendingIce=[];
+  String? _offerSdp,_answerSdp;
+  int? _remoteDescriptionSignal;
+  bool _offerSent=false;
   bool _joined=false,_muted=true,_peerJoined=false,_peerMuted=true;
   bool _busy=false,_polling=false,_connected=false,_remoteDescription=false;
   bool _closing=false,_failed=false;
@@ -69,6 +72,7 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
   Future<void> _closePeer() async {
     final pc=_pc;_pc=null;
     _pendingIce.clear();_outgoingIce.clear();_remoteDescription=false;
+    _offerSdp=null;_answerSdp=null;_offerSent=false;_remoteDescriptionSignal=null;
     _connected=false;
     if(pc!=null){
       pc.onIceCandidate=null;pc.onConnectionState=null;
@@ -240,14 +244,23 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       if(!current())return;
       await pc.setLocalDescription(offer);
       if(!current())return;
-      await _send('offer',{'sdp':offer.sdp??''},generation);
+      _offerSdp=offer.sdp??'';
+      await _send('offer',{'sdp':_offerSdp!},generation);
+      if(current())_offerSent=true;
     }
   }
-  Future<void> _addRemoteDescription(RTCPeerConnection pc,String sdp,String kind) async {
-    await pc.setRemoteDescription(RTCSessionDescription(sdp,kind));
-    _remoteDescription=true;
-    final pending=List<RTCIceCandidate>.of(_pendingIce);_pendingIce.clear();
-    for(final ice in pending){await pc.addCandidate(ice);}
+  Future<void> _addRemoteDescription(RTCPeerConnection pc,String sdp,String kind,int signalId) async {
+    if(_remoteDescriptionSignal!=signalId){
+      await pc.setRemoteDescription(RTCSessionDescription(sdp,kind));
+      if(_pc!=pc)return;
+      _remoteDescription=true;_remoteDescriptionSignal=signalId;
+    }
+    while(_pc==pc&&_pendingIce.isNotEmpty){
+      final ice=_pendingIce.first;
+      await pc.addCandidate(ice);
+      if(_pc!=pc||_pendingIce.isEmpty||!identical(_pendingIce.first,ice))return;
+      _pendingIce.removeAt(0);
+    }
   }
   Future<void> _poll() async {
     if(!_joined||_polling||_closing||!mounted)return;
@@ -287,24 +300,42 @@ class _ArenaVoicePanelState extends State<ArenaVoicePanel> with WidgetsBindingOb
       if(!_peerJoined){await _closePeer();return;}
       if(_pc==null)await _openPeer(state,gen);
       final pc=_pc;if(pc==null)return;
+      // Retrying a lost POST response must resend exactly the same SDP, not
+      // run native negotiation twice. Server accepts identical duplicates.
+      if(!_offerSent&&_offerSdp!=null){
+        await _send('offer',{'sdp':_offerSdp!},gen);
+        if(!_stillCurrent(epoch,bearer)||_pc!=pc||gen!=_generation)return;
+        _offerSent=true;
+      }
       for(final raw in arr(state['signals'])){
         if(!_stillCurrent(epoch,bearer)||!_joined||_pc!=pc||gen!=_generation)return;
         final signal=obj(raw);final payload=obj(signal['payload']);
+        final signalId=number(signal['id']);
+        if(signalId<=_cursor)continue;
         final kind=signal['kind'];
         if(kind=='offer'||kind=='answer'){
-          await _addRemoteDescription(pc,'${payload['sdp']??''}',kind as String);
+          await _addRemoteDescription(pc,'${payload['sdp']??''}',kind as String,signalId);
+          if(!_stillCurrent(epoch,bearer)||_pc!=pc||gen!=_generation)return;
           if(kind=='offer'){
-            final answer=await pc.createAnswer({'offerToReceiveAudio':true,'offerToReceiveVideo':false});
-            await pc.setLocalDescription(answer);
-            await _send('answer',{'sdp':answer.sdp??''},gen);
+            if(_answerSdp==null){
+              final answer=await pc.createAnswer({'offerToReceiveAudio':true,'offerToReceiveVideo':false});
+              if(!_stillCurrent(epoch,bearer)||_pc!=pc||gen!=_generation)return;
+              await pc.setLocalDescription(answer);
+              if(!_stillCurrent(epoch,bearer)||_pc!=pc||gen!=_generation)return;
+              _answerSdp=answer.sdp??'';
+            }
+            await _send('answer',{'sdp':_answerSdp!},gen);
           }
         }else if(kind=='ice'){
           final ice=RTCIceCandidate('${payload['candidate']}',payload['sdpMid']?.toString(),
             number(payload['sdpMLineIndex']));
-          if(_remoteDescription){await pc.addCandidate(ice);}else{_pendingIce.add(ice);}
+          if(_remoteDescription){await pc.addCandidate(ice);}else{
+            if(_pendingIce.length>=160)throw StateError('Voice candidate limit');
+            _pendingIce.add(ice);
+          }
         }
         if(!_stillCurrent(epoch,bearer)||!_joined||_pc!=pc||gen!=_generation)return;
-        _cursor=number(signal['id']);
+        _cursor=signalId;
       }
       unawaited(_flushIce());
       await _restartIfNeeded();

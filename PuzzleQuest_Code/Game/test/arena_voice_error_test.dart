@@ -19,5 +19,7 @@ void main(){
     expect(isTerminalVoiceError(const ApiException(409,'voice_consent_required')),isTrue);
     expect(isTerminalVoiceError(const ApiException(401,'unauthorized')),isTrue);
     expect(isTerminalVoiceError(const ApiException(403,'forbidden')),isTrue);
+    expect(isTerminalVoiceError(const ApiException(404,'not found')),isTrue);
+    expect(isTerminalVoiceError(const ApiException(410,'gone')),isTrue);
   });
 }
