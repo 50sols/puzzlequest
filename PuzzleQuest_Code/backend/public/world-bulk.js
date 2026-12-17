@@ -42,6 +42,8 @@
     const common=processing||secondsRemaining()>0||!verified||!verified.job_id
       ||typed.value.trim()!==verified.world.id
       ||(verified.existing_world&&!updateConsent.checked);
+    const livePublish=publish?.closest('.bulk-live-publish');
+    if(livePublish)livePublish.hidden=verified?.package_type==='stage';
     install.disabled=common||!consent.checked;
     if(publish)publish.disabled=common||verified?.package_type==='stage'||!publishQa.checked||!publishConfirm.checked;
   }

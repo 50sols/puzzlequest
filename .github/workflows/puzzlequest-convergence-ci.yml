@@ -52,11 +52,21 @@ jobs:
           tools: composer:v2
           extensions: mbstring, curl, dom, openssl, fileinfo, pdo_mysql, pdo_sqlite, sqlite3, sodium, gd, zip
 
-      - name: Install composer dependencies and audit lockfile
+      - name: Install composer dependencies
         run: |
           composer validate --no-check-publish
           composer install --prefer-dist --no-interaction --no-progress
-          composer audit --locked --no-interaction
+
+      - name: Unified Visual Studio ZIP import regression
+        run: |
+          php -l app/Services/WorldBulkImport.php
+          php -l tests/Feature/WorldBulkImportTest.php
+          node --check public/world-bulk.js
+          php artisan test --filter=WorldBulkImportTest
+
+      - name: Audit composer lockfile (mandatory)
+        if: ${{ always() }}
+        run: composer audit --locked --no-interaction
 
       - name: Laravel tests and PHP syntax
         run: |

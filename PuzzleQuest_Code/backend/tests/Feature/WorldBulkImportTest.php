@@ -410,6 +410,38 @@ final class WorldBulkImportTest extends TestCase {
         }
     }
 
+    public function test_standalone_stage_preview_rejects_missing_predecessor_and_mixed_roots(): void {
+        $this->login();
+        $worldId='stage_gap_test';
+        DB::table('worlds')->insert(['id'=>$worldId,'position'=>1001,
+            'title'=>json_encode(['ar'=>'عالم اختبار','en'=>'Gap world']),
+            'published'=>false,'created_at'=>now(),'updated_at'=>now()]);
+        $path=tempnam(sys_get_temp_dir(),'pq-gap-');
+        try{
+            $id='level_011_stage_gap_test';
+            $zip=new \ZipArchive();
+            $this->assertTrue($zip->open($path,\ZipArchive::CREATE|\ZipArchive::OVERWRITE));
+            $zip->addFromString('level.json',json_encode([
+                'world_id'=>$worldId,'level_id'=>$id,'position'=>11,'display_code'=>'10000-11',
+                'title'=>['ar'=>'مرحلة جديدة','en'=>'New stage'],'piece_count'=>16]));
+            $zip->addFromString('manifest.json',json_encode([
+                'schema_version'=>'1.0.0','level_id'=>$id,'difficulty_piece_count'=>16]));
+            $zip->addFromString('master.png','placeholder');
+            $this->assertTrue($zip->close());
+            $this->postJson('/admin/visual-studio/bulk',['mode'=>'preview',
+                'bundle'=>new UploadedFile($path,'gap.zip','application/zip',null,true)])
+                ->assertUnprocessable()->assertJsonValidationErrors(['bundle']);
+            $this->assertDatabaseMissing('levels',['id'=>$id]);
+            $this->assertTrue($zip->open($path));
+            $zip->addFromString('world.json','{}');
+            $this->assertTrue($zip->close());
+            $this->postJson('/admin/visual-studio/bulk',['mode'=>'preview',
+                'bundle'=>new UploadedFile($path,'mixed.zip','application/zip',null,true)])
+                ->assertUnprocessable()->assertJsonValidationErrors(['bundle']);
+            $this->assertDatabaseMissing('levels',['id'=>$id]);
+        }finally{@unlink($path);}
+    }
+
     public function test_standalone_stage_zip_is_detected_and_appended_without_world_art_changes(): void {
         $this->login();
         $worldId='stage_import_test';$levelId='level_002_stage_import_test';$prior='custom_prior_stage';

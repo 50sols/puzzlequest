@@ -146,7 +146,8 @@ final class WorldBulkImport {
             !is_array($data['world']??null)||!is_array($data['levels']??null)||
             !array_is_list($data['levels'])||count($data['levels'])<1||count($data['levels'])>40)
             $this->invalid('نسخة القالب أو عدد المراحل غير مدعوم (1–40).');
-        $w=$data['world'];$w['id']=$this->id($w['id']??null,70);$w['title']=$this->title($w['title']??null);
+        $w=$data['world'];unset($w['stage_only']); // Internal mode cannot be selected by world.json.
+        $w['id']=$this->id($w['id']??null,70);$w['title']=$this->title($w['title']??null);
         if(!is_int($w['position']??null)||$w['position']<1||$w['position']>10000)
             $this->invalid('ترتيب العالم يجب أن يكون عددًا صحيحًا.');
         $images=[];$allowed=['world.json'=>true];$puzzles=[];$levels=[];$ids=[];$last=null;
