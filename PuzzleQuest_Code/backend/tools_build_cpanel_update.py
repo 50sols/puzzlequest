@@ -22,6 +22,8 @@ from tools_bundle_game_art import collect_bundled_art, MANIFEST
 
 ROOT = Path(__file__).resolve().parent
 SPEC = ROOT / "release" / "update-files.json"
+BRIDGE_SPEC = ROOT / "release" / "update-bridge.json"
+VENDOR_STORAGE_ALLOWLIST = ["vendor/symfony/http-foundation/Session/Storage/Handler/MarshallingSessionHandler.php","vendor/symfony/http-foundation/Session/Storage/Handler/MemcachedSessionHandler.php","vendor/symfony/http-foundation/Session/Storage/Handler/MongoDbSessionHandler.php","vendor/symfony/http-foundation/Session/Storage/Handler/PdoSessionHandler.php","vendor/symfony/http-foundation/Session/Storage/Handler/RedisSessionHandler.php"]
 ALLOWED = re.compile(
     r"^(?:app/|bootstrap/(?!cache/)|config/|database/migrations/|"
     r"resources/|routes/|vendor/|public/(?!install/)|artisan$|composer\.(?:json|lock)$)"
@@ -36,7 +38,7 @@ def safe_file(relative: str) -> Path:
         raise ValueError(f"Unsafe payload name: {relative!r}")
     posix = PurePosixPath(relative)
     if (posix.is_absolute() or any(part in ("", ".", "..") for part in relative.split("/"))
-            or not ALLOWED.match(relative) or PROTECTED.search(relative)):
+            or not ALLOWED.match(relative) or (PROTECTED.search(relative) and relative not in VENDOR_STORAGE_ALLOWLIST)):
         raise ValueError(f"Protected update target: {relative!r}")
     root = ROOT.resolve()
     file = ROOT / relative
@@ -58,8 +60,8 @@ def decode_b64(name: str) -> bytes:
         raise ValueError(f"{name} is not valid base64") from exc
 
 
-def build(output: Path, from_version: str | None = None) -> Path:
-    spec = json.loads(SPEC.read_text(encoding="utf-8"))
+def build(output: Path, from_version: str | None = None, bridge: bool = False) -> Path:
+    spec = json.loads((BRIDGE_SPEC if bridge else SPEC).read_text(encoding="utf-8"))
     old = from_version or spec["from_version"]
     new = spec["version"]
     supported = spec.get("supported_from_versions", [spec["from_version"]])
@@ -77,6 +79,11 @@ def build(output: Path, from_version: str | None = None) -> Path:
     if "config/puzzlequest.php" not in files:
         raise ValueError("Include version-bearing config/puzzlequest.php")
     version_config = (ROOT / "config" / "puzzlequest.php").read_text(encoding="utf-8")
+    if bridge:
+        target = json.loads(SPEC.read_text(encoding='utf-8'))['version']
+        if (old, new, target) != ('1.0.38', '1.0.39', '1.0.40') or set(files) != {'app/Services/Updates.php','config/puzzlequest.php'}:
+            raise ValueError('Unexpected bridge contract')
+        version_config = version_config.replace("'version' => '"+target+"'", "'version' => '"+new+"'", 1)
     if not re.search(r"'version'\s*=>\s*'" + re.escape(new) + r"'", version_config):
         raise ValueError("Source config version differs from signed target version")
 
@@ -95,6 +102,8 @@ def build(output: Path, from_version: str | None = None) -> Path:
     checksums = {}
     for name in sorted(files):
         content = safe_file(name).read_bytes()
+        if bridge and name == 'config/puzzlequest.php':
+            content = version_config.encode('utf-8')
         if len(content) > 20 * 1024 * 1024:
             raise ValueError(f"Update file too large: {name}")
         names["payload/" + name] = content
@@ -185,7 +194,7 @@ def build(output: Path, from_version: str | None = None) -> Path:
         "min_supported_version": old,
         "php_min": spec["php_min"],
         "git_sha": git_sha,
-        "dependencies": {"composer": "bundled_affected_vendor" if spec.get("include_production_vendor", False) else "unchanged", "frontend_assets": "updated" if include_bundled_art else "unchanged",
+        "dependencies": {"composer": "bundled_exact_vendor_delta" if spec.get('vendor_delta',False) else ("bundled_affected_vendor" if spec.get("include_production_vendor", False) else "unchanged"), "frontend_assets": "updated" if include_bundled_art else "unchanged",
                          "flutter_bundled_art": max(0, len(art_files)-1)},
         "migrations": spec.get("migrations", []),
         "release_notes": notes,
@@ -252,5 +261,6 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     parser.add_argument("--from-version", default=None,
                         help="Explicit previously shipped version, restricted by release/update-files.json")
+    parser.add_argument('--bridge', action='store_true', help='Build the required signed updater-only bridge, separate output directory')
     args = parser.parse_args()
-    build(args.out.resolve(), args.from_version)
+    build(args.out.resolve(), args.from_version, args.bridge)

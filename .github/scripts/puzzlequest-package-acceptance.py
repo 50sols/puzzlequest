@@ -59,18 +59,19 @@ require $_SERVER['DOCUMENT_ROOT'].'/index.php';
     except BaseException:
         process.terminate();process.wait(timeout=10);log.close()
         raise
-def restore_failure(root, base_setup, update, public):
+def restore_failure(root, base_setup, update, public, bridge):
     failed=root/'failed'
-    proc,log,get=install(failed,base_setup,'pq_failed',18083,'1.0.37')
+    proc,log,get=install(failed,base_setup,'pq_failed',18083,'1.0.38')
     try:
         before=call_probe(failed,'prepare',public)
+        check(call_probe(failed,'upgrade',bridge)['version']=='1.0.39','Bridge failed before recovery test')
         app=failed/'puzzlequest_app'
         before_env=sha(app/'.env')
         backup=root/'verified-recovery.zip'
         result=call_probe(failed,'fail_upgrade',update,backup)
         check(result['recovery_required'] and result['maintenance'],'Failed upgrade did not remain in recovery state')
         check(sha(app/'.env')==before_env,'Failed upgrade changed environment')
-        check((app/'VERSION').read_text().strip()=='1.0.37','Failed update advanced version')
+        check((app/'VERSION').read_text().strip()=='1.0.39','Failed update advanced version')
         recovered=root/'recovered'
         recovered.mkdir()
         with zipfile.ZipFile(base_setup) as z:z.extractall(recovered)
@@ -79,7 +80,7 @@ def restore_failure(root, base_setup, update, public):
         with zipfile.ZipFile(backup) as z:
             check(z.testzip() is None,'Recovery archive damaged')
             metadata=json.loads(z.read('backup.json'))
-            check(metadata['version']=='1.0.37','Wrong backup version')
+            check(metadata['version']=='1.0.39','Wrong backup version')
             for entry in z.infolist():
                 if not entry.filename.startswith('files/') or entry.is_dir():continue
                 rel=pathlib.PurePosixPath(entry.filename.removeprefix('files/'))
@@ -97,7 +98,7 @@ def restore_failure(root, base_setup, update, public):
         for relative in ['storage/installed.lock','storage/app/private/ci-upload-marker.txt']:
             target=recovered_app/relative;target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(app/relative,target)
-        (recovered_app/'VERSION').write_text('1.0.37\n')
+        (recovered_app/'VERSION').write_text('1.0.39\n')
         call_probe(recovered,'restore_db',backup)
         after=call_probe(recovered,'inspect',before['player_id'])
         check(after['profile']==before['profile'],'Recovered player/wallet/progress mismatch')
@@ -114,11 +115,11 @@ def exercise_new_scheduler(fresh, root, get):
     support.mkdir(parents=True,exist_ok=True)
     (support/'ci-upload.txt').write_text('private attachment')
     version=(app/'config/puzzlequest.php').read_text()
-    target=version.replace("'version' => '1.0.38'","'version' => '1.0.39'")
+    target=version.replace("'version' => '1.0.40'","'version' => '1.0.41'")
     check(target!=version,'Cannot create isolated successor fixture')
     payload={'config/puzzlequest.php':target.encode(),'resources/ci-scheduler-marker.txt':b'CI only'}
     manifest={'product':'PuzzleQuest','schema_version':1,'deployment_layout':'cpanel_fixed_subdomain_v1',
-              'version':'1.0.39','from_version':'1.0.38','php_min':'8.3.0',
+              'version':'1.0.41','from_version':'1.0.40','php_min':'8.3.0',
               'files':{k:hashlib.sha256(v).hexdigest() for k,v in payload.items()},'migrations':[]}
     body=json.dumps(manifest,separators=(',',':')).encode()
     fixture=root/'ephemeral-queue-test.zip'
@@ -128,8 +129,8 @@ def exercise_new_scheduler(fresh, root, get):
         for k,v in payload.items():z.writestr('payload/'+k,v)
     result=call_probe(fresh,'queue_test',fixture,root/'differential-recovery.zip')
     check(result['installed'] and result['backup_verified'],'New scheduler/backup did not pass')
-    check((app/'VERSION').read_text().strip()=='1.0.39','Queued fixture version wrong')
-    check(json.loads(get('/api/v1/status'))['version']=='1.0.39','Queued update health failed')
+    check((app/'VERSION').read_text().strip()=='1.0.41','Queued fixture version wrong')
+    check(json.loads(get('/api/v1/status'))['version']=='1.0.41','Queued update health failed')
     after=call_probe(fresh,'inspect',before['player_id'])
     check(after['profile']==before['profile'] and after['settings']==before['settings'],'Queued update changed player/settings')
     check((support/'ci-upload.txt').read_text()=='private attachment','Queued update changed private attachment')
@@ -139,7 +140,7 @@ def exercise_new_scheduler(fresh, root, get):
     # never an actual release/version change or a published artifact.
     next_payload={'resources/ci-resume-marker.txt':b'resume fixture'}
     next_manifest={'product':'PuzzleQuest','schema_version':1,'deployment_layout':'cpanel_fixed_subdomain_v1',
-                   'version':'1.0.40','from_version':'1.0.39','php_min':'8.3.0',
+                   'version':'1.0.42','from_version':'1.0.41','php_min':'8.3.0',
                    'files':{k:hashlib.sha256(v).hexdigest() for k,v in next_payload.items()},'migrations':[]}
     next_body=json.dumps(next_manifest,separators=(',',':')).encode()
     next_fixture=root/'ephemeral-resume-test.zip'
@@ -148,8 +149,8 @@ def exercise_new_scheduler(fresh, root, get):
         z.writestr('release.sig',base64.b64encode(signer.sign(next_body).signature))
         for k,v in next_payload.items():z.writestr('payload/'+k,v)
     resumed=call_probe(fresh,'resume_test',next_fixture)
-    check(resumed['resumed'] and resumed['version']=='1.0.40','Safe phase resume not verified')
-    check(json.loads(get('/api/v1/status'))['version']=='1.0.40','Resume health failed')
+    check(resumed['resumed'] and resumed['version']=='1.0.42','Safe phase resume not verified')
+    check(json.loads(get('/api/v1/status'))['version']=='1.0.42','Resume health failed')
     print('PASS: simulated interrupted file phase, explicit owner-authorized scheduler resume, uncertain migration rejected, finish checkpoint recovery; no production artifact.')
     return before
 
@@ -186,7 +187,7 @@ def exercise_process_kill(fresh, root, get):
     call_probe(fresh,'set_release_key',public)
     payload={'resources/ci-kill-marker.txt':b'force-kill fixture'}
     manifest={'product':'PuzzleQuest','schema_version':1,'deployment_layout':'cpanel_fixed_subdomain_v1',
-              'version':'1.0.41','from_version':'1.0.40','php_min':'8.3.0',
+              'version':'1.0.43','from_version':'1.0.42','php_min':'8.3.0',
               'files':{k:hashlib.sha256(v).hexdigest() for k,v in payload.items()},'migrations':[]}
     body=json.dumps(manifest,separators=(',',':')).encode()
     fixture=root/'ephemeral-kill-test.zip'
@@ -198,8 +199,8 @@ def exercise_process_kill(fresh, root, get):
     for gate in ('pre_down','backup_active'):
         release=call_probe(fresh,'kill_prepare',fixture)
         result=force_kill_at(fresh,release['id'],gate)
-        check(result['recovered'] and result['version']=='1.0.40',f'Pre-apply recovery failed: {gate}')
-        check(json.loads(get('/api/v1/status'))['version']=='1.0.40','Pre-apply crash left web unavailable')
+        check(result['recovered'] and result['version']=='1.0.42',f'Pre-apply recovery failed: {gate}')
+        check(json.loads(get('/api/v1/status'))['version']=='1.0.42','Pre-apply crash left web unavailable')
         check(not (app/'resources/ci-kill-marker.txt').exists(),'Pre-apply crash modified payload')
     release=call_probe(fresh,'kill_prepare',fixture)
     result=force_kill_at(fresh,release['id'],'backup_complete')
@@ -207,10 +208,10 @@ def exercise_process_kill(fresh, root, get):
     # Explicit browser fallback continues from the real durable checkpoint;
     # terminate it once more, after version/DB checkpoint and before Artisan up.
     result=force_kill_at(fresh,release['id'],'complete')
-    check(result['recovered'] and result['version']=='1.0.41','Finish recovery failed')
+    check(result['recovered'] and result['version']=='1.0.43','Finish recovery failed')
     check((app/'resources/ci-kill-marker.txt').read_bytes()==b'force-kill fixture','Resumed payload mismatch')
     check(sha(app/'.env')==env,'Forced termination changed APP_KEY/environment')
-    check(json.loads(get('/api/v1/status'))['version']=='1.0.41','Recovered web unavailable')
+    check(json.loads(get('/api/v1/status'))['version']=='1.0.43','Recovered web unavailable')
     print('PASS: actual SIGKILL before maintenance, during backup, after verified backup, and after completed update; owner recovery with disabled Cron; no production artifact.')
 
 def restore_differential(root, setup, fresh, expected):
@@ -224,7 +225,7 @@ def restore_differential(root, setup, fresh, expected):
     with zipfile.ZipFile(archive) as z:
         check(z.testzip() is None,'Reconstructed differential archive corrupted')
         meta=json.loads(z.read('backup.json'))
-        check(meta['kind']=='full' and meta['version']=='1.0.39','Wrong reconstructed snapshot')
+        check(meta['kind']=='full' and meta['version']=='1.0.41','Wrong reconstructed snapshot')
         for entry in z.infolist():
             if entry.is_dir():continue
             rel=pathlib.PurePosixPath(entry.filename)
@@ -246,7 +247,7 @@ def restore_differential(root, setup, fresh, expected):
     check(count==1,'Differential recovery database not isolated')
     (app/'.env').write_text(env)
     (app/'.env').chmod(0o600)
-    (app/'VERSION').write_text('1.0.39\n')
+    (app/'VERSION').write_text('1.0.41\n')
     shutil.copyfile(source/'storage/installed.lock',app/'storage/installed.lock')
     check(call_probe(recovered,'reset_ci_recovery')['reset'],'Cannot reset disposable recovery database')
     check(call_probe(recovered,'restore_db',archive)['restored'],'Differential SQL restore failed')
@@ -299,7 +300,7 @@ def restore_migration_snapshot(root, setup, source, target_name, expected, incid
     check(sha(archive)==incident['plaintext_sha256'],'Restored archive does not match authenticated recovery export')
     with zipfile.ZipFile(archive) as z:
         check(z.testzip() is None,'Migration recovery archive damaged')
-        check(json.loads(z.read('backup.json'))['version']=='1.0.42','Wrong pre-migration backup version')
+        check(json.loads(z.read('backup.json'))['version']=='1.0.44','Wrong pre-migration backup version')
         for entry in z.infolist():
             if entry.is_dir():continue
             rel=pathlib.PurePosixPath(entry.filename)
@@ -319,7 +320,7 @@ def restore_migration_snapshot(root, setup, source, target_name, expected, incid
     check(count==1,'Migration recovery database not isolated')
     (app/'.env').write_text(env)
     (app/'.env').chmod(0o600)
-    (app/'VERSION').write_text('1.0.42\n')
+    (app/'VERSION').write_text('1.0.44\n')
     shutil.copyfile(original/'storage/installed.lock',app/'storage/installed.lock')
     check(call_probe(recovered,'reset_ci_recovery')['reset'],'Cannot reset isolated recovery DB')
     check(call_probe(recovered,'restore_db',archive)['restored'],'Migration backup SQL restore failed')
@@ -333,11 +334,11 @@ def exercise_migration_interruptions(root, setup, fresh, expected):
     signer=SigningKey.generate()
     public=base64.b64encode(bytes(signer.verify_key)).decode()
     call_probe(fresh,'set_release_key',public)
-    good=migration_fixture(root,'1.0.41','1.0.42','2099_01_01_000001_ci_completed_migration','ci_completed_migration',signer)
+    good=migration_fixture(root,'1.0.43','1.0.44','2099_01_01_000001_ci_completed_migration','ci_completed_migration',signer)
     verified=call_probe(fresh,'kill_prepare',good)
     result=force_kill_at(fresh,verified['id'],'migrated')
-    check(result['recovered'] and result['version']=='1.0.42','Completed migration did not resume safely')
-    bad=migration_fixture(root,'1.0.42','1.0.43','2099_01_01_000002_ci_migration_interruption','ci_migration_interruption',signer)
+    check(result['recovered'] and result['version']=='1.0.44','Completed migration did not resume safely')
+    bad=migration_fixture(root,'1.0.44','1.0.45','2099_01_01_000002_ci_migration_interruption','ci_migration_interruption',signer)
     current=fresh
     next_verified=None
     for gate in ('migration_ddl','migration_recorded'):
@@ -345,7 +346,7 @@ def exercise_migration_interruptions(root, setup, fresh, expected):
         env=sha(app/'.env')
         verified=next_verified or call_probe(current,'kill_prepare',bad)
         result=force_kill_at(current,verified['id'],gate)
-        check(result['isolated_required'] and result['version']=='1.0.42','Uncertain migration incorrectly completed')
+        check(result['isolated_required'] and result['version']=='1.0.44','Uncertain migration incorrectly completed')
         check(sha(app/'.env')==env,'Interrupted migration changed environment')
         current=restore_migration_snapshot(root,setup,current,'recovered-'+gate,expected,result)
         reconciliation=call_probe(current,'reconcile_restored_preapply',result['release_id'],result['archive_sha256'],bad)
@@ -357,12 +358,12 @@ def exercise_migration_interruptions(root, setup, fresh, expected):
 def main():
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('PQ_DB_PORT')!='3306':
         raise RuntimeError('CI-only disposable database harness')
-    setup,update,base_setup=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:4])
+    setup,update,base_setup,bridge=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:5])
     public=os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']
     with tempfile.TemporaryDirectory(prefix='pq-package-ci-') as tmp:
         root=pathlib.Path(tmp)
         fresh=root/'fresh'
-        proc,log,get=install(fresh,setup,'pq_fresh',18081,'1.0.38')
+        proc,log,get=install(fresh,setup,'pq_fresh',18081,'1.0.40')
         try:
             info=call_probe(fresh,'inspect')
             check(info['owner']==1 and info['worlds']>0 and info['levels']>0,'Missing initial seed/owner')
@@ -371,10 +372,16 @@ def main():
             exercise_process_kill(fresh,root,get)
         finally: proc.terminate();proc.wait(timeout=10);log.close()
         old=root/'upgrade'
-        proc,log,get=install(old,base_setup,'pq_upgrade',18082,'1.0.37')
+        proc,log,get=install(old,base_setup,'pq_upgrade',18082,'1.0.38')
         try:
             before=call_probe(old,'prepare',public)
             env=sha(old/'puzzlequest_app/.env')
+            check(call_probe(old,'reject',update)['rejected'],'Final update accepted without required bridge')
+            bridge_result=call_probe(old,'upgrade',bridge)
+            check(bridge_result['installed'] and bridge_result['version']=='1.0.39' and bridge_result['backup_verified'],'Actual bridge failed')
+            check(json.loads(get('/api/v1/status'))['version']=='1.0.39','Bridge API unavailable')
+            mid=call_probe(old,'inspect',before['player_id'])
+            check(mid['profile']==before['profile'] and mid['settings']==before['settings'],'Bridge changed player/settings')
             # Change a signed payload without changing its trusted manifest.
             corrupt=root/'tampered.zip'
             with zipfile.ZipFile(update) as src,zipfile.ZipFile(corrupt,'w',zipfile.ZIP_DEFLATED) as dest:
@@ -386,23 +393,28 @@ def main():
                     dest.writestr(name,data)
                 check(modified,'No payload to tamper')
             check(call_probe(old,'reject',corrupt)['rejected'],'Tampered payload accepted')
-            check((old/'puzzlequest_app/VERSION').read_text().strip()=='1.0.37','Rejection changed version')
+            check((old/'puzzlequest_app/VERSION').read_text().strip()=='1.0.39','Rejection changed version')
             result=call_probe(old,'upgrade',update)
-            check(result['installed'] and result['version']=='1.0.38' and result['backup_verified'],'Actual updater failed')
+            check(result['installed'] and result['version']=='1.0.40' and result['backup_verified'],'Actual updater failed')
+            with zipfile.ZipFile(update) as signed:
+                manifest=json.loads(signed.read('release.json'))
+                for name,digest in manifest['files'].items():
+                    target=(old/'public_html/puzzlequest.50sols.com'/name[7:]) if name.startswith('public/') else (old/'puzzlequest_app'/name)
+                    check(sha(target)==digest,'Installed signed payload differs: '+name)
             after=call_probe(old,'inspect',before['player_id'])
             check(before['profile']==after['profile'],'Player/wallet/progress changed')
             check(before['settings']==after['settings'],'Settings changed')
             check(sha(old/'puzzlequest_app/.env')==env,'Environment changed')
             check((old/'puzzlequest_app/storage/app/private/ci-upload-marker.txt').read_text()=='preserve me','Private upload changed')
-            check(json.loads(get('/api/v1/status'))['version']=='1.0.38','Upgraded API unavailable')
+            check(json.loads(get('/api/v1/status'))['version']=='1.0.40','Upgraded API unavailable')
             check(b'PuzzleQuest' in get('/admin/login'),'Upgraded admin unavailable')
         finally: proc.terminate();proc.wait(timeout=10);log.close()
-        restore_failure(root,base_setup,update,public)
+        restore_failure(root,base_setup,update,public,bridge)
         restore_differential(root,setup,fresh,differential_expected)
         isolated=call_probe(fresh,'backup_schema_isolation')
         check(isolated['isolated'] and isolated['foreign_schema_unchanged'] and isolated['tables']>0,'Cross-schema backup regression')
         print('PASS: multiple visible MariaDB schemas with overlapping tables; backup contains only current database and leaves foreign data untouched.')
         exercise_migration_interruptions(root,setup,fresh,differential_expected)
 
-    print('PASS: exact setup HTTP install, lock, seed, signed update via installed 1.0.37 updater, tamper rejection, authenticated backup readability, preserved data and web health. No production deployment.')
+    print('PASS: exact setup HTTP install, lock, seed, signed update via installed 1.0.39 updater, tamper rejection, authenticated backup readability, preserved data and web health. No production deployment.')
 if __name__=='__main__':main()
