@@ -17,11 +17,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  resolve-security-lock:
-    name: Resolve candidate security lock (diagnostic only)
+  compare-release-vendor:
+    name: Inspect secure vendor upgrade delta (diagnostic)
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 45 }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: PuzzleQuest_Code/backend
@@ -29,24 +29,31 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
           tools: composer:v2
           coverage: none
-          extensions: mbstring, curl, dom, fileinfo, openssl, pdo_mysql, pdo_sqlite, sqlite3, sodium, gd, zip
-      - name: Resolve patched dependencies and audit candidate
+          extensions: mbstring, curl, dom, fileinfo, openssl, pdo_mysql, sodium, gd, zip
+      - name: Install exact old and patched production dependencies
         run: |
-          composer update guzzlehttp/guzzle symfony/error-handler symfony/http-foundation symfony/http-kernel symfony/mailer symfony/mime symfony/routing --with-all-dependencies --no-install --no-scripts --no-interaction --prefer-dist
-          composer validate --no-check-publish
-          composer audit --locked --no-interaction
+          mkdir -p "$RUNNER_TEMP/pq-old-vendor"
+          git show f55caaf5a38e0a76fa06729bc7ddfe404159117f:PuzzleQuest_Code/backend/composer.json > "$RUNNER_TEMP/pq-old-vendor/composer.json"
+          git show f55caaf5a38e0a76fa06729bc7ddfe404159117f:PuzzleQuest_Code/backend/composer.lock > "$RUNNER_TEMP/pq-old-vendor/composer.lock"
+          composer install --no-dev --prefer-dist --no-interaction --no-progress --no-scripts --optimize-autoloader
+          composer install --working-dir="$RUNNER_TEMP/pq-old-vendor" --no-dev --prefer-dist --no-interaction --no-progress --no-scripts --optimize-autoloader
           python3 - <<'PY'
           from pathlib import Path
-          import json
-          lock=json.loads(Path('composer.lock').read_text())
-          for i, line in enumerate(Path('composer.lock').read_text().splitlines()):
-              print('PQ_LOCK_LINE %05d %s' % (i, line))
-          print('PQ_LOCK_END',len(Path('composer.lock').read_text().splitlines()))
+          import hashlib,os,json,re
+          def files(root):
+              return {p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file() and not p.is_symlink()}
+          old=files(Path(os.environ['RUNNER_TEMP'])/'pq-old-vendor/vendor')
+          new=files(Path('vendor'))
+          changed=sorted(k for k,v in new.items() if old.get(k)!=v)
+          removed=sorted(set(old)-set(new))
+          protected=[x for x in changed if re.search(r'(^|/)(\.env(?:\..*)?|storage|install\.key)(/|$)',x,re.I)]
+          print('PQ_VENDOR_DELTA '+json.dumps({'changed':changed,'removed':removed,'protected':protected},separators=(',',':')))
           PY
   laravel:
     name: Laravel API, AdMob policy and ZIP manifest
