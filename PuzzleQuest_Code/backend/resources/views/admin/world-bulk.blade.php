@@ -7,7 +7,7 @@
 </head><body class="world-bulk"><main>
 <header><a href="/admin/visual-studio?tab=worlds#worlds">← إدارة اللعبة المرئية</a>
 <h1>📦 إنشاء أو تحديث عالم كامل — Bulk Import</h1>
-<p>ZIP واحدة تضم world.json وصورتين للعالم، وصورة لكل مرحلة، وكل حزم البازل الجاهزة. الاستيراد كمسودات هو الافتراضي. يمكن للمالك استيراد العالم ومراحله ونشرها دفعة واحدة بعد اعتماد QA وتأكيد الهوية.</p></header>
+<p>ارفع ZIP عالم كامل (world.json) أو ZIP مرحلة منفردة (level.json وmanifest.json). يكتشف النظام النوع تلقائيًا. حزمة المرحلة تُضاف كمسودة إلى العالم الموجود دون تغيير غلافه أو خلفيته. الاستيراد كمسودات هو الافتراضي. يمكن للمالك استيراد العالم ومراحله ونشرها دفعة واحدة بعد اعتماد QA وتأكيد الهوية.</p></header>
 <section><h2>1. حمّل قالب ChatGPT المحفوظ</h2>
 <p>زوّد ChatGPT بصور العالم والمراحل وحزم البازل الفعلية. الأسئلة والقالب محفوظان في الباك إند ويمكن تنزيلهما هنا.</p>
 <p class="links"><a href="/admin/visual-studio/bulk/prompt">تعليمات وأسئلة ChatGPT</a>
@@ -23,7 +23,7 @@ puzzles/level-001-36.zip</pre>
 </section>
 <section><h2>2. Verify &amp; Preview</h2>
 <form id="bulk-form" enctype="multipart/form-data">@csrf
-<label for="bulk-file">ارفع الباكدج ZIP كاملة</label>
+<label for="bulk-file">ارفع ZIP العالم أو المرحلة</label>
 <input id="bulk-file" name="bundle" type="file" accept=".zip,application/zip" required>
 <p class="muted">حتى 40 مرحلة و512MB للباكدج، وقد تتطلب استضافتك تعديل PHP upload_max_filesize وpost_max_size من cPanel. يُرفع الملف مرة واحدة عند المعاينة، ثم تُعالج كل مرحلة بطلب قصير قابل للاستكمال؛ لا تُعد تحميل الملف عند الاستيراد.</p>
 <button type="button" id="bulk-preview">🔎 فحص ومعاينة</button>
@@ -33,7 +33,7 @@ puzzles/level-001-36.zip</pre>
 <label for="bulk-world-confirm">اكتب ID العالم كما ظهر في نتيجة الفحص</label>
 <input id="bulk-world-confirm" autocomplete="off" spellcheck="false">
 <div id="bulk-existing-approval" hidden>
-<p class="bulk-update-notice">⚠️ هذا العالم موجود بالفعل. سيتم استخدام World ID الثابت، والاحتفاظ بترتيب السيرفر إن اختلف عن ZIP، وتكييف أكواد مراحل البازل تلقائيًا. يتم تحديث الصور والمراحل وإضافة الناقص دون حذف المراحل القديمة أو تغيير تقدم اللاعبين.</p>
+<p class="bulk-update-notice">⚠️ هذا العالم موجود بالفعل. سيتم استخدام World ID الثابت، والاحتفاظ بترتيب السيرفر إن اختلف عن ZIP، وتكييف أكواد مراحل البازل تلقائيًا. في حزمة المرحلة المنفردة يحتفظ النظام بصور العالم ويحدد المرحلة السابقة من قاعدة البيانات، ولا يستبدل مرحلة منشورة. في حزمة العالم يتم تحديث الصور والمراحل وإضافة الناقص دون حذف المراحل القديمة أو تغيير تقدم اللاعبين.</p>
 <label class="consent"><input type="checkbox" id="bulk-update-confirm"> أوافق على تحديث العالم الموجود بالـZIP المحددة، مع الاحتفاظ بالإصدارات القديمة.</label>
 </div>
 <label class="consent"><input type="checkbox" id="bulk-draft-confirm"> أوافق على استيراد الحزم كمسودات دون نشرها أو منح مكافآت؛ سأجري QA قبل الاعتماد.</label>

@@ -50,6 +50,92 @@ final class WorldBulkImport {
         }
         return ['path'=>$path,'full'=>$full,'sha256'=>$sha,'bytes'=>$bytes];
     }
+    /** Detect the root contract, never the filename. Both paths use SafeZip. */
+    private function readArchive(string $archive,string $root): array {
+        $zip=new \ZipArchive();
+        if($zip->open($archive)!==true)$this->invalid('ZIP غير صالح.');
+        try {
+            $world=$zip->locateName('world.json')!==false;
+            $stage=$zip->locateName('level.json')!==false||$zip->locateName('manifest.json')!==false;
+        }finally{$zip->close();}
+        if($world&&$stage)$this->invalid('لا تخلط حزمة العالم والمرحلة في جذر ZIP.');
+        if($stage){
+            $entries=$this->zip->extract($archive,$root,1500,134217728);
+            return $this->readStage($root,$entries,$archive);
+        }
+        $entries=$this->zip->extract($archive,$root,250,629145600);
+        return $this->normalizeWorldPosition($this->read($root,$entries));
+    }
+
+    /** Standalone Studio ZIP: DB is authoritative for world position and predecessor.
+     * Only a new or matching unpublished stage can be imported. Never touch world art.
+     */
+    private function readStage(string $root,array $entries,string $archive): array {
+        foreach(['level.json','manifest.json','master.png'] as $name)
+            if(!is_file($root.'/'.$name))$this->invalid('ملف المرحلة المطلوب مفقود: '.$name);
+        if(filesize($root.'/level.json')>262144||filesize($root.'/manifest.json')>2097152)
+            $this->invalid('ملف بيانات المرحلة كبير جدًا.');
+        try{
+            $meta=Json::read(file_get_contents($root.'/level.json'));
+            $manifest=Json::read(file_get_contents($root.'/manifest.json'));
+        }catch(\Throwable $e){$this->invalid('ملف بيانات المرحلة غير صالح.');}
+        if(!is_array($meta)||!is_array($manifest))$this->invalid('ملف بيانات المرحلة غير صالح.');
+        $worldId=$this->id($meta['world_id']??null,70);
+        $id=$this->id($meta['level_id']??null);
+        $position=$meta['position']??null;$count=$meta['piece_count']??null;
+        $declared=$meta['display_code']??null;
+        if(!is_int($position)||$position<1||$position>100000||
+            !in_array($count,[16,36,64,100],true)||
+            !is_string($declared)||!preg_match('/^([0-9]+)-([0-9]+)$/D',$declared,$match)||
+            (int)$match[2]!==$position||
+            ($manifest['level_id']??null)!==$id||($manifest['difficulty_piece_count']??null)!==$count||
+            ($manifest['schema_version']??null)!=='1.0.0')
+            $this->invalid('هوية المرحلة أو عدد القطع غير صالح.');
+        $world=DB::table('worlds')->where('id',$worldId)->first();
+        if(!$world)$this->invalid('العالم غير موجود. استخدم حزمة عالم كامل أولًا.');
+        $title=$this->title($meta['title']??null);
+        $previous=$position===1?null:DB::table('levels')->where('world_id',$worldId)
+            ->where('position',$position-1)->value('id');
+        if($position>1&&!$previous)$this->invalid('المرحلة السابقة غير موجودة. أضفها أولًا.');
+        $code=$world->position.'-'.$position;
+        $allowed=['level.json','manifest.json','master.png'];
+        for($i=0;$i<$count;$i++){
+            $piece='piece_'.str_pad((string)$i,3,'0',STR_PAD_LEFT);
+            $allowed[]=$count.'_pieces/'.$piece.'.png';
+            $allowed[]=$count.'_masks_svg/'.$piece.'.svg';
+        }
+        $actual=array_values(array_filter($entries,fn($name)=>!str_ends_with($name,'/')));
+        sort($actual);sort($allowed);
+        if($actual!==$allowed)$this->invalid('ملفات القطع أو الأقنعة ناقصة أو غير معروفة.');
+        $master=$root.'/master.png';$info=@getimagesize($master);
+        if(!$info||$info[0]!==960||$info[1]!==960||$info['mime']!=='image/png'||filesize($master)>8388608)
+            $this->invalid('master.png يجب أن تكون 960×960 PNG.');
+        $w=['id'=>$worldId,'title'=>$this->title(Json::read($world->title)),
+            'position'=>(int)$world->position,'requested_position'=>(int)$match[1],'stage_only'=>true];
+        $level=['id'=>$id,'position'=>$position,'display_code'=>$code,'title'=>$title,
+            'image_path'=>'master.png','previous_level_id'=>$previous];
+        $this->existingWorld($w,[$level]);
+        // Pin authoritative metadata only in staging. Source ZIP/hash stay unchanged.
+        $meta['display_code']=$code;$meta['previous_level_id']=$previous;$meta['title']=$title;
+        $body=Json::encode($meta);
+        if(file_put_contents($root.'/level.json',$body,LOCK_EX)!==strlen($body))
+            $this->invalid('تعذر تجهيز بيانات المرحلة.');
+        $normalized=$root.'/_stage.zip';
+        $z=new \ZipArchive();
+        if($z->open($normalized,\ZipArchive::CREATE|\ZipArchive::EXCL)!==true)
+            $this->invalid('تعذر تجهيز ZIP المرحلة.');
+        try {
+            foreach($allowed as $name)
+                if(!$z->addFile($root.'/'.$name,$name))$this->invalid('تعذر تجهيز ملفات المرحلة.');
+        }finally{$closed=$z->close();}
+        if(!$closed)$this->invalid('تعذر إغلاق ZIP المرحلة.');
+        $part=['path'=>'stage.zip','full'=>$normalized,'dir'=>$root,'meta'=>$meta,'manifest'=>$manifest,
+            'piece_count'=>$count,'sha256'=>hash_file('sha256',$archive),'bytes'=>filesize($archive)];
+        $level['puzzles']=[$part];
+        return ['world'=>$w,'levels'=>[$level],'puzzles'=>[$part],
+            'images'=>['master.png'=>['path'=>'master.png','full'=>$master,'sha256'=>hash_file('sha256',$master),'bytes'=>filesize($master)]],
+            'position_reconciled'=>(int)$match[1]!==$w['position']];
+    }
     private function read(string $root,array $entries): array {
         $raw=@file_get_contents($root.'/world.json');
         if(!is_string($raw)||strlen($raw)<10||strlen($raw)>262144)
@@ -60,7 +146,8 @@ final class WorldBulkImport {
             !is_array($data['world']??null)||!is_array($data['levels']??null)||
             !array_is_list($data['levels'])||count($data['levels'])<1||count($data['levels'])>40)
             $this->invalid('نسخة القالب أو عدد المراحل غير مدعوم (1–40).');
-        $w=$data['world'];$w['id']=$this->id($w['id']??null,70);$w['title']=$this->title($w['title']??null);
+        $w=$data['world'];unset($w['stage_only']); // Internal mode cannot be selected by world.json.
+        $w['id']=$this->id($w['id']??null,70);$w['title']=$this->title($w['title']??null);
         if(!is_int($w['position']??null)||$w['position']<1||$w['position']>10000)
             $this->invalid('ترتيب العالم يجب أن يكون عددًا صحيحًا.');
         $images=[];$allowed=['world.json'=>true];$puzzles=[];$levels=[];$ids=[];$last=null;
@@ -182,8 +269,7 @@ final class WorldBulkImport {
     private function withArchive(string $archive,callable $callback): mixed {
         $stage=Storage::disk('local')->path('world-bulk-staging/'.Str::uuid());
         try{
-            $entries=$this->zip->extract($archive,$stage,250,629145600);
-            $p=$this->normalizeWorldPosition($this->read($stage,$entries));
+            $p=$this->readArchive($archive,$stage);
             return $callback($p,hash_file('sha256',$archive));
         }finally{if(is_dir($stage))File::deleteDirectory($stage);}
     }
@@ -196,6 +282,7 @@ final class WorldBulkImport {
                 'sha256'=>$sha,'world'=>['id'=>$p['world']['id'],
                     'title'=>$p['world']['title'],'position'=>$p['world']['position']],
                 'existing_world'=>$world!==null,'existing_levels'=>$existing,
+                'package_type'=>!empty($p['world']['stage_only'])?'stage':'world',
                 'requested_world_position'=>$p['world']['requested_position'],
                 'effective_world_position'=>$p['world']['position'],
                 'position_reconciled'=>$p['position_reconciled'],
@@ -205,13 +292,15 @@ final class WorldBulkImport {
                     'piece_counts'=>array_column($l['puzzles'],'piece_count')],$p['levels']),
                 'images'=>array_map(fn($a)=>['path'=>$a['path'],'sha256'=>$a['sha256'],
                     'bytes'=>$a['bytes']],array_values($p['images'])),
-                'notice'=>$world
+                'notice'=>!empty($p['world']['stage_only'])
+                    ?'حزمة مرحلة منفردة: تم تحديد ترتيب العالم والمرحلة السابقة من السيرفر. سيتم استيراد المرحلة كمسودة دون تغيير صور العالم أو مراحله المنشورة.'
+                    :($world
                     ?($p['position_reconciled']
                         ?'تم التعرف على العالم باستخدام ID؛ ترتيب السيرفر هو المعتمد. تمت مواءمة أكواد البازل داخليًا مع الترتيب الحالي دون تعديل ZIP الأصلية. سيجري تحديث المراحل والملفات المعتمدة بعد QA.'
                         :'العالم موجود: سيتم تحديث المراحل المطابقة وإضافة الناقصة دون حذف القديمة. النسخ المنشورة تظل محفوظة. فحص هندسة القطع الكامل يتم قبل الاستيراد.')
                     :($p['position_reconciled']
                         ?'عالم جديد: الترتيب المطلوب مشغول لعالم آخر؛ تم تخصيص أول ترتيب متاح وتكييف أكواد المراحل داخل الملفات المؤقتة فقط. لا تتغير العوالم الموجودة أو ملف ZIP الأصلي. فحص هندسة القطع الكامل يتم قبل الاستيراد.'
-                        :'عالم جديد: فحص SHA والهوية ناجح. فحص هندسة القطع الكامل يتم قبل الاستيراد.'),
+                        :'عالم جديد: فحص SHA والهوية ناجح. فحص هندسة القطع الكامل يتم قبل الاستيراد.')),
             ];
     }
     public function preview(string $archive): array {
@@ -231,6 +320,18 @@ final class WorldBulkImport {
             $this->invalid('تعارض داخل العالم: ترتيب المعاينة غير متطابق مع ترتيب السيرفر.');
         if(!$world && DB::table('worlds')->where('position',$w['position'])->where('id','!=',$w['id'])->exists())
             $this->invalid('ترتيب العالم مستخدم من عالم آخر. لا يمكن الكتابة فوقه.');
+        if(!empty($w['stage_only'])){
+            if(!$world)$this->invalid('العالم لم يعد موجودًا.');
+            foreach($levels as $l){
+                $prior=$l['position']===1?null:DB::table('levels')->where('world_id',$w['id'])
+                    ->where('position',$l['position']-1)->value('id');
+                if(($l['position']>1&&!$prior)||$prior!==$l['previous_level_id'])
+                    $this->invalid('تغيرت المرحلة السابقة بعد المعاينة.');
+                $slot=DB::table('levels')->where('world_id',$w['id'])->where('position',$l['position'])->first();
+                if($slot&&($slot->id!==$l['id']||$slot->published||$this->title(Json::read($slot->title))!==$l['title']))
+                    $this->invalid('المرحلة موجودة بالفعل أو منشورة؛ لا يمكن استبدالها.');
+            }
+        }
         foreach($levels as $l){
             $level=DB::table('levels')->where('id',$l['id'])
                 ->orWhere('display_code',$l['display_code'])->first();
@@ -383,8 +484,7 @@ final class WorldBulkImport {
         $id=(string)Str::uuid();$dir=$this->jobDir($id);
         if(!is_dir($dir)&&!mkdir($dir,0700,true))$this->invalid('تعذر تخصيص مساحة للاستيراد.');
         try{
-            $entries=$this->zip->extract($archive,$dir.'/workspace',250,629145600);
-            $payload=$this->normalizeWorldPosition($this->read($dir.'/workspace',$entries));
+            $payload=$this->readArchive($archive,$dir.'/workspace');
             $sha=hash_file('sha256',$archive);
             $summary=$this->previewSummary($payload,$sha);
             $job=['id'=>$id,'actor'=>$actor,'sha256'=>$sha,'created_at'=>time(),
@@ -407,6 +507,7 @@ final class WorldBulkImport {
             $this->invalid('الحزمة أو معرف العالم اختلف بعد المعاينة.');
         if($job['phase']!=='prepared')
             return $this->jobResponse($job); // Retry after response loss
+        if($publish&&!empty($job['payload']['world']['stage_only']))$this->invalid('حزمة المرحلة تُستورد كمسودة فقط.');
         $existing=$this->existingWorld($job['payload']['world'],$job['payload']['levels'])!==null;
         if($existing && !$allowUpdate)
             $this->invalid('العالم موجود بالفعل. أوافق على تحديثه أولًا.');
@@ -452,6 +553,7 @@ final class WorldBulkImport {
                                 'id'=>$w['id'],'title'=>Json::encode($w['title']),
                                 'position'=>$w['position'],'published'=>false,
                                 'created_at'=>now(),'updated_at'=>now()]);
+                        if(!empty($w['stage_only']))return null;
                         $media=[];
                         foreach([$w['cover_path'],$w['background_path']] as $path)
                             $media[$path]=$this->saveImage($p['images'][$path],$actor,$created);
@@ -461,12 +563,13 @@ final class WorldBulkImport {
                                 'background_asset_id'=>$media[$w['background_path']]]],
                             $actor,$job['allow_update']);
                     });
-                    $job['world_doc']=['id'=>$worldDoc['id'],'revision'=>$worldDoc['draft_revision']];
+                    $job['world_doc']=$worldDoc?['id'=>$worldDoc['id'],'revision'=>$worldDoc['draft_revision']]:null;
                 }elseif($job['step']<=$count){
                     $l=$p['levels'][$job['step']-1];
                     [$levelDoc,$revisions,$active]=DB::transaction(function()use($job,$l,$w,$actor,&$created) {
                         if(!DB::table('worlds')->where('id',$w['id'])->exists())
                             $this->invalid('العالم غير موجود عند تجهيز المرحلة.');
+                        if(!empty($w['stage_only']))$this->existingWorld($w,[$l]);
                         if(!DB::table('levels')->where('id',$l['id'])->exists()){
                             // The entire world and its historic IDs remain unchanged.
                             $this->existingWorld($w,[$l]);
@@ -483,7 +586,7 @@ final class WorldBulkImport {
                             'slug'=>'stage_image_'.substr(hash('sha256',$l['id']),0,32),
                             'world_id'=>$w['id'],'title'=>$l['title'],'position'=>$l['position'],
                             'payload'=>['level_id'=>$l['id'],'image_asset_id'=>$image]],
-                            $actor,$job['allow_update']);
+                            $actor,$job['allow_update']&&empty($w['stage_only']));
                         $revisions=[];$active=null;
                         foreach($l['puzzles'] as $part){
                             $revision=hash_file('sha256',$part['dir'].'/manifest.json').'-'.
@@ -563,6 +666,7 @@ final class WorldBulkImport {
         return $this->withArchive($archive,function(array $p,string $actual)use($expectedSha,$actor,$publish,$allowUpdate){
             if(!hash_equals($expectedSha,$actual))$this->invalid('تغيّر ZIP بعد المعاينة.');
             $w=$p['world'];$created=[];
+            if($publish&&!empty($w['stage_only']))$this->invalid('حزمة المرحلة تُستورد كمسودة فقط.');
             $positionGuard=Cache::lock('puzzlequest-bulk-position-allocation',900);
             if(!$positionGuard->get())abort(409,'يجري تخصيص ترتيب عالم آخر. أعد المحاولة.');
             try{
@@ -586,7 +690,7 @@ final class WorldBulkImport {
                         $this->content->validate($a['dir'],$a['meta'],$a['manifest']);
                     $media=[];
                     foreach($p['images'] as $a)$media[$a['path']]=$this->saveImage($a,$actor,$created);
-                    $worldArt=$this->art(['kind'=>'world_art','slug'=>'world_'.$w['id'],
+                    $worldArt=!empty($w['stage_only'])?null:$this->art(['kind'=>'world_art','slug'=>'world_'.$w['id'],
                         'world_id'=>$w['id'],'title'=>$w['title'],'position'=>$w['position'],
                         'payload'=>['cover_asset_id'=>$media[$w['cover_path']],
                             'background_asset_id'=>$media[$w['background_path']]]],$actor,$allowUpdate);
@@ -596,7 +700,7 @@ final class WorldBulkImport {
                             'slug'=>'stage_image_'.substr(hash('sha256',$l['id']),0,32),
                             'world_id'=>$w['id'],'title'=>$l['title'],'position'=>$l['position'],
                             'payload'=>['level_id'=>$l['id'],
-                                'image_asset_id'=>$media[$l['image_path']]]],$actor,$allowUpdate);
+                                'image_asset_id'=>$media[$l['image_path']]]],$actor,$allowUpdate&&empty($w['stage_only']));
                         foreach($l['puzzles'] as $a){
                             $rev=hash_file('sha256',$a['dir'].'/manifest.json').'-'.
                                 substr(hash_file('sha256',$a['dir'].'/level.json'),0,12);

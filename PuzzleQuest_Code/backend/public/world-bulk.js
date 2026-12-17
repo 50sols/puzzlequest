@@ -42,8 +42,10 @@
     const common=processing||secondsRemaining()>0||!verified||!verified.job_id
       ||typed.value.trim()!==verified.world.id
       ||(verified.existing_world&&!updateConsent.checked);
+    const livePublish=publish?.closest('.bulk-live-publish');
+    if(livePublish)livePublish.hidden=verified?.package_type==='stage';
     install.disabled=common||!consent.checked;
-    if(publish)publish.disabled=common||!publishQa.checked||!publishConfirm.checked;
+    if(publish)publish.disabled=common||verified?.package_type==='stage'||!publishQa.checked||!publishConfirm.checked;
   }
   file.addEventListener('change', reset);
   typed.addEventListener('input', ready); consent.addEventListener('change', ready);
@@ -88,6 +90,7 @@
     reset(); check.disabled = true; message('جارٍ فحص ZIP والـSHA-256 والبيانات…');
     try {
       const data = await request('preview'); output.replaceChildren(); verified = data;
+      message(data.package_type==='stage'?'✓ تم اكتشاف ZIP مرحلة منفردة':'✓ تم اكتشاف ZIP عالم كامل');
       message('✓ ' + data.world.title.ar + ' / ' + data.world.title.en +
         ' — ' + data.levels.length + ' مرحلة — ' + data.images.length + ' صورة.');
       const list = document.createElement('ol');
@@ -99,7 +102,7 @@
       }
       output.append(list); message('SHA-256: ' + data.sha256); message(data.notice);
       updateBlock.hidden=!data.existing_world;
-      if(data.existing_world)
+      if(data.existing_world&&data.package_type!=='stage')
         message('⚠️ تحديث عالم موجود: '+data.existing_levels+' مراحل مطابقة، '+data.new_levels+' مراحل جديدة.');
       if(data.position_reconciled)
         message(data.existing_world

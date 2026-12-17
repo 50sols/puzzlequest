@@ -384,7 +384,7 @@ elseif($action==='prepare'){
     ensure(!\Illuminate\Support\Facades\Schema::hasTable('ci_migration_interruption'),'Partial migration table leaked into restored database');
     ensure(!DB::table('migrations')->where('migration','2099_01_01_000002_ci_migration_interruption')->exists(),'Partial migration ledger leaked into restored database');
     ensure(DB::table('ci_completed_migration')->where('id',1)->value('marker')==='once','Prior completed migration lost');
-    ensure(!app()->isDownForMaintenance()&&app(\App\Services\Updates::class)->version()==='1.0.42','Restored instance not healthy');
+    ensure(!app()->isDownForMaintenance()&&app(\App\Services\Updates::class)->version()==='1.0.44','Restored instance not healthy');
     $out=snapshot((int)$argv[3]);
 }elseif($action==='reconcile_restored_preapply'){
     // Only the disposable recovery copy, NEVER the interrupted source.
@@ -394,7 +394,7 @@ elseif($action==='prepare'){
     [$id,$digest,$fixture]=array_slice($argv,3,3);
     ensure(\Illuminate\Support\Str::isUuid($id)&&preg_match('/^[a-f0-9]{64}$/D',$digest),'Invalid incident identity');
     $updates=app(\App\Services\Updates::class);
-    ensure($updates->version()==='1.0.42'&&!app()->isDownForMaintenance()&&$updates->operationBusy()===false,'Recovery copy is not healthy');
+    ensure($updates->version()==='1.0.44'&&!app()->isDownForMaintenance()&&$updates->operationBusy()===false,'Recovery copy is not healthy');
     ensure(!\Illuminate\Support\Facades\Schema::hasTable('ci_migration_interruption'),'Partial DDL still present');
     ensure(!DB::table('migrations')->where('migration','2099_01_01_000002_ci_migration_interruption')->exists(),'Partial ledger still present');
     ensure(DB::table('migrations')->where('migration','2099_01_01_000001_ci_completed_migration')->count()===1,'Earlier migration lost');
@@ -403,7 +403,7 @@ elseif($action==='prepare'){
     $pending=DB::table('system_releases')->whereIn('state',['queued','backing_up','installing','recovery_required'])->get();
     ensure($pending->count()===1,'Unexpected number of pending releases');
     $row=$pending->first();
-    ensure($row->id===$id&&$row->sha256===$digest&&$row->version==='1.0.43'&&$row->state==='backing_up'&&$row->backup_path===null,'Restored incident row is not the authenticated pre-apply snapshot');
+    ensure($row->id===$id&&$row->sha256===$digest&&$row->version==='1.0.45'&&$row->state==='backing_up'&&$row->backup_path===null,'Restored incident row is not the authenticated pre-apply snapshot');
     // Verify the genuine installer refuses a second update with the
     // unreconciled incident. Do not weaken the production guard.
     $candidate=$updates->verify($fixture);
@@ -411,7 +411,7 @@ elseif($action==='prepare'){
     $blocked=false;
     try{$updates->install($candidate['id']);}
     catch(\RuntimeException $e){$blocked=$e->getPrevious()?->getMessage()==='Another update is pending or requires recovery';}
-    ensure($blocked&&!app()->isDownForMaintenance()&&$updates->version()==='1.0.42','Pending incident did not block retry');
+    ensure($blocked&&!app()->isDownForMaintenance()&&$updates->version()==='1.0.44','Pending incident did not block retry');
     ensure(DB::table('system_releases')->where('id',$id)->value('state')==='backing_up','Incident state changed during blocked retry');
     // Explicit reconciliation by the isolated restore operator, after
     // verification. Preserve history and do not touch migration records.
@@ -423,7 +423,7 @@ elseif($action==='prepare'){
 }elseif($action==='fail_upgrade'){
     $updates=app(\App\Services\Updates::class);
     $verified=$updates->verify($argv[3]);
-    $obstruction=$base.'/resources/views/admin/performance-center.blade.php.pq-updating';
+    $obstruction=$base.'/resources/views/admin/world-bulk.blade.php.pq-updating';
     file_put_contents($obstruction,'test obstruction');
     $failed=false;
     try{$updates->install($verified['id']);}catch(\RuntimeException $e){$failed=true;}

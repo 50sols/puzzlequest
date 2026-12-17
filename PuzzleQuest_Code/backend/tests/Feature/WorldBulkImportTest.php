@@ -409,4 +409,104 @@ final class WorldBulkImportTest extends TestCase {
             if(is_dir($dest))\Illuminate\Support\Facades\File::deleteDirectory($dest);
         }
     }
+
+    public function test_standalone_stage_preview_rejects_missing_predecessor_and_mixed_roots(): void {
+        $this->login();
+        $worldId='stage_gap_test';
+        DB::table('worlds')->insert(['id'=>$worldId,'position'=>1001,
+            'title'=>json_encode(['ar'=>'عالم اختبار','en'=>'Gap world']),
+            'published'=>false,'created_at'=>now(),'updated_at'=>now()]);
+        $path=tempnam(sys_get_temp_dir(),'pq-gap-');
+        try{
+            $id='level_011_stage_gap_test';
+            $zip=new \ZipArchive();
+            $this->assertTrue($zip->open($path,\ZipArchive::CREATE|\ZipArchive::OVERWRITE));
+            $zip->addFromString('level.json',json_encode([
+                'world_id'=>$worldId,'level_id'=>$id,'position'=>11,'display_code'=>'10000-11',
+                'title'=>['ar'=>'مرحلة جديدة','en'=>'New stage'],'piece_count'=>16]));
+            $zip->addFromString('manifest.json',json_encode([
+                'schema_version'=>'1.0.0','level_id'=>$id,'difficulty_piece_count'=>16]));
+            $zip->addFromString('master.png','placeholder');
+            $this->assertTrue($zip->close());
+            $this->postJson('/admin/visual-studio/bulk',['mode'=>'preview',
+                'bundle'=>new UploadedFile($path,'gap.zip','application/zip',null,true)])
+                ->assertUnprocessable()->assertJsonValidationErrors(['bundle']);
+            $this->assertDatabaseMissing('levels',['id'=>$id]);
+            $this->assertTrue($zip->open($path));
+            $zip->addFromString('world.json','{}');
+            $this->assertTrue($zip->close());
+            $this->postJson('/admin/visual-studio/bulk',['mode'=>'preview',
+                'bundle'=>new UploadedFile($path,'mixed.zip','application/zip',null,true)])
+                ->assertUnprocessable()->assertJsonValidationErrors(['bundle']);
+            $this->assertDatabaseMissing('levels',['id'=>$id]);
+        }finally{@unlink($path);}
+    }
+
+    public function test_standalone_stage_zip_is_detected_and_appended_without_world_art_changes(): void {
+        $this->login();
+        $worldId='stage_import_test';$levelId='level_002_stage_import_test';$prior='custom_prior_stage';
+        $title=['ar'=>'مرحلة جديدة','en'=>'New stage'];
+        $position=1000;
+        DB::table('worlds')->insert(['id'=>$worldId,'position'=>$position,
+            'title'=>json_encode(['ar'=>'عالم الاختبار','en'=>'Stage world']),
+            'published'=>true,'created_at'=>now(),'updated_at'=>now()]);
+        DB::table('levels')->insert(['id'=>$prior,'world_id'=>$worldId,'position'=>1,
+            'display_code'=>$position.'-1','title'=>json_encode($title),'published'=>false,
+            'created_at'=>now(),'updated_at'=>now()]);
+        $before=(array)DB::table('worlds')->where('id',$worldId)->first();
+        $source=base_path('public/content/green_valley_house_001/14b7da7ba829cffc58b2');
+        $path=tempnam(sys_get_temp_dir(),'pq-stage-');$oldMedia=DB::table('studio_media')->pluck('id')->all();
+        try {
+            $meta=['level_id'=>$levelId,'world_id'=>$worldId,'display_code'=>'1-2','position'=>2,
+                'title'=>$title,'piece_count'=>16,'level_time_limit_seconds'=>360,
+                'three_star_seconds'=>150,'two_star_seconds'=>270,'previous_level_id'=>null];
+            $manifest=json_decode(file_get_contents($source.'/manifest.json'),true);
+            $manifest['level_id']=$levelId;$manifest['padding_px']=$manifest['padding_px']??65;
+            $zip=new \ZipArchive();$this->assertTrue($zip->open($path,\ZipArchive::CREATE|\ZipArchive::OVERWRITE));
+            $zip->addFile($source.'/master.png','master.png');
+            for($i=0;$i<16;$i++){
+                $piece='piece_'.str_pad((string)$i,3,'0',STR_PAD_LEFT);
+                foreach(['16_pieces/'.$piece.'.png','16_masks_svg/'.$piece.'.svg'] as $file)
+                    $this->assertTrue($zip->addFile($source.'/'.$file,$file));
+            }
+            $zip->addFromString('level.json',json_encode($meta,JSON_UNESCAPED_UNICODE));
+            $zip->addFromString('manifest.json',json_encode($manifest,JSON_UNESCAPED_UNICODE));
+            $this->assertTrue($zip->close());
+            $sha=hash_file('sha256',$path);
+            $preview=$this->postJson('/admin/visual-studio/bulk',['mode'=>'preview',
+                'bundle'=>new UploadedFile($path,'unrelated-name.zip','application/zip',null,true)])
+                ->assertOk()->assertJsonPath('package_type','stage')
+                ->assertJsonPath('levels.0.display_code',$position.'-2')
+                ->assertJsonPath('world.id',$worldId)->assertJsonPath('sha256',$sha);
+            $this->assertDatabaseMissing('levels',['id'=>$levelId]);
+            $job=$preview->json('job_id');
+            $this->postJson('/admin/visual-studio/bulk/jobs/begin',['mode'=>'import',
+                'job_id'=>$job,'expected_sha256'=>$sha,'confirm_world_id'=>$worldId,
+                'draft_only'=>1,'update_existing'=>1])->assertOk();
+            $this->postJson('/admin/visual-studio/bulk/jobs/'.$job.'/advance',[])->assertStatus(202);
+            $this->postJson('/admin/visual-studio/bulk/jobs/'.$job.'/advance',[])->assertStatus(202);
+            $this->postJson('/admin/visual-studio/bulk/jobs/'.$job.'/advance',[])
+                ->assertOk()->assertJsonPath('phase','done')->assertJsonPath('published',false);
+            $this->assertDatabaseHas('levels',['id'=>$levelId,'world_id'=>$worldId,
+                'position'=>2,'display_code'=>$position.'-2','previous_level_id'=>$prior,'published'=>0]);
+            $this->assertDatabaseHas('content_revisions',['level_id'=>$levelId,'state'=>'ready']);
+            $this->assertSame($before,(array)DB::table('worlds')->where('id',$worldId)->first());
+            $this->assertDatabaseMissing('studio_documents',['kind'=>'world_art','world_id'=>$worldId]);
+            $this->assertSame($sha,hash_file('sha256',$path));
+            // Direct import of the identical draft is idempotent.
+            app(\App\Services\WorldBulkImport::class)->import($path,$sha,
+                (int)DB::table('admins')->where('role','owner')->value('id'),false,true);
+            $this->assertSame(1,DB::table('content_revisions')->where('level_id',$levelId)->count());
+            DB::table('levels')->where('id',$levelId)->update(['published'=>true]);
+            $this->postJson('/admin/visual-studio/bulk',['mode'=>'preview',
+                'bundle'=>new UploadedFile($path,'stage.zip','application/zip',null,true)])
+                ->assertUnprocessable()->assertJsonValidationErrors(['bundle']);
+        } finally {
+            @unlink($path);
+            foreach(DB::table('studio_media')->whereNotIn('id',$oldMedia)->pluck('relative_path') as $relative)
+                if(str_starts_with($relative,'studio-media/'))@unlink(public_path($relative));
+            \Illuminate\Support\Facades\File::deleteDirectory(public_path('content/'.$levelId));
+        }
+    }
+
 }

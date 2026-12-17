@@ -64,7 +64,18 @@ final class Updates {
         }
     }
     private function allowed(string $file): void {
-        $this->zip->path($file);if(!preg_match('~^(app/|bootstrap/(?!cache/)|config/|database/migrations/|resources/|routes/|vendor/|public/(?!install/)|artisan$|composer\.(json|lock)$)~D',$file)||preg_match('~(^|/)(\.env(?:\..*)?|storage|install\.key)(/|$)~i',$file))throw new \RuntimeException('Protected update destination: '.$file);
+        $this->zip->path($file);
+        // Exact trusted vendor exceptions: Symfony's namespace is not live application storage.
+        $vendorStorage=in_array($file,[
+            'vendor/symfony/http-foundation/Session/Storage/Handler/MarshallingSessionHandler.php',
+            'vendor/symfony/http-foundation/Session/Storage/Handler/MemcachedSessionHandler.php',
+            'vendor/symfony/http-foundation/Session/Storage/Handler/MongoDbSessionHandler.php',
+            'vendor/symfony/http-foundation/Session/Storage/Handler/PdoSessionHandler.php',
+            'vendor/symfony/http-foundation/Session/Storage/Handler/RedisSessionHandler.php'
+        ],true);
+        if(!preg_match('~^(app/|bootstrap/(?!cache/)|config/|database/migrations/|resources/|routes/|vendor/|public/(?!install/)|artisan$|composer\.(json|lock)$)~D',$file)
+            ||(preg_match('~(^|/)(\.env(?:\..*)?|storage|install\.key)(/|$)~i',$file)&&!$vendorStorage))
+            throw new \RuntimeException('Protected update destination: '.$file);
     }
     /** Keep web assets in the cPanel subdomain Document Root, never in the private Laravel public folder. */
     private function destination(string $file): string {

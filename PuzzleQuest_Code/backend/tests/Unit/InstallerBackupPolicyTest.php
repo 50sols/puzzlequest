@@ -1,7 +1,7 @@
 <?php
 namespace Tests\Unit;
 
-use App\Services\{Installer,SafeZip};
+use App\Services\{Installer,SafeZip,Updates,Backups};
 use PHPUnit\Framework\TestCase;
 
 final class InstallerBackupPolicyTest extends TestCase {
@@ -19,6 +19,17 @@ final class InstallerBackupPolicyTest extends TestCase {
         foreach(['../secrets','.env/../foo','C:/windows','dir\\script.php'] as $path) {
             try {$zip->path($path);$this->fail('Unsafe path accepted: '.$path);}
             catch (\RuntimeException $e) {$this->assertNotSame('', $e->getMessage());}
+        }
+    }
+    public function test_signed_vendor_storage_exception_is_exact_and_live_storage_is_still_protected(): void {
+        $updater=new Updates(new SafeZip(),new Backups());
+        $check=new \ReflectionMethod($updater,'allowed');
+        $check->invoke($updater,'vendor/symfony/http-foundation/Session/Storage/Handler/PdoSessionHandler.php');
+        foreach(['storage/app/private/secret.php','vendor/other/Storage/file.php',
+            'vendor/symfony/http-foundation/Session/Storage/Handler/unknown.php',
+            'resources/storage/file.php','vendor/.env','vendor/symfony/http-foundation/Session/Storage/Handler/../secret.php'] as $path){
+            try{$check->invoke($updater,$path);$this->fail('Unsafe path accepted: '.$path);}
+            catch(\RuntimeException $e){$this->assertNotSame('',$e->getMessage());}
         }
     }
 }
