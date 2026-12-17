@@ -1,0 +1,191 @@
+name: PuzzleQuest | v1.0.40 Signed Dashboard Update
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [PuzzleQuest_Code/backend/VERSION]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: puzzlequest-v1.0.40-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  exact-ci:
+    name: Require same-SHA convergence and MariaDB acceptance
+    if: github.ref_name == 'main'
+    outputs:
+      convergence_run: ${{ steps.gate.outputs.run_id }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Wait for exact SHA CI; never bypass failed or missing checks
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 120); do
+            runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/puzzlequest-convergence-ci.yml/runs" -f head_sha="$GITHUB_SHA" -f per_page=30)
+            run=$(jq -r --arg sha "$GITHUB_SHA" '[.workflow_runs[] | select(.head_sha == $sha and .status == "completed" and .conclusion == "success")] | first | .id // empty' <<< "$runs")
+            if [ -n "$run" ]; then
+              jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100")
+              if jq -e '[.jobs[] | select(.conclusion == "success") | .name] as $ok | ["Laravel API, AdMob policy and ZIP manifest","Flutter Firebase Push production opt-in and gameplay","MariaDB real Setup and Update ZIP acceptance","Exact production vendor delta and security coverage"] | all(. as $required | $ok | index($required) != null)' <<< "$jobs" >/dev/null; then
+                echo "Exact SHA $GITHUB_SHA convergence run $run passed all four gates" >> "$GITHUB_STEP_SUMMARY"
+                echo "run_id=$run" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+            if jq -e 'any(.workflow_runs[]; .status == "completed" and (.conclusion == "failure" or .conclusion == "timed_out")) and (any(.workflow_runs[]; .status == "queued" or .status == "in_progress") | not)' <<< "$runs" >/dev/null; then
+              echo "Exact-head convergence failed; signing blocked."
+              exit 1
+            fi
+            sleep 10
+          done
+          echo "No complete successful exact-head CI run; signing blocked."
+          exit 1
+
+  sign-and-package:
+    name: Produce signed bridge, secure update and complete Setup ZIP
+    if: github.ref_name == 'main'
+    needs: exact-ci
+    environment: release-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: pq_ci_root_only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    defaults:
+      run:
+        working-directory: PuzzleQuest_Code/backend
+    env:
+      PUZZLEQUEST_UPDATE_SIGNING_KEY_B64: ${{ secrets.PUZZLEQUEST_UPDATE_SIGNING_KEY_B64 }}
+      PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64: ${{ secrets.PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Hydrate required original artwork
+        working-directory: .
+        run: git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/backend/public/content/**" --exclude=""
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          coverage: none
+          extensions: mbstring, curl, dom, fileinfo, openssl, pdo_mysql, sodium, gd, zip
+      - name: Install production dependencies
+        run: composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
+      - name: Prepare disposable MariaDB databases and exact 1.0.38 base setup
+        working-directory: .
+        env:
+          MYSQL_PWD: pq_ci_root_only
+        run: |
+          mysql -h 127.0.0.1 -u root -e "CREATE DATABASE pq_fresh; CREATE DATABASE pq_upgrade; CREATE DATABASE pq_failed; CREATE DATABASE pq_recovery; CREATE USER 'pq_ci'@'%' IDENTIFIED BY 'pq_ci_test_only'; GRANT ALL ON pq_fresh.* TO 'pq_ci'@'%'; GRANT ALL ON pq_upgrade.* TO 'pq_ci'@'%'; GRANT ALL ON pq_failed.* TO 'pq_ci'@'%'; GRANT ALL ON pq_recovery.* TO 'pq_ci'@'%';"
+          git fetch --no-tags origin f55caaf5a38e0a76fa06729bc7ddfe404159117f
+          git worktree add --detach "$RUNNER_TEMP/pq-base" f55caaf5a38e0a76fa06729bc7ddfe404159117f
+          (cd "$RUNNER_TEMP/pq-base" && git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/backend/public/content/**" --exclude="")
+          BASE="$RUNNER_TEMP/pq-base/PuzzleQuest_Code/backend"
+          (cd "$BASE" && composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader)
+          (cd "$BASE" && PUZZLEQUEST_GIT_SHA=f55caaf5a38e0a76fa06729bc7ddfe404159117f python3 tools_build_cpanel_setup.py --output "$RUNNER_TEMP/base-setup.zip")
+      - name: Build trusted signed bridge and final upgrade, and same-source Setup
+        run: |
+          test "$(cat VERSION)" = "1.0.40"
+          test -n "$PUZZLEQUEST_UPDATE_SIGNING_KEY_B64"
+          test -n "$PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64"
+          composer audit --locked --no-interaction
+          python3 -m pip install --disable-pip-version-check pynacl==1.5.0
+          python3 tools_build_cpanel_update.py --out dist/bridge --bridge
+          python3 tools_build_cpanel_update.py --out dist
+          (cd dist/bridge && sha256sum -c SHA256SUMS.txt)
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          python3 tools_build_cpanel_setup.py --output dist/PuzzleQuest-Setup-v1.0.40.zip
+
+      - name: Verify trusted package signatures, payload, versions and setup provenance
+        run: |
+          python3 - <<'PY'
+          import base64,hashlib,json,os,pathlib,zipfile
+          from nacl.signing import VerifyKey
+          folder=pathlib.Path('dist')
+          key=VerifyKey(base64.b64decode(os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64'].strip(),validate=True))
+          for bridge in (True,False):
+              spec=json.loads(pathlib.Path('release/'+('update-bridge.json' if bridge else 'update-files.json')).read_text())
+              path=(folder/'bridge' if bridge else folder)/('PuzzleQuest-Update-v'+spec['version']+'.zip')
+              with zipfile.ZipFile(path) as z:
+                  assert z.testzip() is None
+                  body=z.read('release.json')
+                  key.verify(body,base64.b64decode(z.read('release.sig').strip(),validate=True))
+                  m=json.loads(body)
+                  assert (m['git_sha'],m['from_version'],m['version'])==(os.environ['GITHUB_SHA'],spec['from_version'],spec['version'])
+                  assert set(m['files'])==set(spec['files']) and m['migrations']==[]
+                  for file,digest in m['files'].items():
+                      assert hashlib.sha256(z.read('payload/'+file)).hexdigest()==digest
+                      assert '..' not in pathlib.PurePosixPath(file).parts
+                      assert not file.startswith('storage/') and '.env' not in file.split('/')
+          setup=folder/'PuzzleQuest-Setup-v1.0.40.zip'
+          with zipfile.ZipFile(setup) as z:
+              assert z.testzip() is None
+              assert z.read('puzzlequest_app/VERSION').strip()==b'1.0.40'
+              sm=json.loads(z.read('puzzlequest_app/SETUP_MANIFEST.json'))
+              assert sm['git_sha']==os.environ['GITHUB_SHA']
+              for name in ('puzzlequest_app/vendor/autoload.php','puzzlequest_app/app/Services/WorldBulkImport.php','public_html/puzzlequest.50sols.com/index.php','public_html/puzzlequest.50sols.com/install/index.php','public_html/puzzlequest.50sols.com/world-bulk.js'):
+                  assert name in z.namelist(),name
+              for name in z.namelist():
+                  assert not name.startswith('/') and '..' not in pathlib.PurePosixPath(name).parts
+                  assert not name.endswith('/.env') and not name.endswith('/install.key')
+          with (folder/'SHA256SUMS.txt').open('a',encoding='utf-8') as f:
+              f.write(hashlib.sha256(setup.read_bytes()).hexdigest()+'  '+setup.name+'\n')
+          PY
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Exercise exact ZIPs using browser installer and installed updater on MariaDB
+        working-directory: .
+        env:
+          PQ_DB_PORT: '3306'
+        run: |
+          python3 .github/scripts/puzzlequest-package-acceptance.py PuzzleQuest_Code/backend/dist/PuzzleQuest-Setup-v1.0.40.zip PuzzleQuest_Code/backend/dist/PuzzleQuest-Update-v1.0.40.zip "$RUNNER_TEMP/base-setup.zip" PuzzleQuest_Code/backend/dist/bridge/PuzzleQuest-Update-v1.0.39.zip
+
+      - name: Record exact-source acceptance evidence
+        env:
+          CONVERGENCE_RUN: ${{ needs.exact-ci.outputs.convergence_run }}
+        run: |
+          python3 - <<'PY'
+          import json,os,pathlib
+          evidence={'git_sha':os.environ['GITHUB_SHA'],'convergence_run':os.environ['CONVERGENCE_RUN'],'release_run':os.environ['GITHUB_RUN_ID'],'fresh_install':'pass','upgrade_1.0.38_to_1.0.39_to_1.0.40':'pass','preservation_and_recovery':'pass','production_deployed':False}
+          path=pathlib.Path('dist/TEST_RESULTS.json')
+          path.write_text(json.dumps(evidence,indent=2)+'\n')
+          PY
+      - name: Publish signed updater-only bridge (required for 1.0.38)
+        uses: actions/upload-artifact@v4
+        with:
+          name: PuzzleQuest-Update-v1.0.39-BRIDGE-SIGNED
+          path: PuzzleQuest_Code/backend/dist/bridge/
+          retention-days: 30
+          if-no-files-found: error
+      - name: Publish signed security and import update
+        uses: actions/upload-artifact@v4
+        with:
+          name: PuzzleQuest-Update-v1.0.40-SIGNED
+          path: |
+            PuzzleQuest_Code/backend/dist/PuzzleQuest-Update-v1.0.40.zip
+            PuzzleQuest_Code/backend/dist/RELEASE_NOTES.md
+            PuzzleQuest_Code/backend/dist/BUILD_INFO.json
+            PuzzleQuest_Code/backend/dist/SHA256SUMS.txt
+            PuzzleQuest_Code/backend/dist/TEST_RESULTS.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Publish one-ZIP fresh setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: PuzzleQuest-Setup-v1.0.40
+          path: PuzzleQuest_Code/backend/dist/PuzzleQuest-Setup-v1.0.40.zip
+          retention-days: 30
+          if-no-files-found: error
